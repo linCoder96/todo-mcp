@@ -168,7 +168,7 @@ func (m *model) page(c ui.C) {
 	// 弹窗打开条件是 editModalOpen（Modal 由 ui 写 false：Esc/遮罩关闭）；
 	// editingID 只是记录编辑的是哪个任务，关闭时由 endEdit 一并清掉。
 	if m.editModalOpen && m.taskOf(m.editingID) != nil {
-		ui.Modal(c, &m.editModalOpen, "编辑任务",
+		ui.ModalWith(c, &m.editModalOpen, "编辑任务", ui.ModalSpec{Width: 480},
 			func() { m.editorModalBody(c) },
 			func() { m.editorModalFooter(c) })
 	}
@@ -981,37 +981,44 @@ func (m *model) fieldOf(name string) *store.Field {
 	return nil
 }
 
-// editorModalBody 编辑弹窗主体：标题 + 备注 + 优先级/到期 + 创建/完成时间（只读）
-// + 自定义字段值（2026-11-26 由行内编辑器改造；Modal 自带 Esc/遮罩关闭）。
+// editorModalBody 编辑弹窗主体（2026-11-27 布局重构）：ui.FormField 统一标签
+// 列对齐与节奏；创建/完成/归档时间是系统维护的只读信息，降为元信息行（不再用
+// 只读输入框喧宾夺主）；自定义字段独立分组（标题 + 分隔线 + 提示归位）。
 func (m *model) editorModalBody(c ui.C) {
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.TextField(c, &m.editTitle, "标题", "").FillWidth()
-		ui.TextField(c, &m.editRemark, "备注", "").FillWidth()
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, "优先级").FontSize(12).Muted()
-			ui.Select(c, &m.editPrio, priorityChoices, priorityLabel).Width(120).Label("优先级")
-			ui.Text(c, "到期时间").FontSize(12).Muted()
-			ui.TextField(c, &m.editDue, "到期时间", localTimeLayout).Grow(1)
+	ui.Column(c).FillWidth().Gap(12).Children(func() {
+		ui.FormField(c, &m.formTitle, "标题").FillWidth().Children(func() {
+			ui.TextField(c, &m.editTitle, "标题", "").FillWidth()
 		})
-		// 创建/完成/归档时间为系统自动维护的只读信息（任务时间概念完善需求）
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, "创建时间").FontSize(12).Muted()
-			ui.TextField(c, &m.editCreatedAt, "创建时间", "").ReadOnly(true).Grow(1)
-			ui.Text(c, "完成时间").FontSize(12).Muted()
-			completed := m.editCompletedAt
-			if completed == "" {
-				completed = "未完成"
-			}
-			ui.TextField(c, &completed, "完成时间", "").ReadOnly(true).Grow(1)
+		ui.FormField(c, &m.formRemark, "备注").FillWidth().Children(func() {
+			ui.TextField(c, &m.editRemark, "备注", "补充详情，可选").FillWidth()
 		})
-		if m.editArchivedAt != "" {
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, "归档时间").FontSize(12).Muted()
-				ui.TextField(c, &m.editArchivedAt, "归档时间", "").ReadOnly(true).Grow(1)
+		ui.Row(c).FillWidth().Gap(12).Children(func() {
+			ui.FormField(c, &m.formPrio, "优先级").Children(func() {
+				ui.Select(c, &m.editPrio, priorityChoices, priorityLabel).Width(110).Label("优先级")
 			})
+			ui.FormField(c, &m.formDue, "到期时间").Grow(1).Children(func() {
+				ui.TextField(c, &m.editDue, "到期时间", localTimeLayout).FillWidth()
+			})
+		})
+
+		// 系统维护的时间元信息（只读，轻量展示；归档时间仅在已归档时出现）
+		meta := "创建 " + m.editCreatedAt
+		if m.editCompletedAt != "" {
+			meta += " · 完成 " + m.editCompletedAt
+		} else {
+			meta += " · 未完成"
 		}
+		if m.editArchivedAt != "" {
+			meta += " · 归档 " + m.editArchivedAt
+		}
+		ui.Text(c, meta).FontSize(12).Muted()
+
 		if len(m.fields) > 0 {
-			ui.Text(c, "把字段清空后保存即删除该值；没有改动的字段不会被覆盖").FontSize(12).Muted()
+			ui.Divider(c)
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Baseline).Children(func() {
+				ui.Text(c, "自定义字段").FontSize(12).Weight(gfx.WeightMedium)
+				ui.Text(c, "清空后保存即删除该值；没有改动的字段不会被覆盖").FontSize(12).Muted()
+			})
 			ui.Flow(c).Gap(12).LineGap(8).Children(func() {
 				for _, field := range m.fields {
 					m.fieldEditor(c, field)

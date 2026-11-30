@@ -77,6 +77,13 @@ type model struct {
 	editCreatedAt   string // 创建时间（只读展示，编辑弹窗打开时填充）
 	editCompletedAt string // 完成时间（只读展示；未完成为空）
 	editArchivedAt  string // 归档时间（只读展示；未归档为空）
+	// 编辑弹窗的 FormField 状态（2026-11-27 布局重构）：ui.FormField 要求每
+	// 字段一个 FormFieldState；标签列对齐与节奏由它统一。
+	formTitle  ui.FormFieldState
+	formRemark ui.FormFieldState
+	formPrio   ui.FormFieldState
+	formDue    ui.FormFieldState
+	formCustom ui.FormFieldState // 自定义字段区（组标题行，不参与对齐）
 	// 行内编辑的自定义字段值缓冲（键=字段名，文本形态）。值用 *string：文本框直接
 	// 绑定它，地址在 beginEdit 之间保持不变，输入状态（光标、焦点）才不会丢。
 	editValues map[string]*string
