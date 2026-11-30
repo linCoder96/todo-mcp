@@ -403,10 +403,19 @@ func fieldKeyOf(label string) (string, bool) {
 	return label, true
 }
 
-// condValueText 条件值短文案（chips 显示用）。
+// condValueText 条件值短文案（chips 显示用）。status 的 0/1 显示为
+// 未完成/已完成（与快捷按钮组同一文案口径）。
 func condValueText(cond store.FilterCond) string {
 	if cond.Value == nil {
 		return ""
+	}
+	if cond.Field == "status" {
+		switch string(cond.Value) {
+		case "0":
+			return "未完成"
+		case "1":
+			return "已完成"
+		}
 	}
 	var text string
 	if json.Unmarshal(cond.Value, &text) == nil {
@@ -421,8 +430,11 @@ func condValueText(cond store.FilterCond) string {
 
 // filterPanel 筛选面板（2026-11-25 ② 多条件）：生效条件 chips（可单条移除）
 // + 待添加条件草稿（字段 → 条件 → 值 → 添加条件）。
+// 2026-11-27：「是否完成」快捷按钮组置顶（点未完成/已完成即添加 status 条件，
+// 「不限」=移除该条件；比走通用条件流少三步）。
 func (m *model) filterPanel(c ui.C) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		m.doneQuickRow(c)
 		if len(m.filterConds) > 0 {
 			ui.Text(c, "生效条件").FontSize(12).Muted()
 			ui.Column(c).Gap(4).Children(func() {
@@ -488,6 +500,61 @@ func (m *model) filterPanel(c ui.C) {
 			}
 		}
 	})
+}
+
+// doneQuickRow 「是否完成」快捷按钮组：与生效条件里的 status eq 条件互相同步——
+// 选中即写入（或替换既有 status 条件），「不限」移除它；既有 status 条件
+// （含通用条件流添加的）也反映为按钮选中态。
+func (m *model) doneQuickRow(c ui.C) {
+	ui.Text(c, "是否完成").FontSize(12).Muted()
+	choiceRow(c, []string{"不限", "未完成", "已完成"}, m.doneChoiceLabel(), func(label string) {
+		switch label {
+		case "未完成":
+			m.setDoneCond(0)
+		case "已完成":
+			m.setDoneCond(1)
+		default:
+			m.setDoneCond(-1) // 不限 = 移除 status 条件
+		}
+	})
+}
+
+// doneChoiceLabel 当前的「是否完成」选中文案：取生效条件里的 status eq 0/1。
+func (m *model) doneChoiceLabel() string {
+	if cond, ok := m.doneCond(); ok {
+		if string(cond.Value) == "0" {
+			return "未完成"
+		}
+		return "已完成"
+	}
+	return "不限"
+}
+
+// doneCond 取生效条件里的 status eq 条件（通用条件流添加的也算）。
+func (m *model) doneCond() (store.FilterCond, bool) {
+	for _, cond := range m.filterConds {
+		if cond.Field == "status" && cond.Op == store.OpEq {
+			return cond, true
+		}
+	}
+	return store.FilterCond{}, false
+}
+
+// setDoneCond 设置/移除 status 条件：done ∈ {0,1} 替换既有 status 条件为
+// status = done；-1 移除。改完立即重查（不走通用条件流的「添加条件」按钮）。
+func (m *model) setDoneCond(done int) {
+	conds := make([]store.FilterCond, 0, len(m.filterConds)+1)
+	for _, cond := range m.filterConds {
+		if cond.Field == "status" && cond.Op == store.OpEq {
+			continue // 替换/移除既有的 status 条件
+		}
+		conds = append(conds, cond)
+	}
+	if done == 0 || done == 1 {
+		conds = append(conds, store.FilterCond{Field: "status", Op: store.OpEq, Value: json.RawMessage(strconv.Itoa(done))})
+	}
+	m.filterConds = conds
+	m.applyQueryChange()
 }
 
 // sortPanel 排序面板：字段按钮组（含「无」=默认排序）+ 方向切换。
