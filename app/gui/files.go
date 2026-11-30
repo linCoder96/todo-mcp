@@ -10,6 +10,7 @@ package gui
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"todo-mcp/app/store"
 
@@ -62,23 +63,75 @@ func (m *model) attachCopyFiles(paths []string) {
 	m.afterAttachmentChange(fail)
 }
 
-// attachRefFromClipboard 把剪贴板里的文件路径存为引用（复制引用地址）。
+// attachRefFromClipboard 把剪贴板内容存为路径引用（「从剪贴板引用」按钮）：
+// 先取文件对象（资源管理器里复制的文件）；没有则解析剪贴板文本里的路径
+// （每行一个，支持引号包裹与 file:// 前缀——从任何地方复制路径都能贴）。
 func (m *model) attachRefFromClipboard() {
 	paths, err := app.ClipboardFiles()
 	if err != nil || len(paths) == 0 {
-		m.errorText = "剪贴板里没有文件"
+		paths = clipboardTextPaths()
+	}
+	if len(paths) == 0 {
+		m.errorText = "剪贴板里没有文件或路径"
 		return
 	}
+	m.attachRefPaths(paths)
+}
+
+// attachRefPaths 逐个把路径存为引用附件；单个失败（不存在、是目录）不中断
+// 其余路径，最后以错误条/toast 汇总。
+func (m *model) attachRefPaths(paths []string) {
 	var fail error
+	added := 0
 	for _, path := range paths {
-		if _, err := m.repo.AddFileRef(m.detailKey.task, path); err != nil && fail == nil {
-			fail = err
+		if _, err := m.repo.AddFileRef(m.detailKey.task, path); err != nil {
+			if fail == nil {
+				fail = err
+			}
+			continue
 		}
+		added++
 	}
 	if fail != nil {
-		m.errorText = fmt.Sprintf("添加文件引用失败：%v", fail)
+		m.errorText = fmt.Sprintf("添加文件引用失败（%d 成功）：%v", added, fail)
+	}
+	if added > 0 {
+		m.toaster.Show(fmt.Sprintf("已引用 %d 个文件", added), "", ui.ToastSuccess)
 	}
 	m.afterAttachmentChange(fail)
+}
+
+// clipboardTextPaths 解析剪贴板文本里的文件路径：每行一个；只保留磁盘上
+// 真实存在的路径（引用不存在的路径没有意义，AddFileRef 也会拒绝）。
+func clipboardTextPaths() []string {
+	text, err := app.ClipboardText()
+	if err != nil || strings.TrimSpace(text) == "" {
+		return nil
+	}
+	paths := make([]string, 0, 4)
+	for _, line := range strings.Split(text, "\n") {
+		if path := cleanRefPath(line); path != "" && fileExists(path) {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// cleanRefPath 清理一行路径文本：去空白、file:// 前缀（file:///C:/x 归一为
+// C:/x）与成对引号包裹（浏览器「复制文件地址」常带）。
+func cleanRefPath(line string) string {
+	path := strings.TrimSpace(line)
+	path = strings.TrimPrefix(path, "file://")
+	// 去协议后形如 /C:/x 的，去掉多余的首个斜杠（Unix 路径不受影响）
+	if len(path) > 2 && path[0] == '/' && path[2] == ':' {
+		path = path[1:]
+	}
+	if len(path) >= 2 {
+		if (path[0] == '"' && path[len(path)-1] == '"') || (path[0] == '\'' && path[len(path)-1] == '\'') {
+			path = path[1 : len(path)-1]
+		}
+	}
+	return strings.TrimSpace(path)
 }
 
 // removeDetailFile 删除抽屉里的一个文件附件（copy 连文件删，ref 只删记录）。

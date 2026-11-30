@@ -228,18 +228,26 @@ func (m *model) afterAttachmentChange(failErr error) {
 	}
 }
 
-// pasteFromClipboard 把剪贴板里的图片挂到抽屉当前任务（按钮与 Ctrl+V 共用）。
+// pasteFromClipboard 智能粘贴（抽屉内 Ctrl+V 与「从剪贴板粘贴」共用）：
+// 剪贴板是图片 → 图片附件；是文件对象或路径文本 → 路径引用附件；都没有则提示。
 func (m *model) pasteFromClipboard() {
-	png, err := app.ClipboardImagePNG()
-	if err != nil || len(png) == 0 {
-		m.errorText = "剪贴板里没有图片"
+	if png, err := app.ClipboardImagePNG(); err == nil && len(png) > 0 {
+		if _, err := m.repo.AddImageBytes(m.detailKey.task, "剪贴板.png", png); err != nil {
+			m.errorText = err.Error()
+			return
+		}
+		m.afterImageChange(nil)
 		return
 	}
-	if _, err := m.repo.AddImageBytes(m.detailKey.task, "剪贴板.png", png); err != nil {
-		m.errorText = err.Error()
+	paths, err := app.ClipboardFiles()
+	if err != nil || len(paths) == 0 {
+		paths = clipboardTextPaths()
+	}
+	if len(paths) == 0 {
+		m.errorText = "剪贴板里没有图片、文件或路径"
 		return
 	}
-	m.afterImageChange(nil)
+	m.attachRefPaths(paths)
 }
 
 // pickImages 打开系统文件对话框选图片（可多选）。
