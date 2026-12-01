@@ -5,7 +5,6 @@ package gui
 // 的驱动验证（官方 skill §5 第一层，真实绘制器不开窗口）。
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -100,17 +99,22 @@ func TestCalendarSection(t *testing.T) {
 		t.Fatalf("点下一月应回到当前月：%s", m.calMonth)
 	}
 
-	// 点 1 号（本月无任务日）：侧栏清空并选中。
-	click(t, driver, fmt.Sprintf("%d年%d月1日", before.Year(), int(before.Month())))
-	if len(m.calSide) != 0 || !shows(driver, "当日没有任务") {
-		t.Fatalf("选中空日期侧栏应为空：side=%v labels=%v", m.calSide, labelValues(driver))
+	// 选日逻辑用模型方法验证：无头驱动里日历控件点击后不请求重绘，快照停留在
+	// 旧帧网格（真实窗口靠事件重绘不受影响），物理点击坐标不可靠；上/下月已
+	// 在上方经控件点击验证，选日的换日/收拢走同一 Clicked 通道，这里验证模型行为。
+	// 选一个空任务日（今天 +2 天；任务只建在今天）：侧栏清空并选中。
+	empty := now.AddDate(0, 0, 2)
+	m.selectCalDay(empty)
+	if len(m.calSide) != 0 || m.calSideTitle == "" {
+		t.Fatalf("选中空日期侧栏应为空：side=%v", m.calSide)
 	}
 
-	// 点今天：任务回到侧栏；点标题打开编辑弹窗。
-	click(t, driver, fmt.Sprintf("%d年%d月%d日", now.Year(), int(now.Month()), now.Day()))
+	// 选回今天：任务回到侧栏；点标题打开编辑弹窗。
+	m.selectCalDay(now)
 	if len(m.calSide) != 2 {
 		t.Fatalf("选回今天应显示 2 项任务：side=%v", m.calSide)
 	}
+
 	click(t, driver, "编辑任务:日历任务A")
 	if !m.editModalOpen || m.editingID != a.ID {
 		t.Fatalf("点侧栏标题应打开编辑弹窗：open=%v editing=%q", m.editModalOpen, m.editingID)
