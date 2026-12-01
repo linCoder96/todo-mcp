@@ -14,6 +14,7 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	"github.com/vivaui/viva/ui/calendar"
 	"github.com/vivaui/viva/ui/chart"
 )
 
@@ -156,7 +157,7 @@ type model struct {
 	pageBounds gfx.Rect
 
 	// 左侧主导航与仪表盘（2026-11-26）
-	section       string // 当前主页签：任务清单 / 仪表盘
+	section       string // 当前主页签（navSections 下标）：任务清单 / 日历 / 仪表盘
 	dashDimension string // 仪表盘统计维度
 	dashDims      []string
 	dashDimLabel  func(string) string
@@ -164,6 +165,30 @@ type model struct {
 	dashTotal     int
 	dashError     string
 	dashChart     chart.BarChartView
+
+	// 日历视图（2026-11-30）：月历 + 当日任务侧栏。数据独立于任务清单的
+	// tab/筛选（与仪表盘同口径：全部未归档任务），refresh 末尾统一重查；
+	// 文本在换月/重查/选中变化时缓存，绘制零分配（官方 skill §2）。
+	calMonth     time.Time        // 当前显示月份的 1 号（本地时区零点）
+	calSelected  time.Time        // 选中日期（本地时区零点）
+	calKey       int              // calMonth 的年*12+月烙印；变化或重查时重建文本缓存
+	calDirty     bool             // 数据重查后置位，下次绘制前重建
+	calTitle     string           // 月标题「2026年11月」
+	calNums      [42]string       // 日号文本
+	calA11y      [42]string       // 日期完整可达名
+	calHints     [42]string       // 日期格任务计数提示（可达性）
+	calCells     [42]calendar.Day // 月网格复用缓冲
+	calTasks     []*store.Task    // 有截止时间的未归档任务（按截止时间升序）
+	calByDay     map[string][]int // 本地日期 → calTasks 下标
+	calSide      []calSideItem    // 选中日期的任务条目
+	calSideTitle string           // 侧栏日期标题
+	calSideCount string           // 侧栏计数文案
+	calDraft     string           // 侧栏当日快捷新建输入
+	calError     string           // 日历查询错误（只提示不阻塞）
+	calPrev      gfx.ID           // 上一月按钮身份
+	calNext      gfx.ID           // 下一月按钮身份
+	calDayIDs    [42]gfx.ID       // 日期格身份（下标 = 网格位置）
+	calCal       calendar.State   // ui/calendar 控件状态（含 handlers，勿拷贝）
 
 	// 表格线条 painter（2026-11-26）：newModel 一次建好，声明处复用，
 	// 避免每个单元格每帧新建 Draw 闭包（「分配节俭」规则）。颜色在绘制时
@@ -204,6 +229,21 @@ func newModel(repo *store.TaskRepo) *model {
 	m.thumbLoad = newThumbLoad(repo)
 	// 行多选：选择集由 list 原生手势与序号列复选框共同读写。
 	m.list.Selection = &m.chosen
+
+	// 日历（2026-11-30）：默认当前月、选中今天；控件身份只建一次。
+	now := time.Now()
+	m.calMonth = firstOfMonth(now)
+	m.calSelected = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	m.calKey = -1
+	m.calByDay = map[string][]int{}
+	m.calPrev, m.calNext = gfx.Item(9001), gfx.Item(9002)
+	for i := range m.calDayIDs {
+		m.calDayIDs[i] = gfx.Item(9100 + i)
+	}
+	m.calCal.Options.PreviousID = m.calPrev
+	m.calCal.Options.NextID = m.calNext
+	m.calCal.Options.PreviousLabel = "上一月"
+	m.calCal.Options.NextLabel = "下一月"
 	// 表格线条 painter（颜色在绘制时取 d.Theme，light/dark 自动正确）。
 	m.rowHline = func(d *ui.DrawContext) {
 		d.Canvas.Fill(gfx.Rect{X: d.Rect.X, Y: d.Rect.Y + d.Rect.Height - 1,
@@ -396,6 +436,7 @@ func (m *model) refresh() error {
 	m.refreshDashboardMeta()
 	m.syncDetail()
 	m.refreshDashboard()
+	m.refreshCalendar()
 	return nil
 }
 

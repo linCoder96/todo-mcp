@@ -19,8 +19,9 @@ import (
 	"github.com/vivaui/viva/ui/chart"
 )
 
-// 主导航页签（左侧竖排）：原全部功能归入「任务清单」，新增「仪表盘」。
-var navSections = []string{"任务清单", "仪表盘"}
+// 主导航页签（左侧竖排）：原全部功能归入「任务清单」，后加「日历」（calendar.go）
+// 与「仪表盘」。下标被 page 路由与测试引用，调序/插入须同步。
+var navSections = []string{"任务清单", "日历", "仪表盘"}
 
 // 内置统计维度：状态 / 优先级 / 到期情况；其后追加自定义字段 id。
 const (

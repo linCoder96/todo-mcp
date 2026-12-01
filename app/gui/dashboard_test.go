@@ -65,7 +65,7 @@ func TestDashboardSectionSwitch(t *testing.T) {
 	}
 
 	click(t, driver, "仪表盘")
-	if m.section != navSections[1] || !shows(driver, "统计维度") || !shows(driver, "共统计 2 项") {
+	if m.section != navSections[2] || !shows(driver, "统计维度") || !shows(driver, "共统计 2 项") {
 		t.Fatalf("仪表盘应显示统计入口与总数：section=%q labels=%v", m.section, labelValues(driver))
 	}
 	if shows(driver, "新建") {

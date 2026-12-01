@@ -152,9 +152,12 @@ func (m *model) page(c ui.C) {
 		// 导航与内容区的竖分隔线（2026-11-26 表格与布局线条）：Row 里是竖线
 		ui.Divider(c)
 		ui.Column(c).Grow(1).Fill().Children(func() {
-			if m.section == navSections[1] {
+			switch m.section {
+			case navSections[1]:
+				m.calendarPage(c) // 日历（calendar.go）
+			case navSections[2]:
 				m.dashboardPage(c)
-			} else {
+			default:
 				m.taskListPage(c)
 			}
 		})
