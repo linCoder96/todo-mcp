@@ -111,6 +111,8 @@ func Run() {
 				if err := viewModel.refresh(); err != nil {
 					viewModel.errorText = err.Error()
 				}
+				// 窗口回到前台时顺带刷新剪贴板缓存（粘贴按钮文案；不支持变化通知的平台靠这里）
+				viewModel.refreshClipboardState()
 				invalidator.Invalidate()
 			},
 			OnCloseRequest: func(_ func()) {
@@ -121,10 +123,20 @@ func Run() {
 			},
 			// 页面没有处理的按键：单元格编辑态下 Esc 放弃修改
 			OnKey: viewModel.Key,
-			// Ctrl+V 往详情抽屉粘贴图片（聚焦的文本框自己消费剪贴板）
+			// Ctrl+V / Ctrl+Shift+V 粘贴图片、文件（目标按上下文定，见 paste.go）
 			OnShortcut: viewModel.Shortcut,
-			// 系统拖文件：只有详情抽屉的虚线框认领（见 images.go dropZone）
+			// 系统拖文件：抽屉虚线框、编辑弹窗附件区、快捷新建整块认领（见 images.go FileDrop）
 			OnFileDrop: viewModel.FileDrop,
+		}
+		// 剪贴板变化 → 刷新「可粘贴内容」缓存（粘贴按钮文案、输入框里的文件名粘贴识别
+		// 都只读缓存，绘制不碰剪贴板）。回调线程不定：只把消息送回窗口线程再读。
+		if err := app.OnClipboardChange(func() {
+			application.Post(func() {
+				viewModel.refreshClipboardState()
+				invalidator.Invalidate()
+			})
+		}); err != nil {
+			log.Printf("剪贴板变化通知不可用，粘贴按钮文案不随剪贴板更新: %v", err)
 		}
 		created, err := ui.OpenWindow(application, config, ui.PageConfig{View: viewModel.page, Theme: &viewModel.theme})
 		if err != nil {

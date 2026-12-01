@@ -181,7 +181,7 @@ func TestAttachRefPaths(t *testing.T) {
 	m.openDetails(stored)
 	waitRefresh(t, driver)
 
-	m.attachRefPaths([]string{good, missing})
+	m.attachRefPaths(task.ID, []string{good, missing})
 
 	files, err := repo.ListFiles(task.ID)
 	if err != nil || len(files) != 1 {
@@ -205,5 +205,32 @@ func TestSmartPasteHint(t *testing.T) {
 	_ = app.ClipboardText // 引用保持 import（真实剪贴板行为由无头/人工核对）
 	if m.errorText != "" {
 		t.Fatal("建模后不应有错误")
+	}
+}
+
+// TestEditModalShowsPriority 编辑弹窗的「优先级」下拉要看得见、点得到。ui.FormField
+// 没有固有宽度，2026-11-27 改用 FormField 布局时漏了 Width，这个下拉一直是 0 宽
+// （无头截图里整行只剩「到期时间」）。
+func TestEditModalShowsPriority(t *testing.T) {
+	m, repo := newTestModel(t)
+	if _, err := repo.Create(store.TaskInput{Title: "优先级可见任务", Priority: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	driver := open(t, m)
+	click(t, driver, "编辑任务:优先级可见任务")
+	var combo *gfx.Hit
+	for i := range driver.Snapshot().Hits {
+		if hit := &driver.Snapshot().Hits[i]; hit.Label == "优先级" && hit.Role == gfx.RoleCombobox {
+			combo = hit
+		}
+	}
+	if combo == nil || combo.Bounds.Width < 50 {
+		t.Fatalf("编辑弹窗应有可见的「优先级」下拉：%+v（tree: %v）", combo, hitLabels(driver))
+	}
+	if !shows(driver, "中") {
+		t.Fatalf("下拉应显示任务的优先级「中」：%v", labelValues(driver))
 	}
 }

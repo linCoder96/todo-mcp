@@ -106,6 +106,30 @@ type model struct {
 	toaster      ui.Toaster       // 操作反馈（复制引用地址等轻提示）
 	thumbLoad    *ui.EffectState[[]thumb, detailKey]
 
+	// 粘贴附件（2026-11-30，paste.go）：剪贴板类别缓存、快捷新建的暂存项、
+	// 编辑弹窗的附件缩略图。
+	clipKind       clipKind // 剪贴板里有没有可粘贴的图片/文件（窗口激活与剪贴板变化时刷新）
+	clipCount      int
+	pasteLabel     string // 「粘贴附件」按钮文案（refreshClipboardState 缓存）
+	quickAddSeen   string // 快捷新建输入框上次声明的值（识别「贴进来的是文件名」）
+	editTitleSeen  string // 同上：编辑弹窗的标题 / 备注输入框
+	editRemarkSeen string
+	pasteToastID   ui.ToastID // 最近一次「已粘贴」toast（「查看」打开抽屉）
+	pasteToastTask string
+	staging        []stagedItem // 快捷新建的暂存附件（回车随任务入库）
+	stageSource    *stageSource // 暂存快照 = 缩略图 Effect 的键（nil = 没有暂存）
+	stageThumbs    []thumb      // 已解码的暂存缩略图（与 staging 等长）
+	stageLoad      *ui.EffectState[[]thumb, *stageSource]
+	stageSeq       int                   // 暂存项身份计数
+	composeBounds  gfx.Rect              // 快捷新建整块的矩形（拖放按坐标认领）
+	composerRect   func(*ui.DrawContext) // 把上面的矩形记下来的 painter（newModel 建一次）
+	editKey        detailKey             // 编辑弹窗缩略图 Effect 的键：任务 + 代数
+	editKeyCount   int                   // 该键对应的图片数（图片数变了才重载，加载中不被重查打断）
+	editThumbs     []thumb               // 编辑弹窗已加载的缩略图
+	editThumbLoad  *ui.EffectState[[]thumb, detailKey]
+	attachBounds   gfx.Rect              // 编辑弹窗附件区的矩形（拖放按坐标认领）
+	attachRect     func(*ui.DrawContext) // 把上面的矩形记下来的 painter（newModel 建一次）
+
 	// 自定义字段（2026-11-24）
 	fields       []*store.Field
 	filterConds  []store.FilterCond // 生效中的筛选条件（AND，≤10；2026-11-25 多条件）
@@ -227,6 +251,13 @@ func newModel(repo *store.TaskRepo) *model {
 	m.fieldDragAccept = m.acceptFieldDrop
 	m.fieldDragDrop = m.dropFieldDrag
 	m.thumbLoad = newThumbLoad(repo)
+	// 粘贴附件：暂存缩略图与编辑弹窗缩略图各一个 Effect 状态；快捷新建整块的矩形
+	// 由 composerRect 在每次绘制后记下（FileDrop 按坐标认领）。
+	m.stageLoad = newStageLoad()
+	m.editThumbLoad = newThumbLoad(repo)
+	m.pasteLabel = "粘贴附件"
+	m.composerRect = func(d *ui.DrawContext) { m.composeBounds = d.Rect }
+	m.attachRect = func(d *ui.DrawContext) { m.attachBounds = d.Rect }
 	// 行多选：选择集由 list 原生手势与序号列复选框共同读写。
 	m.list.Selection = &m.chosen
 
@@ -434,6 +465,7 @@ func (m *model) refresh() error {
 		m.cancelCellEdit()
 	}
 	m.refreshDashboardMeta()
+	m.syncEditAttachments()
 	m.syncDetail()
 	m.refreshDashboard()
 	m.refreshCalendar()
@@ -501,17 +533,29 @@ func (m *model) apply(operation func() error) {
 }
 
 // quickAddSubmit 快捷新建：回车即创建，默认 priority=0、无到期（design.md §5 第 2 项）。
+// 输入框上方有暂存附件时随任务一并入库；没填标题就用第一个附件的文件名当标题
+// （贴一张截图直接回车也是一条任务）。创建成功才清空标题与暂存。
 func (m *model) quickAddSubmit() {
 	title := strings.TrimSpace(m.quickAdd)
-	if title == "" {
+	staged := m.staging
+	if title == "" && len(staged) == 0 {
 		return
 	}
+	if title == "" {
+		title = stagedTitle(staged)
+	}
 	m.apply(func() error {
-		_, err := m.repo.Create(store.TaskInput{Title: title})
-		if err == nil {
-			m.quickAdd = ""
+		task, err := m.repo.Create(store.TaskInput{Title: title})
+		if err != nil {
+			return err
 		}
-		return err
+		// 任务已建：输入框与 chips 一并清空，附件失败只提示（任务在，附件可在弹窗里补）
+		m.quickAdd = ""
+		m.setStaging(nil)
+		if err := m.attachStaged(task.ID, staged); err != nil {
+			return fmt.Errorf("任务已建，附件未能全部挂上：%v", err)
+		}
+		return nil
 	})
 }
 
@@ -607,6 +651,32 @@ func (m *model) beginEdit(task *store.Task) {
 		m.editOrigins[field.Name] = text
 	}
 	m.confirmID = ""
+	// 附件区（paste.go / page.go）：缩略图按新键加载；输入框的「文件名粘贴识别」从
+	// 当前值起算。
+	m.editThumbs = nil
+	m.imageGen++
+	m.editKey = detailKey{task: task.ID, gen: m.imageGen}
+	m.editKeyCount = len(task.Images)
+	m.editTitleSeen, m.editRemarkSeen = m.editTitle, m.editRemark
+	m.errorText = ""
+}
+
+// syncEditAttachments 编辑弹窗开着时同步它的附件缩略图：任务换了或图片数与当前
+// 键对应的数目不同才换键重载（抽屉内添加/删除与 MCP 外部写入都经 refresh 走这里；
+// 只看数目差，缩略图加载中的重查不会把加载打断）。
+func (m *model) syncEditAttachments() {
+	if !m.editModalOpen || m.editingID == "" {
+		return
+	}
+	task := m.taskOf(m.editingID)
+	if task == nil {
+		return
+	}
+	if m.editKey.task != m.editingID || len(task.Images) != m.editKeyCount {
+		m.imageGen++
+		m.editKey = detailKey{task: m.editingID, gen: m.imageGen}
+		m.editKeyCount = len(task.Images)
+	}
 }
 
 // endEdit 关闭编辑弹窗（保存成功或取消；Modal 的 Esc/遮罩关闭仅写 editModalOpen）。

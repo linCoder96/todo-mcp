@@ -261,14 +261,7 @@ func (m *model) taskListPage(c ui.C) {
 				ui.Text(c, m.statusLine).FontSize(theme.Metrics.FontSizeS).Muted()
 			}
 		})
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			if ui.TextField(c, &m.quickAdd, "快捷新建", "输入任务标题，回车即新建").Grow(1).Submitted() {
-				m.quickAddSubmit()
-			}
-			if ui.Button(c, "新建").Small().Clicked() {
-				m.quickAddSubmit()
-			}
-		})
+		m.composer(c)
 		if ui.Tabs(c, &m.tab, filterTabs, nil).FillWidth().Changed() {
 			m.errorText = ""
 			m.applyQueryChange()
@@ -316,6 +309,38 @@ func (m *model) taskListPage(c ui.C) {
 		if m.countLine != "" {
 			ui.Text(c, m.countLine).FontSize(theme.Metrics.FontSizeS).Muted()
 		}
+	})
+}
+
+// composer 快捷新建（2026-11-30 可粘贴附件）：输入框上方是暂存附件的 chips（有才画，
+// 参照 ZCode 输入框上方的图片/文件 chip），与输入框、「粘贴附件」「新建」同属一块——
+// 整块是拖放目标（拖入的图片/文件先暂存，回车随任务一起入库）。
+// 输入框聚焦时普通 Ctrl+V 贴截图会被文本框吃掉（见 paste.go 包注释），所以：
+//   - 旁边常驻「粘贴附件」按钮（文案随剪贴板内容变）；
+//   - Ctrl+Shift+V 走 Shortcut → 暂存；
+//   - 在输入框里贴「资源管理器复制的文件」时贴进来的是文件名——captureFilePaste
+//     认出来就回退文本、把文件挂成 chip（回退要 RequestFrame 才落到编辑器上）。
+func (m *model) composer(c ui.C) {
+	ui.Column(c).FillWidth().Gap(6).Draw(m.composerRect).Children(func() {
+		if len(m.staging) > 0 {
+			m.stagedChips(c)
+		}
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			quick := ui.TextField(c, &m.quickAdd, "快捷新建", "输入任务标题，回车即新建 · 可粘贴或拖入图片和文件").Grow(1)
+			if quick.Submitted() {
+				m.quickAddSubmit()
+			}
+			if quick.Changed() && m.captureFilePaste(&m.quickAdd, m.quickAddSeen, m.stagePaths) {
+				c.Canvas().RequestFrame()
+			}
+			m.quickAddSeen = m.quickAdd
+			if ui.Button(c, m.pasteLabel).Small().Ghost().Tooltip(pasteTooltip).Clicked() {
+				m.pasteIntoComposer()
+			}
+			if ui.Button(c, "新建").Small().Clicked() {
+				m.quickAddSubmit()
+			}
+		})
 	})
 }
 

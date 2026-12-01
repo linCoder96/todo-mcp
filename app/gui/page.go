@@ -139,8 +139,15 @@ func (m *model) gridCell(c ui.C, key string, trailing float32, content func()) {
 // → 列头行 → 表格（横向随列表滚动，ScrollWith）→ 计数。
 func (m *model) page(c ui.C) {
 	m.setRowMeta(c)
+	// 快捷新建暂存附件的缩略图（paste.go）：声明在页面根部，切到日历/仪表盘也不中断
+	if m.stageSource != nil {
+		ui.Effect(c, m.stageLoad, m.stageSource)
+		if thumbs, err, ok := m.stageLoad.Take(); ok && err == nil && len(thumbs) == len(m.staging) {
+			m.stageThumbs = thumbs
+		}
+	}
 	ui.Row(c).Fill().Children(func() {
-		// 左侧竖排导航页签：原功能归入「任务清单」，新增「仪表盘」
+		// 左侧竖排导航页签：任务清单 / 日历 / 仪表盘（navSections）
 		// 宽度自适应：竖排页签自然宽 = 文字 + triggerPadding + 指示线，
 		// 写死会在真实字体下裁字（headless CJK 测量偏小测不出来）
 		ui.Column(c).Pad(8).Gap(8).Children(func() {
@@ -171,6 +178,11 @@ func (m *model) page(c ui.C) {
 	// 弹窗打开条件是 editModalOpen（Modal 由 ui 写 false：Esc/遮罩关闭）；
 	// editingID 只是记录编辑的是哪个任务，关闭时由 endEdit 一并清掉。
 	if m.editModalOpen && m.taskOf(m.editingID) != nil {
+		// 附件缩略图按 editKey 异步加载（换任务 / 附件变化 = 换键重载，见 syncEditAttachments）
+		ui.Effect(c, m.editThumbLoad, m.editKey)
+		if thumbs, err, ok := m.editThumbLoad.Take(); ok && err == nil {
+			m.editThumbs = thumbs
+		}
 		ui.ModalWith(c, &m.editModalOpen, "编辑任务", ui.ModalSpec{Width: 480},
 			func() { m.editorModalBody(c) },
 			func() { m.editorModalFooter(c) })
@@ -183,8 +195,14 @@ func (m *model) page(c ui.C) {
 	// 任务详情抽屉（附件：图片 + 文件）：入口是行内「图 N」「文 N」徽标
 	m.detailDrawer(c)
 
-	// 操作反馈 Toast（复制引用地址等）：整个页面最后声明一次
+	// 操作反馈 Toast（复制引用地址、已粘贴到某任务等）：整个页面最后声明一次
 	ui.Toasts(c, &m.toaster)
+	// 「已粘贴」toast 的「查看」：打开那个任务的附件抽屉
+	if id, ok := m.toaster.Acted(); ok && id == m.pasteToastID && m.pasteToastTask != "" {
+		if task := m.taskOf(m.pasteToastTask); task != nil {
+			m.openDetails(task)
+		}
+	}
 }
 
 // splitterOf 确保列键的分隔条状态存在（Pos 即列宽，拖拽实时写回）。
@@ -987,52 +1005,139 @@ func (m *model) fieldOf(name string) *store.Field {
 // editorModalBody 编辑弹窗主体（2026-11-27 布局重构）：ui.FormField 统一标签
 // 列对齐与节奏；创建/完成/归档时间是系统维护的只读信息，降为元信息行（不再用
 // 只读输入框喧宾夺主）；自定义字段独立分组（标题 + 分隔线 + 提示归位）。
+//
+// 2026-11-30：主体可滚动并限高——附件 chips（attachmentChips）随附件数变高，窗口更矮
+// 时布局自己再收，附件再多也够得到底部按钮。默认窗口高度下带自定义字段的主体已经
+// 顶格，所以附件只在有内容时占位，入口按钮在底部（editorModalFooter）。整块主体
+// 是拖放目标（attachRect 记下它的矩形）。
 func (m *model) editorModalBody(c ui.C) {
-	ui.Column(c).FillWidth().Gap(12).Children(func() {
-		ui.FormField(c, &m.formTitle, "标题").FillWidth().Children(func() {
-			ui.TextField(c, &m.editTitle, "标题", "").FillWidth()
-		})
-		ui.FormField(c, &m.formRemark, "备注").FillWidth().Children(func() {
-			ui.TextField(c, &m.editRemark, "备注", "补充详情，可选").FillWidth()
-		})
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			ui.FormField(c, &m.formPrio, "优先级").Children(func() {
-				ui.Select(c, &m.editPrio, priorityChoices, priorityLabel).Width(110).Label("优先级")
+	body := ui.Scroll(c).FillWidth().MaxHeight(editBodyMaxHeight).Draw(m.attachRect)
+	body.Children(func() {
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			// 错误在弹窗里也看得到（页面的错误条被遮罩压暗）；放最上面，滚动位置起初就在这
+			if m.errorText != "" {
+				ui.Text(c, m.errorText).FontSize(12).Color(c.Theme().Danger)
+			}
+			ui.FormField(c, &m.formTitle, "标题").FillWidth().Children(func() {
+				m.editField(c, ui.TextField(c, &m.editTitle, "标题", "").FillWidth(), &m.editTitle, &m.editTitleSeen)
 			})
-			ui.FormField(c, &m.formDue, "到期时间").Grow(1).Children(func() {
-				ui.TextField(c, &m.editDue, "到期时间", localTimeLayout).FillWidth()
+			ui.FormField(c, &m.formRemark, "备注").FillWidth().Children(func() {
+				m.editField(c, ui.TextField(c, &m.editRemark, "备注", "补充详情，可选").FillWidth(), &m.editRemark, &m.editRemarkSeen)
 			})
-		})
+			ui.Row(c).FillWidth().Gap(12).Children(func() {
+				// FormField 没有固有宽度（Viva：要给 Width / FillWidth / Grow），不给就是
+				// 0 宽——2026-11-27 改用 FormField 起这个下拉一直没显示出来。
+				ui.FormField(c, &m.formPrio, "优先级").Width(150).Children(func() {
+					ui.Select(c, &m.editPrio, priorityChoices, priorityLabel).Width(110).Label("优先级")
+				})
+				ui.FormField(c, &m.formDue, "到期时间").Grow(1).Children(func() {
+					ui.TextField(c, &m.editDue, "到期时间", localTimeLayout).FillWidth()
+				})
+			})
 
-		// 系统维护的时间元信息（只读，轻量展示；归档时间仅在已归档时出现）
-		meta := "创建 " + m.editCreatedAt
-		if m.editCompletedAt != "" {
-			meta += " · 完成 " + m.editCompletedAt
-		} else {
-			meta += " · 未完成"
-		}
-		if m.editArchivedAt != "" {
-			meta += " · 归档 " + m.editArchivedAt
-		}
-		ui.Text(c, meta).FontSize(12).Muted()
+			// 系统维护的时间元信息（只读，轻量展示；归档时间仅在已归档时出现）
+			meta := "创建 " + m.editCreatedAt
+			if m.editCompletedAt != "" {
+				meta += " · 完成 " + m.editCompletedAt
+			} else {
+				meta += " · 未完成"
+			}
+			if m.editArchivedAt != "" {
+				meta += " · 归档 " + m.editArchivedAt
+			}
+			ui.Text(c, meta).FontSize(12).Muted()
 
-		if len(m.fields) > 0 {
-			ui.Divider(c)
-			ui.Row(c).FillWidth().Gap(8).Items(ui.Baseline).Children(func() {
-				ui.Text(c, "自定义字段").FontSize(12).Weight(gfx.WeightMedium)
-				ui.Text(c, "清空后保存即删除该值；没有改动的字段不会被覆盖").FontSize(12).Muted()
-			})
-			ui.Flow(c).Gap(12).LineGap(8).Children(func() {
-				for _, field := range m.fields {
-					m.fieldEditor(c, field)
-				}
-			})
+			// 附件（2026-11-30）：有附件才画 chips
+			m.attachmentChips(c)
+
+			if len(m.fields) > 0 {
+				ui.Divider(c)
+				ui.Row(c).FillWidth().Gap(8).Items(ui.Baseline).Children(func() {
+					ui.Text(c, "自定义字段").FontSize(12).Weight(gfx.WeightMedium)
+					ui.Text(c, "清空后保存即删除该值；没有改动的字段不会被覆盖").FontSize(12).Muted()
+				})
+				ui.Flow(c).Gap(12).LineGap(8).Children(func() {
+					for _, field := range m.fields {
+						m.fieldEditor(c, field)
+					}
+				})
+			}
+		})
+	})
+}
+
+// editBodyMaxHeight 编辑弹窗主体（可滚动）的高度上限。640 高的窗口里主体可用高度
+// 约 440，这个值在它之上：限高实际交给窗口，更小的窗口由布局自己收。
+const editBodyMaxHeight float32 = 460
+
+// editField 给编辑弹窗里的文本框接上「文件名粘贴识别」（2026-11-30）：在输入框里
+// Ctrl+V 贴「资源管理器复制的文件」，文本框收到的是文件名——认出来就回退文本、把
+// 文件挂到正在编辑的任务（captureFilePaste；回退要 RequestFrame 才落到编辑器上）。
+// Ctrl+Shift+V 与没聚焦文本框时的 Ctrl+V 由 model.Shortcut 统一接住，不在这里。
+func (m *model) editField(c ui.C, field ui.Box, value *string, seen *string) {
+	if field.Changed() && m.captureFilePaste(value, *seen, m.refToEditing) {
+		c.Canvas().RequestFrame()
+	}
+	*seen = *value
+}
+
+// refToEditing 输入框里识别出的文件粘贴 → 挂到正在编辑的任务（引用附件）。
+func (m *model) refToEditing(paths []string) {
+	m.attachRefPaths(m.editingID, paths)
+}
+
+// attachmentChips 编辑弹窗里已有附件的 chips（任务「任务应支持复制图片和文件进去」）：
+// 图片缩略图 / 文件扩展名徽标，可移除。没有附件时整段不画——默认窗口高度下弹窗主体
+// 已经顶格，空态文案放不下；入口在底部按钮，粘贴与拖放的说明在它们的提示里。
+// 附件改动立即入库，不随「保存」。
+func (m *model) attachmentChips(c ui.C) {
+	task := m.taskOf(m.editingID)
+	if len(m.editThumbs) == 0 && len(task.Files) == 0 {
+		return
+	}
+	ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
+		ui.Text(c, "附件").FontSize(12).Weight(gfx.WeightMedium)
+		ui.Badge(c, strconv.Itoa(len(m.editThumbs)+len(task.Files))).Secondary()
+	})
+	ui.Flow(c).Gap(8).Children(func() {
+		for i := range m.editThumbs {
+			th := &m.editThumbs[i]
+			imageID := th.image.ID
+			name, sub := th.image.FileName, fileSizeLabel(th.image.Size)
+			if short, stamp, ok := pastedImageChip(name); ok {
+				name, sub = short, stamp // 粘贴的位图：名字列放不下带时间的文件名，时间挪到副文案
+			}
+			m.chip(c.Key(imageID), name, sub, "",
+				"移除图片 "+th.image.FileName, th, func() { m.removeImage(m.editingID, imageID) })
+		}
+		for i := range task.Files {
+			file := &task.Files[i]
+			fileID := file.ID
+			sub := fileSizeLabel(file.Size)
+			if file.Kind == store.FileRef {
+				sub = "引用 · " + sub
+			}
+			m.chip(c.Key(fileID), file.FileName, sub, extBadge(file.FileName),
+				"移除文件 "+file.FileName, nil, func() { m.removeFile(m.editingID, fileID) })
 		}
 	})
 }
 
+// editorModalFooter 底部：左侧是附件入口（粘贴 / 添加图片 / 添加文件），右侧保存 /
+// 取消。附件入口放底部不占主体高度（默认窗口高度下主体已经顶格），主体滚动时也一直
+// 在。
 func (m *model) editorModalFooter(c ui.C) {
-	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+	ui.Row(c).FillWidth().Gap(8).Children(func() {
+		if ui.Button(c, "粘贴附件").Small().Ghost().Tooltip(pasteTooltip).Clicked() {
+			m.pasteIntoTask(m.editingID)
+		}
+		if ui.Button(c, "添加图片").Small().Ghost().Tooltip("选择图片文件，拷贝进任务").Clicked() {
+			m.pickImagesTo(m.editingID)
+		}
+		if ui.Button(c, "添加文件").Small().Ghost().Tooltip("选择任意文件，拷贝进任务；也可以把图片、文件直接拖到弹窗里").Clicked() {
+			m.pickFilesTo(m.editingID)
+		}
+		ui.Spacer(c)
 		if ui.Button(c, "保存").Small().Clicked() {
 			m.saveEdit(m.editingID)
 		}

@@ -36,8 +36,8 @@ func (m *model) syncDetailFiles() {
 	}
 }
 
-// pickFiles 打开系统文件对话框选任意文件（可多选），拷入应用数据目录。
-func (m *model) pickFiles() {
+// pickFilesTo 打开系统文件对话框选任意文件（可多选），拷入应用数据目录。
+func (m *model) pickFilesTo(taskID string) {
 	paths, err := app.OpenFiles(app.OpenFileOptions{
 		Title:         "添加文件",
 		AllowMultiple: true,
@@ -46,14 +46,14 @@ func (m *model) pickFiles() {
 		m.errorText = fmt.Sprintf("打开文件对话框失败：%v", err)
 		return
 	}
-	m.attachCopyFiles(paths)
+	m.attachCopyFilesTo(taskID, paths)
 }
 
-// attachCopyFiles 把磁盘文件逐份拷贝到抽屉当前任务（upload 模式）。
-func (m *model) attachCopyFiles(paths []string) {
+// attachCopyFilesTo 把磁盘文件逐份拷贝到指定任务（upload 模式）。
+func (m *model) attachCopyFilesTo(taskID string, paths []string) {
 	var fail error
 	for _, path := range paths {
-		if _, err := m.repo.AddFileCopy(m.detailKey.task, path); err != nil && fail == nil {
+		if _, err := m.repo.AddFileCopy(taskID, path); err != nil && fail == nil {
 			fail = err
 		}
 	}
@@ -63,7 +63,7 @@ func (m *model) attachCopyFiles(paths []string) {
 	m.afterAttachmentChange(fail)
 }
 
-// attachRefFromClipboard 把剪贴板内容存为路径引用（「从剪贴板引用」按钮）：
+// attachRefFromClipboard 把剪贴板内容存为路径引用（抽屉「从剪贴板引用」按钮）：
 // 先取文件对象（资源管理器里复制的文件）；没有则解析剪贴板文本里的路径
 // （每行一个，支持引号包裹与 file:// 前缀——从任何地方复制路径都能贴）。
 func (m *model) attachRefFromClipboard() {
@@ -72,19 +72,21 @@ func (m *model) attachRefFromClipboard() {
 		paths = clipboardTextPaths()
 	}
 	if len(paths) == 0 {
-		m.errorText = "剪贴板里没有文件或路径"
+		m.errorText = noClipText
 		return
 	}
-	m.attachRefPaths(paths)
+	if added := m.attachRefPaths(m.detailKey.task, paths); added > 0 {
+		m.toaster.Show(fmt.Sprintf("已引用 %d 个文件", added), "", ui.ToastSuccess)
+	}
 }
 
-// attachRefPaths 逐个把路径存为引用附件；单个失败（不存在、是目录）不中断
-// 其余路径，最后以错误条/toast 汇总。
-func (m *model) attachRefPaths(paths []string) {
+// attachRefPaths 逐个把路径存为指定任务的引用附件；单个失败（不存在、是目录）不中断
+// 其余路径，首个错误进错误条。返回成功个数，toast 由调用方按入口给。
+func (m *model) attachRefPaths(taskID string, paths []string) int {
 	var fail error
 	added := 0
 	for _, path := range paths {
-		if _, err := m.repo.AddFileRef(m.detailKey.task, path); err != nil {
+		if _, err := m.repo.AddFileRef(taskID, path); err != nil {
 			if fail == nil {
 				fail = err
 			}
@@ -95,17 +97,19 @@ func (m *model) attachRefPaths(paths []string) {
 	if fail != nil {
 		m.errorText = fmt.Sprintf("添加文件引用失败（%d 成功）：%v", added, fail)
 	}
-	if added > 0 {
-		m.toaster.Show(fmt.Sprintf("已引用 %d 个文件", added), "", ui.ToastSuccess)
-	}
 	m.afterAttachmentChange(fail)
+	return added
 }
+
+// maxClipPathText 剪贴板文本超过这个长度就不再逐行当路径试（粘贴按钮文案会在每次
+// 剪贴板变化时解析它；复制的长文不是路径清单）。
+const maxClipPathText = 8 << 10
 
 // clipboardTextPaths 解析剪贴板文本里的文件路径：每行一个；只保留磁盘上
 // 真实存在的路径（引用不存在的路径没有意义，AddFileRef 也会拒绝）。
 func clipboardTextPaths() []string {
 	text, err := app.ClipboardText()
-	if err != nil || strings.TrimSpace(text) == "" {
+	if err != nil || strings.TrimSpace(text) == "" || len(text) > maxClipPathText {
 		return nil
 	}
 	paths := make([]string, 0, 4)
@@ -134,9 +138,9 @@ func cleanRefPath(line string) string {
 	return strings.TrimSpace(path)
 }
 
-// removeDetailFile 删除抽屉里的一个文件附件（copy 连文件删，ref 只删记录）。
-func (m *model) removeDetailFile(fileID string) {
-	if err := m.repo.RemoveFile(m.detailKey.task, fileID); err != nil {
+// removeFile 删除任务的一个文件附件（抽屉与编辑弹窗共用；copy 连文件删，ref 只删记录）。
+func (m *model) removeFile(taskID, fileID string) {
+	if err := m.repo.RemoveFile(taskID, fileID); err != nil {
 		m.errorText = err.Error()
 		return
 	}
@@ -257,22 +261,10 @@ func (m *model) filesPanel(c ui.C) {
 						})
 					}
 					if ui.Button(c, "删除文件:"+file.FileName).XSmall().Ghost().Destructive().Clicked() {
-						c.After(func() { m.removeDetailFile(file.ID) })
+						c.After(func() { m.removeFile(m.detailKey.task, file.ID) })
 					}
 				})
 			})
-		}
-	})
-}
-
-// detailFooter 追加文件操作按钮（添加文件 / 从剪贴板加入文件引用）。
-func (m *model) detailFooterFiles(c ui.C) {
-	ui.Row(c).Gap(8).Children(func() {
-		if ui.Button(c, "添加文件").Small().Clicked() {
-			m.pickFiles()
-		}
-		if ui.Button(c, "从剪贴板引用").Small().Clicked() {
-			m.attachRefFromClipboard()
 		}
 	})
 }

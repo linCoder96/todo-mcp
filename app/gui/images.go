@@ -1,9 +1,12 @@
 // 图片附件（2026-11-26）：行内徽标数据 + 任务详情抽屉。
 // 缩略图解码在 ui.Effect 里异步跑（页面函数不落盘 IO）；解码目标 ≤thumbMaxDim
 // 设备像素，避免大图整张进显存。单张损坏跳过，不拖垮整个抽屉。
+// 粘贴（剪贴板 → 附件）的读取与目标路由在 paste.go；这里的添加/删除函数都带任务
+// id，抽屉、编辑弹窗与快捷新建共用。
 package gui
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"image"
@@ -85,7 +88,20 @@ func decodeThumbnail(path string) (gfx.Bitmap, float32, float32, error) {
 	if closeErr != nil {
 		return gfx.Bitmap{}, 0, 0, closeErr
 	}
+	return shrinkThumbnail(decoded)
+}
 
+// decodeThumbnailBytes 解码内存里的图片（快捷新建暂存的剪贴板位图）→ 同样的缩略图。
+func decodeThumbnailBytes(data []byte) (gfx.Bitmap, float32, float32, error) {
+	decoded, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return gfx.Bitmap{}, 0, 0, err
+	}
+	return shrinkThumbnail(decoded)
+}
+
+// shrinkThumbnail 把解码好的图片等比缩小（块平均）并转成预乘 BGRA 位图。
+func shrinkThumbnail(decoded image.Image) (gfx.Bitmap, float32, float32, error) {
 	src := toNRGBA(decoded)
 	bounds := src.Bounds()
 	srcW, srcH := bounds.Dx(), bounds.Dy()
@@ -199,15 +215,15 @@ func (m *model) afterImageChange(failErr error) {
 	}
 }
 
-// attachFiles 把拖入/选中的文件挂到抽屉当前任务：可解码的图片走图片附件，
+// attachFilesTo 把拖入/选中的文件挂到指定任务：可解码的图片走图片附件，
 // 其它文件拷入应用数据目录做文件附件；逐张尝试，单张失败记首个错误。
-func (m *model) attachFiles(paths []string) {
+func (m *model) attachFilesTo(taskID string, paths []string) {
 	var fail error
 	for _, path := range paths {
-		if _, err := m.repo.AddImageFile(m.detailKey.task, path); err == nil {
+		if _, err := m.repo.AddImageFile(taskID, path); err == nil {
 			continue
 		}
-		if _, err := m.repo.AddFileCopy(m.detailKey.task, path); err != nil && fail == nil {
+		if _, err := m.repo.AddFileCopy(taskID, path); err != nil && fail == nil {
 			fail = err
 		}
 	}
@@ -228,30 +244,8 @@ func (m *model) afterAttachmentChange(failErr error) {
 	}
 }
 
-// pasteFromClipboard 智能粘贴（抽屉内 Ctrl+V 与「从剪贴板粘贴」共用）：
-// 剪贴板是图片 → 图片附件；是文件对象或路径文本 → 路径引用附件；都没有则提示。
-func (m *model) pasteFromClipboard() {
-	if png, err := app.ClipboardImagePNG(); err == nil && len(png) > 0 {
-		if _, err := m.repo.AddImageBytes(m.detailKey.task, "剪贴板.png", png); err != nil {
-			m.errorText = err.Error()
-			return
-		}
-		m.afterImageChange(nil)
-		return
-	}
-	paths, err := app.ClipboardFiles()
-	if err != nil || len(paths) == 0 {
-		paths = clipboardTextPaths()
-	}
-	if len(paths) == 0 {
-		m.errorText = "剪贴板里没有图片、文件或路径"
-		return
-	}
-	m.attachRefPaths(paths)
-}
-
-// pickImages 打开系统文件对话框选图片（可多选）。
-func (m *model) pickImages() {
+// pickImagesTo 打开系统文件对话框选图片（可多选），挂到指定任务。
+func (m *model) pickImagesTo(taskID string) {
 	paths, err := app.OpenFiles(app.OpenFileOptions{
 		Title:         "添加图片",
 		AllowMultiple: true,
@@ -265,45 +259,64 @@ func (m *model) pickImages() {
 		m.errorText = fmt.Sprintf("打开文件对话框失败：%v", err)
 		return
 	}
-	m.attachFiles(paths)
+	m.attachFilesTo(taskID, paths)
 }
 
-// removeThumbImage 删除抽屉里的一张图片。
-func (m *model) removeThumbImage(imageID string) {
-	if err := m.repo.RemoveImage(m.detailKey.task, imageID); err != nil {
+// removeImage 删除任务的一张图片（抽屉与编辑弹窗共用）。
+func (m *model) removeImage(taskID, imageID string) {
+	if err := m.repo.RemoveImage(taskID, imageID); err != nil {
 		m.errorText = err.Error()
 		return
 	}
 	m.afterImageChange(nil)
 }
 
-// Shortcut 处理 Ctrl+V 粘贴（app.Config.OnShortcut；无文本框聚焦时才轮到这里，
-// 聚焦的文本框自己消费剪贴板）。
+// Shortcut 是 app.Config.OnShortcut，处理粘贴键：Ctrl+V（Primary+V）与 Ctrl+Shift+V
+// （Primary+Shift+V）。聚焦的文本框先吃掉普通 Ctrl+V，应用只在文本框没有焦点时收到
+// 它；带 Shift 的组合不归文本框，任何位置都到得了。目标见 pasteByContext。
 func (m *model) Shortcut(event gfx.KeyEvent) gfx.EventResult {
-	if !m.detailOpen || event.Release {
+	if event.Release || event.Repeat || event.Text != "v" {
 		return gfx.EventResult{}
 	}
-	if event.Modifiers&gfx.ModifierControl == 0 || event.Text != "v" {
+	// 只认 Ctrl / Primary（可带 Shift）；Alt 的组合留给输入法（AltGr = Ctrl+Alt）
+	if event.Modifiers&(gfx.ModifierControl|gfx.ModifierMeta) == 0 || event.Modifiers&gfx.ModifierAlt != 0 {
 		return gfx.EventResult{}
 	}
-	m.pasteFromClipboard()
+	if !m.pasteByContext() {
+		return gfx.EventResult{}
+	}
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
-// FileDrop 详情抽屉拖放区接收文件（app.Config.OnFileDrop）；其余位置不接管，
-// 系统显示不可拖入。
+// FileDrop 接收系统拖入的文件（app.Config.OnFileDrop）。三个目标：详情抽屉的虚线框
+// （贴进抽屉的任务）、编辑弹窗的附件区（贴进正在编辑的任务）、快捷新建整块（先暂存，
+// 回车随任务入库）。后两块里有输入框和按钮盖在容器上，拖放事件的目标是它们而不是
+// 容器，所以按坐标认领。其余位置不接管，系统显示不可拖入。
 func (m *model) FileDrop(event gfx.FileDropEvent) gfx.EventResult {
-	if !m.detailOpen || event.Target != m.drawerDropID {
+	dropped := event.Phase == gfx.FileDropDrop
+	switch {
+	case m.detailOpen && !m.drawerDropID.IsZero() && event.Target == m.drawerDropID:
+		if dropped {
+			m.attachFilesTo(m.detailKey.task, event.Paths)
+		}
+	case m.editModalOpen && m.editingID != "" && pointInRect(event.X, event.Y, m.attachBounds):
+		if dropped {
+			m.attachFilesTo(m.editingID, event.Paths)
+		}
+	case m.section == navSections[0] && !m.detailOpen && !m.editModalOpen &&
+		pointInRect(event.X, event.Y, m.composeBounds):
+		if dropped {
+			m.stageDropped(event.Paths)
+		}
+	default:
 		return gfx.EventResult{}
 	}
-	switch event.Phase {
-	case gfx.FileDropOver, gfx.FileDropLeave:
-		return gfx.EventResult{Handled: true}
-	case gfx.FileDropDrop:
-		m.attachFiles(event.Paths)
-		return gfx.EventResult{Handled: true, Repaint: true}
-	}
-	return gfx.EventResult{}
+	return gfx.EventResult{Handled: true, Repaint: dropped}
+}
+
+// pointInRect 点是否落在矩形内（含边界）。
+func pointInRect(x, y float32, r gfx.Rect) bool {
+	return r.Width > 0 && r.Height > 0 && x >= r.X && x <= r.X+r.Width && y >= r.Y && y <= r.Y+r.Height
 }
 
 // ---- 抽屉声明 ----
@@ -358,7 +371,7 @@ func (m *model) thumbCard(c ui.C, th *thumb) {
 			Radius(theme.Metrics.RadiusItem()).Clip()
 		ui.Text(c, th.image.FileName).Ellipsis().FontSize(theme.Metrics.FontSizeS).Muted()
 		if ui.Button(c, "删除图片 "+th.image.FileName).XSmall().Ghost().Destructive().Clicked() {
-			m.removeThumbImage(th.image.ID)
+			m.removeImage(m.detailKey.task, th.image.ID)
 		}
 	})
 }
@@ -380,13 +393,13 @@ func (m *model) dropZone(c ui.C) {
 func (m *model) detailFooter(c ui.C) {
 	ui.Row(c).Gap(8).Children(func() {
 		if ui.Button(c, "添加图片").Small().Clicked() {
-			m.pickImages()
+			m.pickImagesTo(m.detailKey.task)
 		}
-		if ui.Button(c, "从剪贴板粘贴").Small().Clicked() {
-			m.pasteFromClipboard()
+		if ui.Button(c, "从剪贴板粘贴").Small().Tooltip(pasteTooltip).Clicked() {
+			m.pasteIntoTask(m.detailKey.task)
 		}
 		if ui.Button(c, "添加文件").Small().Clicked() {
-			m.pickFiles()
+			m.pickFilesTo(m.detailKey.task)
 		}
 		if ui.Button(c, "从剪贴板引用").Small().Clicked() {
 			m.attachRefFromClipboard()
