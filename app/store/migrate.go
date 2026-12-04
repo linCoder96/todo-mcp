@@ -101,7 +101,6 @@ CREATE TABLE IF NOT EXISTS task_files (
 CREATE INDEX IF NOT EXISTS idx_task_files_task ON task_files (task_id, position);
 `
 
-
 // v5（2026-11-26，视图偏好持久化）：app_prefs 单行表，承载任务清单的
 // 状态 tab、筛选条件、排序、分组（ViewPrefs JSON）。单用户桌面应用，
 // 主键固定 1；写侧全量覆盖（UPSERT），无历史版本需求。
@@ -122,8 +121,15 @@ const schemaV6 = `
 ALTER TABLE tasks ADD COLUMN archived_at INTEGER;
 `
 
+// v7（2026-12-04，日历多视图）：tasks 增加 start_at 列（任务开始日期）。
+//   - NULL = 未设置；非 NULL = 本地日期零点的 UTC 毫秒。与 due_at 组成
+//     [开始, 结束] 闭区间，日历按区间每一天上历（见 calendar_range.go）。
+const schemaV7 = `
+ALTER TABLE tasks ADD COLUMN start_at INTEGER;
+`
+
 // 当前最新 schema 版本。
-const latestVersion = 6
+const latestVersion = 7
 
 func migrate(db *sql.DB) error {
 	var version int
@@ -161,6 +167,11 @@ func migrate(db *sql.DB) error {
 	if version < 6 {
 		if _, err := db.Exec(schemaV6); err != nil {
 			return fmt.Errorf("执行 v6 迁移失败: %w", err)
+		}
+	}
+	if version < 7 {
+		if _, err := db.Exec(schemaV7); err != nil {
+			return fmt.Errorf("执行 v7 迁移失败: %w", err)
 		}
 	}
 	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", latestVersion)); err != nil {

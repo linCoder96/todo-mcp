@@ -53,6 +53,7 @@ func TestTaskOutTimeFormat(t *testing.T) {
 		Description: &description,
 		Priority:    2,
 		DueAt:       new(int64(1774261200123)),
+		StartAt:     new(int64(1774261200000)),
 		Status:      1,
 		CompletedAt: new(int64(1774261200456)),
 		CreatedAt:   1774261200789,
@@ -76,9 +77,12 @@ func TestTaskOutTimeFormat(t *testing.T) {
 	if out.CreatedAt != "2026-03-23T10:20:00.789Z" {
 		t.Fatalf("created_at = %s", out.CreatedAt)
 	}
+	if out.StartAt == nil || *out.StartAt != "2026-03-23T10:20:00Z" {
+		t.Fatalf("start_at = %v", out.StartAt)
+	}
 
 	empty := newTaskOut(&store.Task{ID: "02a", Title: "t"})
-	if empty.Description != nil || empty.DueAt != nil || empty.CompletedAt != nil {
+	if empty.Description != nil || empty.DueAt != nil || empty.StartAt != nil || empty.CompletedAt != nil {
 		t.Fatalf("空字段应为 null: %+v", empty)
 	}
 }

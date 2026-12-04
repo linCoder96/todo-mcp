@@ -1027,8 +1027,11 @@ func (m *model) editorModalBody(c ui.C) {
 			ui.Row(c).FillWidth().Gap(12).Children(func() {
 				// FormField 没有固有宽度（Viva：要给 Width / FillWidth / Grow），不给就是
 				// 0 宽——2026-11-27 改用 FormField 起这个下拉一直没显示出来。
-				ui.FormField(c, &m.formPrio, "优先级").Width(150).Children(func() {
-					ui.Select(c, &m.editPrio, priorityChoices, priorityLabel).Width(110).Label("优先级")
+				ui.FormField(c, &m.formPrio, "优先级").Width(120).Children(func() {
+					ui.Select(c, &m.editPrio, priorityChoices, priorityLabel).Width(90).Label("优先级")
+				})
+				ui.FormField(c, &m.formStart, "开始日期").Grow(1).Children(func() {
+					ui.TextField(c, &m.editStart, "开始日期", localDateLayout).FillWidth()
 				})
 				ui.FormField(c, &m.formDue, "到期时间").Grow(1).Children(func() {
 					ui.TextField(c, &m.editDue, "到期时间", localTimeLayout).FillWidth()

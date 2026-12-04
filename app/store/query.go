@@ -72,6 +72,8 @@ func builtinColumn(fieldID string) (column string, kind FieldType) {
 		return "priority", FieldTypeNumber
 	case "due_at":
 		return "due_at", FieldTypeDate
+	case "start_at":
+		return "start_at", FieldTypeDate
 	case "status":
 		return "status", FieldTypeNumber
 	case "created_at":

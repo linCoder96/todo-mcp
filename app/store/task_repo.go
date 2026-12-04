@@ -46,11 +46,12 @@ type TaskInput struct {
 	Description *string
 	Priority    int
 	DueAt       *int64
+	StartAt     *int64 // 开始日期（本地日期零点，UTC epoch 毫秒）；nil = 未设置
 	// Values 是创建时的自定义字段值（协议形状，键=字段名，见 value.go 头注释）。
 	Values map[string]json.RawMessage
 }
 
-const taskColumns = `id, title, description, priority, due_at, status, archived_at, completed_at, created_at, updated_at`
+const taskColumns = `id, title, description, priority, due_at, start_at, status, archived_at, completed_at, created_at, updated_at`
 
 // scanner 同时适配 *sql.Row 与 *sql.Rows。
 type scanner interface {
@@ -62,9 +63,9 @@ type scanner interface {
 func scanTask(row scanner) (*Task, error) {
 	task := &Task{}
 	var description sql.NullString
-	var dueAt, archivedAt, completedAt sql.NullInt64
+	var dueAt, startAt, archivedAt, completedAt sql.NullInt64
 	err := row.Scan(
-		&task.ID, &task.Title, &description, &task.Priority, &dueAt,
+		&task.ID, &task.Title, &description, &task.Priority, &dueAt, &startAt,
 		&task.Status, &archivedAt, &completedAt, &task.CreatedAt, &task.UpdatedAt,
 	)
 	if err != nil {
@@ -78,6 +79,9 @@ func scanTask(row scanner) (*Task, error) {
 	}
 	if dueAt.Valid {
 		task.DueAt = &dueAt.Int64
+	}
+	if startAt.Valid {
+		task.StartAt = &startAt.Int64
 	}
 	if archivedAt.Valid {
 		task.ArchivedAt = &archivedAt.Int64
@@ -132,9 +136,9 @@ func (r *TaskRepo) Create(in TaskInput) (*Task, error) {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		`INSERT INTO tasks (id, title, description, priority, due_at, status, completed_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
-		identifier.String(), in.Title, in.Description, in.Priority, in.DueAt, now, now,
+		`INSERT INTO tasks (id, title, description, priority, due_at, start_at, status, completed_at, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+		identifier.String(), in.Title, in.Description, in.Priority, in.DueAt, in.StartAt, now, now,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建任务失败: %w", err)
@@ -322,6 +326,19 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 		changed = true
 	}
 
+	if patch.StartAt != nil {
+		if *patch.StartAt == nil {
+			task.StartAt = nil
+		} else {
+			millis, err := rfc3339ToMs(**patch.StartAt)
+			if err != nil {
+				return nil, fmt.Errorf("开始日期格式错误: %w", err)
+			}
+			task.StartAt = &millis
+		}
+		changed = true
+	}
+
 	// 自定义字段值三态：patch.Values 缺席 → 不动；显式 null → 清空全部；
 	// 内层某键 null → 清该项；有值 → 设置。解析校验与写入同事务。
 	if patch.Values != nil {
@@ -354,8 +371,8 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 
 	task.UpdatedAt = time.Now().UnixMilli()
 	_, err = tx.Exec(
-		`UPDATE tasks SET title = ?, description = ?, priority = ?, due_at = ?, updated_at = ? WHERE id = ?`,
-		task.Title, task.Description, task.Priority, task.DueAt, task.UpdatedAt, id,
+		`UPDATE tasks SET title = ?, description = ?, priority = ?, due_at = ?, start_at = ?, updated_at = ? WHERE id = ?`,
+		task.Title, task.Description, task.Priority, task.DueAt, task.StartAt, task.UpdatedAt, id,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("更新任务失败: %w", err)

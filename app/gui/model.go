@@ -14,7 +14,6 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/calendar"
 	"github.com/vivaui/viva/ui/chart"
 )
 
@@ -26,6 +25,9 @@ var priorityLabels = [...]string{"无", "低", "中", "高"}
 
 // 到期输入/展示格式：Viva 无 HTML datetime-local，按 §7.1 用 TextField 解析。
 const localTimeLayout = "2006-01-02 15:04"
+
+// localDateLayout 是开始日期（只到日）的输入/展示格式。
+const localDateLayout = "2006-01-02"
 
 // taskView 把每次重查时算好的展示文本缓存下来，避免每次重绘重复格式化
 // （官方 skill §2：声明组件与布局不得每次绘制分配）。
@@ -75,6 +77,7 @@ type model struct {
 	editOrigRemark  string // 打开弹窗时备注原值；保存时比较决定写/清空/不动
 	editPrio        int
 	editDue         string
+	editStart       string // 开始日期（yyyy-MM-dd，可空）
 	editCreatedAt   string // 创建时间（只读展示，编辑弹窗打开时填充）
 	editCompletedAt string // 完成时间（只读展示；未完成为空）
 	editArchivedAt  string // 归档时间（只读展示；未归档为空）
@@ -83,8 +86,8 @@ type model struct {
 	formTitle  ui.FormFieldState
 	formRemark ui.FormFieldState
 	formPrio   ui.FormFieldState
+	formStart  ui.FormFieldState
 	formDue    ui.FormFieldState
-	formCustom ui.FormFieldState // 自定义字段区（组标题行，不参与对齐）
 	// 行内编辑的自定义字段值缓冲（键=字段名，文本形态）。值用 *string：文本框直接
 	// 绑定它，地址在 beginEdit 之间保持不变，输入状态（光标、焦点）才不会丢。
 	editValues map[string]*string
@@ -190,29 +193,21 @@ type model struct {
 	dashError     string
 	dashChart     chart.BarChartView
 
-	// 日历视图（2026-11-30）：月历 + 当日任务侧栏。数据独立于任务清单的
-	// tab/筛选（与仪表盘同口径：全部未归档任务），refresh 末尾统一重查；
-	// 文本在换月/重查/选中变化时缓存，绘制零分配（官方 skill §2）。
-	calMonth     time.Time        // 当前显示月份的 1 号（本地时区零点）
-	calSelected  time.Time        // 选中日期（本地时区零点）
-	calKey       int              // calMonth 的年*12+月烙印；变化或重查时重建文本缓存
-	calDirty     bool             // 数据重查后置位，下次绘制前重建
-	calTitle     string           // 月标题「2026年11月」
-	calNums      [42]string       // 日号文本
-	calA11y      [42]string       // 日期完整可达名
-	calHints     [42]string       // 日期格任务计数提示（可达性）
-	calCells     [42]calendar.Day // 月网格复用缓冲
-	calTasks     []*store.Task    // 有截止时间的未归档任务（按截止时间升序）
-	calByDay     map[string][]int // 本地日期 → calTasks 下标
-	calSide      []calSideItem    // 选中日期的任务条目
-	calSideTitle string           // 侧栏日期标题
-	calSideCount string           // 侧栏计数文案
-	calDraft     string           // 侧栏当日快捷新建输入
-	calError     string           // 日历查询错误（只提示不阻塞）
-	calPrev      gfx.ID           // 上一月按钮身份
-	calNext      gfx.ID           // 下一月按钮身份
-	calDayIDs    [42]gfx.ID       // 日期格身份（下标 = 网格位置）
-	calCal       calendar.State   // ui/calendar 控件状态（含 handlers，勿拷贝）
+	// 日历视图（2026-12-04 多视图）：日/周/月三档；任务按 [开始, 结束] 区间
+	// 上历，完成日额外显示；月格按格高自适应 3~5 条。数据按可见日期范围查询，
+	// refresh/换视图/翻页时重建缓存，绘制只读。
+	calView     string        // calViewDay / calViewWeek / calViewMonth
+	calMonth    time.Time     // 月视图显示的 1 号（本地时区零点）
+	calSelected time.Time     // 选中日期（本地时区零点）
+	calTitle    string        // 工具栏标题
+	calDays     []time.Time   // 当前视图可见日期（月=补齐网格，周=7，日=1）
+	calDayNums  []string      // 可见日期的日号文本
+	calDayA11y  []string      // 日期完整可达名
+	calDayHints []string      // 日期任务计数提示（可达性）
+	calDayTasks [][]int       // 可见日期 → calTasks 下标（按截止时刻排序）
+	calTasks    []*store.Task // 可见范围查询结果
+	calDraft    string        // 日视图快捷新建输入
+	calError    string        // 日历查询错误（只提示不阻塞）
 
 	// 表格线条 painter（2026-11-26）：newModel 一次建好，声明处复用，
 	// 避免每个单元格每帧新建 Draw 闭包（「分配节俭」规则）。颜色在绘制时
@@ -261,20 +256,11 @@ func newModel(repo *store.TaskRepo) *model {
 	// 行多选：选择集由 list 原生手势与序号列复选框共同读写。
 	m.list.Selection = &m.chosen
 
-	// 日历（2026-11-30）：默认当前月、选中今天；控件身份只建一次。
+	// 日历（2026-12-04 多视图）：默认月视图、选中今天。
 	now := time.Now()
+	m.calView = calViewMonth
 	m.calMonth = firstOfMonth(now)
 	m.calSelected = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-	m.calKey = -1
-	m.calByDay = map[string][]int{}
-	m.calPrev, m.calNext = gfx.Item(9001), gfx.Item(9002)
-	for i := range m.calDayIDs {
-		m.calDayIDs[i] = gfx.Item(9100 + i)
-	}
-	m.calCal.Options.PreviousID = m.calPrev
-	m.calCal.Options.NextID = m.calNext
-	m.calCal.Options.PreviousLabel = "上一月"
-	m.calCal.Options.NextLabel = "下一月"
 	// 表格线条 painter（颜色在绘制时取 d.Theme，light/dark 自动正确）。
 	m.rowHline = func(d *ui.DrawContext) {
 		d.Canvas.Fill(gfx.Rect{X: d.Rect.X, Y: d.Rect.Y + d.Rect.Height - 1,
@@ -327,17 +313,22 @@ func (m *model) loadViewPrefs() error {
 	m.sortField = prefs.SortField
 	m.sortDesc = prefs.SortDesc && prefs.SortField != ""
 	m.groupBy = prefs.GroupBy
+	switch prefs.CalendarView {
+	case calViewDay, calViewWeek, calViewMonth:
+		m.calView = prefs.CalendarView
+	}
 	return nil
 }
 
 // saveViewPrefs 把当前视图状态写进 app_prefs；失败只提示不回滚（下次变更会重写）。
 func (m *model) saveViewPrefs() {
 	prefs := &store.ViewPrefs{
-		StatusTab: m.tab,
-		Conds:     m.filterConds,
-		SortField: m.sortField,
-		SortDesc:  m.sortDesc,
-		GroupBy:   m.groupBy,
+		StatusTab:    m.tab,
+		Conds:        m.filterConds,
+		SortField:    m.sortField,
+		SortDesc:     m.sortDesc,
+		GroupBy:      m.groupBy,
+		CalendarView: m.calView,
 	}
 	if err := m.repo.SaveViewPrefs(prefs); err != nil {
 		m.errorText = err.Error()
@@ -631,6 +622,10 @@ func (m *model) beginEdit(task *store.Task) {
 	if task.DueAt != nil {
 		m.editDue = time.UnixMilli(*task.DueAt).In(time.Local).Format(localTimeLayout)
 	}
+	m.editStart = ""
+	if task.StartAt != nil {
+		m.editStart = time.UnixMilli(*task.StartAt).In(time.Local).Format(localDateLayout)
+	}
 	m.editCreatedAt = time.UnixMilli(task.CreatedAt).In(time.Local).Format(localTimeLayout)
 	m.editCompletedAt = ""
 	if task.CompletedAt != nil {
@@ -699,6 +694,7 @@ func (m *model) saveEdit(id string) {
 		Title:    new(new(title)),
 		Priority: new(new(m.editPrio)),
 		DueAt:    new((*string)(nil)),
+		StartAt:  new((*string)(nil)),
 	}
 	if text := strings.TrimSpace(m.editDue); text != "" {
 		local, err := time.ParseInLocation(localTimeLayout, text, time.Local)
@@ -708,6 +704,15 @@ func (m *model) saveEdit(id string) {
 		}
 		rfc3339 := local.UTC().Format(time.RFC3339)
 		patch.DueAt = new(new(rfc3339))
+	}
+	if text := strings.TrimSpace(m.editStart); text != "" {
+		local, err := time.ParseInLocation(localDateLayout, text, time.Local)
+		if err != nil {
+			m.errorText = fmt.Sprintf("开始日期格式应为 %s：%v", localDateLayout, err)
+			return
+		}
+		rfc3339 := local.UTC().Format(time.RFC3339)
+		patch.StartAt = new(new(rfc3339))
 	}
 	remark := strings.TrimSpace(m.editRemark)
 	if remark != strings.TrimSpace(m.editOrigRemark) {

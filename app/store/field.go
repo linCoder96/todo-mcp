@@ -68,6 +68,7 @@ var builtinFields = []Field{
 	{ID: "description", Name: "备注", Type: FieldTypeText, Display: DisplayPlain},
 	{ID: "priority", Name: "优先级", Type: FieldTypeSingleSelect, Display: DisplayPlain},
 	{ID: "due_at", Name: "到期时间", Type: FieldTypeDate, Display: DisplayPlain},
+	{ID: "start_at", Name: "开始日期", Type: FieldTypeDate, Display: DisplayPlain},
 	{ID: "status", Name: "状态", Type: FieldTypeSingleSelect, Display: DisplayPlain},
 	{ID: "archived_at", Name: "归档时间", Type: FieldTypeDate, Display: DisplayPlain},
 	{ID: "completed_at", Name: "完成时间", Type: FieldTypeDate, Display: DisplayPlain},

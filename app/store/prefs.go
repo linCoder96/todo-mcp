@@ -24,6 +24,9 @@ type ViewPrefs struct {
 	SortField string       `json:"sort_field"` // 空 = 默认排序
 	SortDesc  bool         `json:"sort_desc"`  // 仅 SortField 非空时有意义
 	GroupBy   string       `json:"group_by"`   // 空 = 平铺
+	// CalendarView 是日历页视图档位（2026-12-04）："day" / "week" / "month"；
+	// 空 = 旧偏好/首启，由 GUI 兜底为月视图。
+	CalendarView string `json:"calendar_view,omitempty"`
 }
 
 const prefsID = 1 // 单行表固定主键

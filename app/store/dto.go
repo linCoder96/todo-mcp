@@ -19,6 +19,9 @@ type Task struct {
 	Description *string
 	Priority    int // 0=无 1=低 2=中 3=高
 	DueAt       *int64
+	// StartAt 是任务开始日期（2026-12-04 日历多视图）：UTC epoch 毫秒，输入只到
+	// 本地日期。NULL = 未设置。日历按 [date(start_at), date(due_at)] 区间上历。
+	StartAt     *int64
 	Status      int // 0=进行中 1=已完成
 	ArchivedAt  *int64
 	CompletedAt *int64
@@ -53,6 +56,7 @@ type TaskPatch struct {
 	Description **string `json:"description,omitempty"`
 	Priority    **int    `json:"priority,omitempty"`
 	DueAt       **string `json:"due_at,omitempty"`
+	StartAt     **string `json:"start_at,omitempty"`
 	// Values 是自定义字段值补丁（键=字段名）：
 	//   整个 values 缺席 → 全部自定义值不动；值为 null 的键 → 清空该字段；有值 → 设置。
 	Values **map[string]json.RawMessage `json:"values,omitempty"`
@@ -80,6 +84,7 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 		Description json.RawMessage `json:"description"`
 		Priority    json.RawMessage `json:"priority"`
 		DueAt       json.RawMessage `json:"due_at"`
+		StartAt     json.RawMessage `json:"start_at"`
 		Values      json.RawMessage `json:"values"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -99,6 +104,10 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	dueAt, err := decodePatchField[string](raw.DueAt)
+	if err != nil {
+		return err
+	}
+	startAt, err := decodePatchField[string](raw.StartAt)
 	if err != nil {
 		return err
 	}
@@ -122,6 +131,7 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 	patch.Description = description
 	patch.Priority = priority
 	patch.DueAt = dueAt
+	patch.StartAt = startAt
 	patch.Values = values
 	return nil
 }

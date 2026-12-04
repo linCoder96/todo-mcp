@@ -30,6 +30,7 @@ const createTaskSchema = `{
     "description": { "type": "string", "maxLength": 5000, "description": "任务详情（可选）" },
     "priority":    { "type": "integer", "enum": [0, 1, 2, 3], "default": 0, "description": "优先级：0=无 1=低 2=中 3=高" },
     "due_at":      { "type": "string", "format": "date-time", "description": "到期时间，RFC3339（可选）" },
+    "start_at":    { "type": "string", "format": "date-time", "description": "开始日期，RFC3339（可选；日历按开始~到期区间上历）" },
     "values":      { "type": "object", "additionalProperties": true, "description": "自定义字段值：键=字段名，值按字段类型（文本=string、数字=number、日期=RFC3339、单选=string、多选=string 数组），见 list_fields" }
   },
   "required": ["title"],
@@ -46,7 +47,7 @@ const listTasksSchema = `{
     "filter":   { "type": "array", "maxItems": 10, "items": {
                    "type": "object",
                    "properties": {
-                     "field": { "type": "string", "description": "字段：内置名（title/description/priority/due_at/status/created_at/completed_at）或自定义字段名" },
+                     "field": { "type": "string", "description": "字段：内置名（title/description/priority/due_at/start_at/status/created_at/completed_at）或自定义字段名" },
                      "op":    { "type": "string", "enum": ["eq", "contains", "gt", "lt", "is", "has", "before", "after", "empty", "not_empty"], "description": "操作符，按字段类型限制（见 list_fields）" },
                      "value": { "description": "比较值：文本/选项=string，数字=number，日期=RFC3339；empty/not_empty 省略" }
                    },
@@ -75,6 +76,7 @@ const updateTaskSchema = `{
     "description": { "type": ["string", "null"], "maxLength": 5000, "description": "新详情；传 null 清空（可选）" },
     "priority":    { "type": "integer", "enum": [0, 1, 2, 3], "description": "新优先级（可选）" },
     "due_at":      { "type": ["string", "null"], "format": "date-time", "description": "新到期时间；传 null 清除到期（可选）" },
+    "start_at":    { "type": ["string", "null"], "format": "date-time", "description": "新开始日期；传 null 清除（可选）" },
     "values":      { "type": ["object", "null"], "additionalProperties": true, "description": "自定义字段值：键=字段名，值按字段类型；传 null 清空某字段值（可选）" }
   },
   "required": ["id"],
@@ -219,10 +221,15 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 					return invalidParams("到期时间必须是合法 RFC3339: %v", err)
 				}
 			}
+			if in.StartAt != nil {
+				if _, err := parseRFC3339(*in.StartAt); err != nil {
+					return invalidParams("开始日期必须是合法 RFC3339: %v", err)
+				}
+			}
 			return nil
 		},
 		func(_ context.Context, in createInput) (taskOut, error) {
-			var dueAt *int64
+			var dueAt, startAt *int64
 			if in.DueAt != nil {
 				millis, err := parseRFC3339(*in.DueAt)
 				if err != nil {
@@ -230,11 +237,19 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 				}
 				dueAt = &millis
 			}
+			if in.StartAt != nil {
+				millis, err := parseRFC3339(*in.StartAt)
+				if err != nil {
+					return taskOut{}, invalidParams("开始日期必须是合法 RFC3339: %v", err)
+				}
+				startAt = &millis
+			}
 			task, err := repo.Create(store.TaskInput{
 				Title:       in.Title,
 				Description: in.Description,
 				Priority:    in.Priority,
 				DueAt:       dueAt,
+				StartAt:     startAt,
 				Values:      in.Values,
 			})
 			if err != nil {
@@ -285,6 +300,11 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			if patch.DueAt != nil && *patch.DueAt != nil {
 				if _, err := parseRFC3339(**patch.DueAt); err != nil {
 					return invalidParams("到期时间必须是合法 RFC3339: %v", err)
+				}
+			}
+			if patch.StartAt != nil && *patch.StartAt != nil {
+				if _, err := parseRFC3339(**patch.StartAt); err != nil {
+					return invalidParams("开始日期必须是合法 RFC3339: %v", err)
 				}
 			}
 			return nil
