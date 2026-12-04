@@ -58,11 +58,13 @@ jobs:
       - name: 构建与 go.mod 版本一致的 viva 工具
         run: go build -o viva-tool github.com/vivaui/viva/cmd/viva
 
-      # GitHub windows 镜像已装 NSIS，保险起见把安装目录补进 PATH
-      - name: 补充 NSIS 路径（仅 windows）
+      # GitHub windows 镜像不含 NSIS：用 choco 安装（viva 构建安装器需要 makensis）
+      - name: 安装 NSIS（仅 windows）
         if: matrix.target == 'windows'
         shell: bash
-        run: echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
+        run: |
+          choco install nsis --no-progress -y
+          echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
 
       # 包版本改写为 tag 版本，保证产物文件名（{exe}-{version}-{target}-{arch}）与 tag 一致
       - name: 对齐 tag 与包版本号
