@@ -245,21 +245,27 @@ func (m *model) afterAttachmentChange(failErr error) {
 }
 
 // pickImagesTo 打开系统文件对话框选图片（可多选），挂到指定任务。
-func (m *model) pickImagesTo(taskID string) {
-	paths, err := app.OpenFiles(app.OpenFileOptions{
-		Title:         "添加图片",
-		AllowMultiple: true,
-		Filters: []app.FileFilter{
-			{Name: "PNG 图片", Pattern: "*.png"},
-			{Name: "JPEG 图片", Pattern: "*.jpg;*.jpeg"},
-			{Name: "GIF 图片", Pattern: "*.gif"},
-		},
+//
+// 与 pickFilesTo 相同，对话框经 c.After 推迟到本次绘制结束后打开：原生对话框
+// 不得在绘制进行中打开，否则它的嵌套消息循环会重入本窗口的事件，弹窗收不了尾
+// （任务 01a2406c）。只能在控件的点击处理里调用。
+func (m *model) pickImagesTo(c ui.C, taskID string) {
+	c.After(func() {
+		paths, err := app.OpenFiles(app.OpenFileOptions{
+			Title:         "添加图片",
+			AllowMultiple: true,
+			Filters: []app.FileFilter{
+				{Name: "PNG 图片", Pattern: "*.png"},
+				{Name: "JPEG 图片", Pattern: "*.jpg;*.jpeg"},
+				{Name: "GIF 图片", Pattern: "*.gif"},
+			},
+		})
+		if err != nil {
+			m.errorText = fmt.Sprintf("打开文件对话框失败：%v", err)
+			return
+		}
+		m.attachFilesTo(taskID, paths)
 	})
-	if err != nil {
-		m.errorText = fmt.Sprintf("打开文件对话框失败：%v", err)
-		return
-	}
-	m.attachFilesTo(taskID, paths)
 }
 
 // removeImage 删除任务的一张图片（抽屉与编辑弹窗共用）。
@@ -393,13 +399,13 @@ func (m *model) dropZone(c ui.C) {
 func (m *model) detailFooter(c ui.C) {
 	ui.Row(c).Gap(8).Children(func() {
 		if ui.Button(c, "添加图片").Small().Clicked() {
-			m.pickImagesTo(m.detailKey.task)
+			m.pickImagesTo(c, m.detailKey.task)
 		}
 		if ui.Button(c, "从剪贴板粘贴").Small().Tooltip(pasteTooltip).Clicked() {
 			m.pasteIntoTask(m.detailKey.task)
 		}
 		if ui.Button(c, "添加文件").Small().Clicked() {
-			m.pickFilesTo(m.detailKey.task)
+			m.pickFilesTo(c, m.detailKey.task)
 		}
 		if ui.Button(c, "从剪贴板引用").Small().Clicked() {
 			m.attachRefFromClipboard()

@@ -37,16 +37,24 @@ func (m *model) syncDetailFiles() {
 }
 
 // pickFilesTo 打开系统文件对话框选任意文件（可多选），拷入应用数据目录。
-func (m *model) pickFilesTo(taskID string) {
-	paths, err := app.OpenFiles(app.OpenFileOptions{
-		Title:         "添加文件",
-		AllowMultiple: true,
+//
+// 对话框经 c.After 推迟到本次绘制结束后打开：Viva 要求原生对话框不得在绘制
+// 进行中打开（gfx.Canvas.AfterPaint 的约定），在点击的事件过程里同步打开时，
+// 对话框自己的嵌套消息循环会把本窗口的事件重入到尚未结束的这次绘制里，选择
+// 完文件回到页面后弹窗收不了尾（任务 01a2406c：任务编辑导入文件后文件选择
+// 弹窗关不掉）。只能在控件的点击处理里调用。
+func (m *model) pickFilesTo(c ui.C, taskID string) {
+	c.After(func() {
+		paths, err := app.OpenFiles(app.OpenFileOptions{
+			Title:         "添加文件",
+			AllowMultiple: true,
+		})
+		if err != nil {
+			m.errorText = fmt.Sprintf("打开文件对话框失败：%v", err)
+			return
+		}
+		m.attachCopyFilesTo(taskID, paths)
 	})
-	if err != nil {
-		m.errorText = fmt.Sprintf("打开文件对话框失败：%v", err)
-		return
-	}
-	m.attachCopyFilesTo(taskID, paths)
 }
 
 // attachCopyFilesTo 把磁盘文件逐份拷贝到指定任务（upload 模式）。

@@ -1132,10 +1132,10 @@ func (m *model) editorModalFooter(c ui.C) {
 			m.pasteIntoTask(m.editingID)
 		}
 		if ui.Button(c, "添加图片").Small().Ghost().Tooltip("选择图片文件，拷贝进任务").Clicked() {
-			m.pickImagesTo(m.editingID)
+			m.pickImagesTo(c, m.editingID)
 		}
 		if ui.Button(c, "添加文件").Small().Ghost().Tooltip("选择任意文件，拷贝进任务；也可以把图片、文件直接拖到弹窗里").Clicked() {
-			m.pickFilesTo(m.editingID)
+			m.pickFilesTo(c, m.editingID)
 		}
 		ui.Spacer(c)
 		if ui.Button(c, "保存").Small().Clicked() {

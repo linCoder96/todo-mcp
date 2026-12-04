@@ -214,3 +214,43 @@ func TestRefFileOpenGuard(t *testing.T) {
 		t.Fatalf("应显示引用提示 toast：%v", labelValues(driver))
 	}
 }
+
+// TestEditModalAddFileThenClose：任务编辑弹窗里经「添加文件」导入后，附件入库
+// 且弹窗还能正常关闭（任务 01a2406c：导入文件后文件选择弹窗关不掉）。
+//
+// 根因是原生文件对话框在点击的事件过程里同步打开：对话框的嵌套消息循环会
+// 在事件过程尚未结束时重入本窗口的绘制，同一个按钮的 Clicked() 仍为真，于是
+// 每关闭一个对话框又打开下一个。测试从驱动侧确认对话框改为绘制结束后打开后，
+// 导入的附件确实入库、编辑弹窗仍可正常关闭。
+func TestEditModalAddFileThenClose(t *testing.T) {
+	m, repo := newTestModel(t)
+	if _, err := repo.Create(store.TaskInput{Title: "导入任务"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	driver := open(t, m)
+
+	click(t, driver, "编辑任务:导入任务")
+	if !m.editModalOpen {
+		t.Fatalf("点标题应打开编辑弹窗：%v", labelValues(driver))
+	}
+
+	if err := driver.QueueOpenFiles([]string{testFileForGUI(t, "导入.txt", "内容")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	click(t, driver, "添加文件")
+	task := m.taskOf(m.editingID)
+	if task == nil || len(task.Files) != 1 {
+		t.Fatalf("对话框选择后应有 1 个文件附件，得到 %+v（错误 %q）", task, m.errorText)
+	}
+	if !m.editModalOpen {
+		t.Fatal("导入文件不应关闭编辑弹窗")
+	}
+
+	click(t, driver, "取消")
+	if m.editModalOpen || m.editingID != "" {
+		t.Fatalf("导入文件后「取消」应正常关闭弹窗：open=%v id=%q", m.editModalOpen, m.editingID)
+	}
+}
