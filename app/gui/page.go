@@ -1031,7 +1031,7 @@ func (m *model) editorModalBody(c ui.C) {
 					ui.Select(c, &m.editPrio, priorityChoices, priorityLabel).Width(90).Label("优先级")
 				})
 				ui.FormField(c, &m.formStart, "开始日期").Grow(1).Children(func() {
-					ui.TextField(c, &m.editStart, "开始日期", localDateLayout).FillWidth()
+					ui.TextField(c, &m.editStart, "开始日期", "yyyy-MM-dd").FillWidth()
 				})
 				ui.FormField(c, &m.formDue, "到期时间").Grow(1).Children(func() {
 					ui.TextField(c, &m.editDue, "到期时间", localTimeLayout).FillWidth()

@@ -54,20 +54,24 @@ func Run() {
 	// onLaunch 在独立 goroutine 上执行，用 application.Post 送回事件循环线程。
 	var mu sync.Mutex
 	var focus func()
-	claim, primary, err := singleinstance.SingleInstance("com.todomcp.app", os.Args[1:], func(_ []string) {
-		mu.Lock()
-		post := focus
-		mu.Unlock()
-		if post != nil {
-			post()
+	// VIVA_HEADLESS：跳过单实例互斥，允许无头核对进程与运行中的 GUI 并存
+	//（AGENTS.md「Check it without a window」；正式构建不会设置该变量）。
+	if os.Getenv("VIVA_HEADLESS") == "" {
+		claim, primary, err := singleinstance.SingleInstance("com.todomcp.app", os.Args[1:], func(_ []string) {
+			mu.Lock()
+			post := focus
+			mu.Unlock()
+			if post != nil {
+				post()
+			}
+		})
+		if err != nil {
+			log.Printf("单实例注册失败，继续启动: %v", err)
 		}
-	})
-	if err != nil {
-		log.Printf("单实例注册失败，继续启动: %v", err)
-	}
-	defer claim.Close()
-	if !primary {
-		return
+		defer claim.Close()
+		if !primary {
+			return
+		}
 	}
 
 	icon := loadIcon()

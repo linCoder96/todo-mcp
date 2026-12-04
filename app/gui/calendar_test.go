@@ -5,6 +5,7 @@ package gui
 // 翻页与今天、日视图快捷新建、编辑弹窗开始日期回填。
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -374,4 +375,49 @@ func TestEditStartDate(t *testing.T) {
 	if saved.StartAt == nil || calLocalDay(*saved.StartAt) != calLocalDay(time.Date(2026, 12, 19, 0, 0, 0, 0, time.Local).UnixMilli()) {
 		t.Fatalf("开始日期未保存：%+v", saved.StartAt)
 	}
+}
+
+// countChipHits 快照里「编辑任务:」命中的数量（月格任务块 + 日/周卡片）。
+func countChipHits(driver *app.Driver) int {
+	n := 0
+	for _, hit := range driver.Snapshot().Hits {
+		if strings.HasPrefix(hit.Label, "编辑任务:") {
+			n++
+		}
+	}
+	return n
+}
+
+// TestCalendarChipLimitAdaptsToHeight：月格每格任务块数量随窗口高度自适应
+//（3~5 行，含「+N 更多」）：窗口变高后同一天露出更多任务块。
+func TestCalendarChipLimitAdaptsToHeight(t *testing.T) {
+	m, repo := newTestModel(t)
+	now := time.Now()
+	ms := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, time.Local).UnixMilli()
+	for i := range 8 {
+		if _, err := repo.Create(store.TaskInput{Title: "高度任务" + strconv.Itoa(i), DueAt: &ms}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	driver := open(t, m)
+	click(t, driver, "日历")
+
+	short := countChipHits(driver)
+	if short < 1 || short > 4 {
+		t.Fatalf("640 高窗口每天应有 1~4 个任务块（3~5 行含更多），得到 %d", short)
+	}
+	if err := driver.Resize(880, 980); err != nil {
+		t.Fatal(err)
+	}
+	tall := countChipHits(driver)
+	if tall <= short {
+		t.Fatalf("窗口变高应立即多露出任务块：640 高 %d 个，980 高 %d 个", short, tall)
+	}
+	if tall > 4 {
+		t.Fatalf("每格最多 5 行（4 块 +「+N 更多」），得到 %d 个任务块", tall)
+	}
+	assertLayoutClean(t, driver)
 }

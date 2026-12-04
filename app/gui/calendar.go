@@ -413,7 +413,9 @@ func (m *model) calMonthView(c ui.C) {
 	ui.Column(c).FillWidth().Children(func() {
 		ui.Row(c).FillWidth().Gap(4).Children(func() {
 			for _, name := range calWeekdays {
-				ui.Text(c, name).Grow(1).TextCenter().FontSize(theme.Metrics.FontSizeS).Muted()
+				ui.Row(c).Grow(1).Items(ui.Center).Children(func() {
+					ui.Text(c, name).FontSize(theme.Metrics.FontSizeS).Muted()
+				})
 			}
 		})
 		for row := range rows {

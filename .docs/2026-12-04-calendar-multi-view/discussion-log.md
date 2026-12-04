@@ -81,3 +81,11 @@
   - 切视图会改变正在绘制的日期列表：日期格/列头/「+N」点击经 `c.After` 推迟到绘制结束后执行。
 - 验证：`go build ./...`、`go vet ./...`、`viva vet`、`go test ./... -count=1`（129 用例）全绿；驱动测试覆盖列出的全部行为。
 - 未验证：真实窗口下的多显示器/高 DPI 视觉与最小窗口（360 高）下月格高度下限 64 的裁切表现。
+
+### 第 5 轮（2026-12-04，无头核对补强）
+
+- 无头核对（`VIVA_HEADLESS` + vivahead 构建）此前被单实例互斥挡住（与运行中的 GUI 冲突静默退出）：`gui.Run` 在 `VIVA_HEADLESS` 下跳过 singleinstance，正式构建不受影响。
+- 无头发现并修正布局缺陷：月视图星期头用 `ui.Text.Grow(1)` 时，窗口尺寸变化后整行右移（880 宽下「日」越界到 910）；改为 `ui.Row(Grow(1)).Items(Center)` 包裹文本后与日格对齐。
+- 新增驱动测试 `TestCalendarChipLimitAdaptsToHeight`：640 高显示 2 个任务块（3 行含「+N」），resize 到 980 高显示 4 个（5 行），并断言布局无越界。
+- 无头脚本验证：日历 → 日视图新建任务 → 周/月视图列出 → 编辑弹窗含「开始日期」，`expect named`、`expect layout clean`（640/980 高）全部通过；截图见 `screenshots/`。
+- 开始日期输入占位符改为用户可读的 `yyyy-MM-dd`（原为 Go 布局串 2006-01-02）。
