@@ -1,13 +1,13 @@
 # todo-mcp 的 MCP 模式:安装与部署教程
 
-todo-mcp 是一个**单 exe 双模式**的 Windows 桌面应用:
+todo-mcp 是一个**单 exe 双模式**的跨平台桌面应用(Windows / macOS / Linux):
 
 | 启动方式 | 模式 | 说明 |
 |---|---|---|
 | `todo-mcp.exe` | GUI | 窗口 + 托盘常驻的待办客户端 |
 | `todo-mcp.exe --mcp` | MCP | stdio MCP 服务器,供 AI 客户端(Agent)调用 |
 
-两种模式**读写同一个数据库**(`%APPDATA%\todo-mcp\todo.db`,SQLite WAL):GUI 里看到的任务,AI 客户端也能查到;AI 建的任务,约 2 秒内自动出现在 GUI 窗口里。这就是本应用的核心用法——让 AI 与你操作同一份待办数据。
+两种模式**读写同一个数据库**(各平台数据目录下的 `todo.db`,SQLite WAL,路径见第 5 节):GUI 里看到的任务,AI 客户端也能查到;AI 建的任务,约 2 秒内自动出现在 GUI 窗口里。这就是本应用的核心用法——让 AI 与你操作同一份待办数据。
 
 ```
         ┌────────────┐  stdio (JSON-RPC)   ┌──────────────┐
@@ -17,7 +17,7 @@ todo-mcp 是一个**单 exe 双模式**的 Windows 桌面应用:
                                             SQLite (WAL)
         ┌────────────┐   每 2 秒探测外部写入    │
         │ todo-mcp   │◄─────────────────────────┘
-        │   GUI      │      %APPDATA%\todo-mcp\todo.db
+        │   GUI      │      <数据目录>/todo.db
         └────────────┘
 ```
 
@@ -30,18 +30,27 @@ todo-mcp 是一个**单 exe 双模式**的 Windows 桌面应用:
 
 ## 1. 安装
 
-### 1.1 获取 exe
+### 1.1 获取可执行文件
 
-**方式 A:从源码构建**(当前唯一分发方式)
+**方式 A:从 GitHub Releases 下载**(推 `v*` tag 自动发布三端包):
+
+| 平台 | 产物 |
+|---|---|
+| Windows | `todo-mcp-<版本>-windows-<amd64\|arm64>-setup.exe`(NSIS)或 `.zip` |
+| macOS | `todo-mcp-<版本>-darwin-arm64.dmg` / `-amd64.dmg`(或 `.zip`) |
+| Linux | `todo-mcp-<版本>-linux-<amd64\|arm64>.tar.gz`(带安装脚本)或 `todo-mcp_<版本>_<amd64\|arm64>.deb`(deb 为下划线命名) |
+
+**方式 B:从源码构建**:
 
 ```sh
 git clone <本仓库> && cd spaceXXXL
-viva build          # 产物:build/todo-mcp.exe(Windows amd64,约 16 MB)
+viva build --target windows --arch amd64   # --target 可换 darwin / linux
+# 产物:build/todo-mcp(.exe)
 ```
 
-没有 `viva` 命令时,普通 `go build -o build/todo-mcp.exe .` 也可产出功能等价的 exe。
+没有 `viva` 命令时,普通 `go build -o build/todo-mcp .` 也可产出功能等价的可执行文件(macOS GUI 走 Cocoa/cgo,请在 Mac 上构建)。
 
-**方式 B:直接使用仓库里的 `build/todo-mcp.exe`**(刚构建好的)。
+**方式 C:直接使用仓库里的 `build/todo-mcp`**(刚构建好的;Windows 下为 `build/todo-mcp.exe`)。
 
 ### 1.2 放到稳定目录(推荐)
 
@@ -55,7 +64,7 @@ D:\apps\todo-mcp\todo-mcp.exe
 
 ### 1.3 前置条件
 
-- Windows 10 及以上(本应用仅提供 windows/amd64 构建)。
+- Windows 10+ / macOS 12+ / Linux(amd64/arm64;需系统 XCB/Pango/Cairo 库,Debian 系发行版可直接装 .deb)。
 - MCP 客户端一个:Claude Desktop、ZCode、Cursor、Windsurf 等任意支持 stdio MCP 的客户端。
 - Node.js(可选,仅在用 MCP Inspector 预检时需要)。
 
@@ -67,7 +76,13 @@ D:\apps\todo-mcp\todo-mcp.exe
 
 ### 2.1 Claude Desktop
 
-编辑 `%APPDATA%\Claude\claude_desktop_config.json`(不存在则新建):
+编辑 Claude Desktop 配置文件(不存在则新建):
+
+| 平台 | 配置文件路径 |
+|---|---|
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Linux | `~/.config/Claude/claude_desktop_config.json` |
 
 ```json
 {
@@ -209,9 +224,17 @@ npx @modelcontextprotocol/inspector
 
 ## 5. 运行机制与数据
 
-- **数据位置**:`%APPDATA%\todo-mcp\todo.db`(SQLite,附件在同级 `images/`、`files/`、`docs/` 目录)。首次启动自动建库建表。
+- **数据位置**(按平台,`os.UserConfigDir()` 语义):
+
+| 平台 | 数据目录 |
+|---|---|
+| Windows | `%APPDATA%\todo-mcp\` |
+| macOS | `~/Library/Application Support/todo-mcp/` |
+| Linux | `~/.config/todo-mcp/` |
+
+数据库为 `todo.db`(SQLite),附件在同级 `images/`、`files/`、`docs/` 目录;首次启动自动建库建表。
 - **并发安全**:数据库以 WAL 模式打开(busy_timeout=5000ms),GUI 与 MCP 两进程同时读写安全;GUI 每 2 秒探测外部写入并自动刷新,因此 **AI 建的任务约 2 秒内出现在 GUI**;GUI 的改动对 AI 的下一次调用即时可见。
-- **想给 MCP 一个隔离的测试库**:在服务器配置里加环境变量即可,例如 ZCode 里 `"env": {"APPDATA": "D:\\tmp\\todo-test"}`,该 MCP 实例就操作 `D:\tmp\todo-test\todo-mcp\todo.db`,与 GUI 的库互不干扰。同一客户端配多个不同名的服务器条目即可同时连真实库与测试库。
+- **想给 MCP 一个隔离的测试库**:在服务器配置里加环境变量重定向数据目录即可,例如 ZCode 里 Windows 配 `"env": {"APPDATA": "D:\\tmp\\todo-test"}`、Linux 配 `"env": {"XDG_CONFIG_HOME": "/tmp/todo-test"}`,库落在测试目录下的 `todo-mcp/todo.db`;macOS 配 `"env": {"HOME": "/tmp/todo-test"}`,库落在测试目录下的 `Library/Application Support/todo-mcp/todo.db`(`os.UserConfigDir()` 在 macOS 固定取 `$HOME/Library/Application Support`)。与 GUI 的库互不干扰。同一客户端配多个不同名的服务器条目即可同时连真实库与测试库。
 - **升级**:重新 `viva build` 后用新 exe 覆盖安装目录里的旧文件;客户端配置不用动。GUI 与 MCP 版本永远一致(同一个 exe)。
 - **出错表现**:参数校验失败返回 JSON-RPC `invalid_params`(-32602);业务失败(如 id 不存在)返回 `isError=true` 的工具结果,`message` 为中文原因。
 
@@ -224,9 +247,9 @@ npx @modelcontextprotocol/inspector
 | 客户端里 `todo` 显示 failed: `spawn ... ENOENT` | `command` 路径不对。用绝对路径;JSON 里反斜杠要转义成 `\\`,或改用 `/` |
 | 配置了但服务器列表里根本没有 `todo` | JSON 语法错误,或字段名不合法(ZCode 严格 schema,未知字段整条丢弃)。校验 JSON;`command` 必须是字符串 |
 | 连接超时 | 正常启动远小于 30 秒;若发生,检查 exe 是否被杀毒软件拦截,或在配置里加 `timeoutMs` 放宽 |
-| MCP 建了任务,GUI 里看不到 | GUI 在后台每 2 秒同步,等 2 秒或点一下窗口触发聚焦刷新;确认两个进程连的是同一个 `%APPDATA%`(没有配 `env.APPDATA` 重定向) |
+| MCP 建了任务,GUI 里看不到 | GUI 在后台每 2 秒同步,等 2 秒或点一下窗口触发聚焦刷新;确认两个进程连的是同一个数据目录(没有配 env 重定向) |
 | 想看服务端日志 | 日志在 stderr,到客户端的 MCP 日志里搜 `[todo-mcp]`;或直接在终端跑第 3.3 节的冒烟命令 |
-| `打开数据库失败` | `%APPDATA%\todo-mcp\todo.db` 被占用或损坏;确认没有旧的 MCP 进程残留;必要时关掉所有 todo-mcp 进程后重启客户端 |
+| `打开数据库失败` | 数据目录下的 `todo.db` 被占用或损坏;确认没有旧的 MCP 进程残留;必要时关掉所有 todo-mcp 进程后重启客户端 |
 | GUI 双击打不开,但 MCP 正常 | GUI 模式有单实例锁(已有实例常驻托盘);看托盘,或结束既有 `todo-mcp.exe` 进程后再开 |
 
 ---
@@ -235,4 +258,4 @@ npx @modelcontextprotocol/inspector
 
 1. 在 MCP 客户端配置里删除 `todo` 服务器条目。
 2. 删除安装目录(如 `D:\apps\todo-mcp\`)。
-3. 想连数据一起清掉,再删 `%APPDATA%\todo-mcp\`(数据库、附件、归档知识文档都在里面;删前先备份)。
+3. 想连数据一起清掉,再删数据目录(见第 5 节表格;数据库、附件、归档知识文档都在里面,删前先备份)。

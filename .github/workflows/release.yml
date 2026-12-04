@@ -1,0 +1,111 @@
+# 三端发布流水线：推 v* tag 触发，六路矩阵（三平台 amd64+arm64）出包后合并创建 GitHub Release。
+# - 全平台 amd64+arm64 双架构：windows(nsis,zip) 在 windows runner，linux(tar.gz,deb) 在 ubuntu runner，
+#   darwin(zip,dmg) 在 macos runner：viva 的 darwin 出包强制 cgo 连 Cocoa，
+#   Mac 上 clang 可出任一架构（viva@v0.6.7 cmd/viva/build.go:82-88），
+#   因此 arm64 与 amd64 双包共用一个 macos runner。
+# - 全程不签名：macOS 未签名包首次打开需右键「打开」；如需签名/公证，按
+#   `viva package --help` 配 APPLE_* 环境变量即可，本流水线无需改动。
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.target }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows
+            arch: amd64
+            formats: nsis,zip
+          - os: windows-latest
+            target: windows
+            arch: arm64
+            formats: nsis,zip
+          - os: ubuntu-latest
+            target: linux
+            arch: amd64
+            formats: tar.gz,deb
+          - os: ubuntu-latest
+            target: linux
+            arch: arm64
+            formats: tar.gz,deb
+          - os: macos-latest
+            target: darwin
+            arch: arm64
+            formats: zip,dmg
+          - os: macos-latest
+            target: darwin
+            arch: amd64
+            formats: zip,dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # 版本随 go.mod 锁定（v0.6.7），不另行安装全局 viva
+      - name: 构建与 go.mod 版本一致的 viva 工具
+        run: go build -o viva-tool github.com/vivaui/viva/cmd/viva
+
+      # GitHub windows 镜像已装 NSIS，保险起见把安装目录补进 PATH
+      - name: 补充 NSIS 路径（仅 windows）
+        if: matrix.target == 'windows'
+        shell: bash
+        run: echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
+
+      # 包版本改写为 tag 版本，保证产物文件名（{exe}-{version}-{target}-{arch}）与 tag 一致
+      - name: 对齐 tag 与包版本号
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          sed -i.bak 's/^version = .*/version = "'"${VERSION}"'"/' viva.toml
+          rm -f viva.toml.bak
+          grep '^version' viva.toml
+
+      # 产物默认落 build/：todo-mcp-<版本>-<target>-<arch>.{exe安装器,zip,tar.gz,deb,dmg}
+      - name: 打包
+        shell: bash
+        run: ./viva-tool package --target ${{ matrix.target }} --arch ${{ matrix.arch }} --format ${{ matrix.formats }}
+
+      # 只收文件不收目录：darwin 的 .app 中间产物是目录，两个架构会重名冲突
+      - name: 收集产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}-${{ matrix.arch }}
+          path: |
+            build/*.zip
+            build/*.dmg
+            build/*.exe
+            build/*.tar.gz
+            build/*.deb
+          if-no-files-found: error
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - name: 汇集四路产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "todo-mcp ${GITHUB_REF_NAME}" \
+            --generate-notes

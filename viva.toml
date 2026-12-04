@@ -5,3 +5,16 @@ version = "0.1.0"
 executable = "todo-mcp"
 package = "."
 icon = "assets/icon.png"
+
+# 三端打包元数据（viva package 消费；可用键见 viva@v0.6.7 tools/manifest/manifest.go）
+[mac]
+category = "public.app-category.productivity"
+
+[windows]
+publisher = "linCoder96"
+
+[linux]
+category = "Utility"
+comment = "单 exe 双模式待办：GUI 给人用，MCP 给 AI 用"
+maintainer = "linCoder96 <linCoder96@users.noreply.github.com>"
+homepage = "https://github.com/linCoder96/todo-mcp"
