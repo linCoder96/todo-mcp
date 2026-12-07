@@ -77,6 +77,10 @@ type model struct {
 	editOrigRemark  string // 打开弹窗时备注原值；保存时比较决定写/清空/不动
 	editPrio        int
 	editDue         string
+	pickerDate      string // 面板日期缓冲（yyyy-MM-dd）
+	pickerTime      string // 面板时间缓冲（HH:mm）
+	datePanelOpen   bool   // 日期时间面板开关
+	datePanelTarget string // 面板回填目标：start / due
 	editStart       string // 开始日期（yyyy-MM-dd，可空）
 	editCreatedAt   string // 创建时间（只读展示，编辑弹窗打开时填充）
 	editCompletedAt string // 完成时间（只读展示；未完成为空）
@@ -645,6 +649,7 @@ func (m *model) beginEdit(task *store.Task) {
 	if task.DueAt != nil {
 		m.editDue = time.UnixMilli(*task.DueAt).In(time.Local).Format(localTimeLayout)
 	}
+	m.closeDatePanel()
 	m.editStart = ""
 	if task.StartAt != nil {
 		m.editStart = time.UnixMilli(*task.StartAt).In(time.Local).Format(localDateLayout)
@@ -701,6 +706,7 @@ func (m *model) syncEditAttachments() {
 func (m *model) endEdit() {
 	m.editingID = ""
 	m.editModalOpen = false
+	m.closeDatePanel()
 }
 
 // saveEdit 保存标题/优先级/到期/自定义字段值。到期按本地时间解析后归一化为
