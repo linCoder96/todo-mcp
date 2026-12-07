@@ -419,7 +419,7 @@ func (m *model) calMonthView(c ui.C) {
 		// 星期头固定；窗口过矮或 6 行月份时网格在下方滚动，而不是越出页面。
 		ui.Row(c).FillWidth().Gap(4).Children(func() {
 			for _, name := range calWeekdays {
-				ui.Row(c).Grow(1).Items(ui.Center).Children(func() {
+				ui.Row(c).Basis(0).Grow(1).Items(ui.Center).Children(func() {
 					ui.Text(c, name).FontSize(theme.Metrics.FontSizeS).Muted()
 				})
 			}
@@ -447,14 +447,18 @@ func (m *model) calMonthDayCell(c ui.C, index, chipLimit int) {
 	today := sameCalDate(date, time.Now())
 	outside := date.Month() != m.calMonth.Month()
 	id := ui.ID(c)
-	cell := ui.Column(c).Grow(1).FillHeight().Pad(4).Gap(2).Radius(6).
-		Background(theme.Card).Border(1, theme.Border)
+	// Clip：格子尺寸固定，任务再多也只在本格内排（配合 chipLimit 与「+N 更多」），
+	// 任何内容都不许画出格边界盖住相邻日期。
+	cell := ui.Column(c).Basis(0).Grow(1).FillHeight().Pad(4).Gap(2).Radius(6).
+		Background(theme.Card).Border(1, theme.Border).Clip()
 	if selected {
 		cell.Background(theme.Selection)
 	} else if outside {
 		cell.Opacity(0.6)
 	}
-	cell.Hit(id, m.calDayA11y[index]).Children(func() {
+	// 悬停用描边而非底色：选中（蓝底）/今天等底色不被盖掉。
+	cell.Hover(ui.Look{}.Border(theme.Ring))
+	cell.HitWith(id, m.calDayA11y[index], gfx.HitOptions{Cursor: gfx.PointerCursorHand}).Children(func() {
 		num := ui.Text(c, m.calDayNums[index]).FontSize(12).Weight(gfx.WeightMedium)
 		if today {
 			num.Color(theme.Primary)
@@ -486,19 +490,22 @@ func (m *model) calMonthDayCell(c ui.C, index, chipLimit int) {
 	}
 }
 
-// calMonthChip 月格里的一个任务块：单行标题，完成态淡化，逾期红字。
+// calMonthChip 月格里的一个任务块：单行标题（超长省略），完成态淡化，逾期红字；
+// 悬停加深底色。块的宽度被格子约束，标题用 Grow(1) 撑满剩余宽度才能让 Ellipsis
+// 真正截断——不给宽度的长标题会按内容宽度撑开整块并压到相邻日期格上。
 func (m *model) calMonthChip(c ui.C, task *store.Task) {
 	theme := c.Theme()
 	done := task.Status == 1
 	overdue := task.Status == 0 && task.DueAt != nil && *task.DueAt < time.Now().UnixMilli()
 	id := ui.ID(c)
 	chip := ui.Row(c).FillWidth().Height(18).PadSides(0, 4, 0, 4).Radius(4).
-		Background(theme.Muted)
+		Background(theme.Muted).Clip()
 	if done {
 		chip.Opacity(0.55)
 	}
-	chip.Hit(id, "编辑任务:"+task.Title).Children(func() {
-		text := ui.Text(c, task.Title).FontSize(11).Ellipsis()
+	chip.Hover(ui.Look{}.Background(theme.Hover))
+	chip.HitWith(id, "编辑任务:"+task.Title, gfx.HitOptions{Cursor: gfx.PointerCursorHand}).Children(func() {
+		text := ui.Text(c, task.Title).Grow(1).Ellipsis().FontSize(11)
 		if overdue {
 			text.Color(theme.Danger)
 		}
@@ -524,21 +531,26 @@ func (m *model) calWeekColumn(c ui.C, index int) {
 	today := sameCalDate(date, time.Now())
 	selected := sameCalDate(date, m.calSelected)
 	headerID := ui.ID(c)
-	ui.Column(c).Grow(1).FillHeight().Border(1, theme.Border).Radius(6).Children(func() {
+	ui.Column(c).Basis(0).Grow(1).FillHeight().Border(1, theme.Border).Radius(6).Children(func() {
 		header := ui.Row(c).FillWidth().Pad(6).Gap(6).Items(ui.Center).Background(theme.Card)
 		if selected {
 			header.Background(theme.Selection)
 		}
+		// 列宽严格 1/7，一行放不下「周几+日号+今天+计数」，分两行：第一行日期、
+		// 第二行任务计数（超长省略）。
 		header.Hit(headerID, m.calDayA11y[index]).Children(func() {
-			ui.Text(c, calWeekdays[(int(date.Weekday())+6)%7]).FontSize(12).Weight(gfx.WeightMedium)
-			ui.Text(c, m.calDayNums[index]).FontSize(12)
-			if today {
-				ui.Text(c, "今天").FontSize(10).Color(theme.Primary)
-			}
-			ui.Spacer(c)
-			if hint := m.calDayHints[index]; hint != "" {
-				ui.Text(c, hint).FontSize(10).Muted()
-			}
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+					ui.Text(c, calWeekdays[(int(date.Weekday())+6)%7]).FontSize(12).Weight(gfx.WeightMedium)
+					ui.Text(c, m.calDayNums[index]).FontSize(12)
+					if today {
+						ui.Text(c, "今天").FontSize(10).Color(theme.Primary)
+					}
+				})
+				if hint := m.calDayHints[index]; hint != "" {
+					ui.Text(c, hint).FontSize(10).Muted().Ellipsis()
+				}
+			})
 		})
 		if header.Clicked() {
 			c.After(func() { m.calOpenDay(date) })
@@ -562,12 +574,13 @@ func (m *model) calWeekCard(c ui.C, task *store.Task) {
 	done := task.Status == 1
 	overdue := task.Status == 0 && task.DueAt != nil && *task.DueAt < time.Now().UnixMilli()
 	id := ui.ID(c)
-	card := ui.Column(c).FillWidth().Gap(1).Pad(4).Radius(4).Background(theme.Muted)
+	card := ui.Column(c).FillWidth().Gap(1).Pad(4).Radius(4).Background(theme.Muted).Clip()
 	if done {
 		card.Opacity(0.55)
 	}
-	card.Hit(id, "编辑任务:"+task.Title).Children(func() {
-		title := ui.Text(c, task.Title).FontSize(11).Ellipsis()
+	card.Hover(ui.Look{}.Background(theme.Hover))
+	card.HitWith(id, "编辑任务:"+task.Title, gfx.HitOptions{Cursor: gfx.PointerCursorHand}).Children(func() {
+		title := ui.Text(c, task.Title).Ellipsis().FontSize(11)
 		if overdue {
 			title.Color(theme.Danger)
 		}
