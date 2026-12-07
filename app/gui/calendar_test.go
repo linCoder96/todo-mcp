@@ -421,3 +421,75 @@ func TestCalendarChipLimitAdaptsToHeight(t *testing.T) {
 	}
 	assertLayoutClean(t, driver)
 }
+
+// TestCalendarSmallWindowLayout：360 高最小窗口下月格任务块不得压进下一行：
+// 格高下限 88 保证 3 行任务块放得下；网格本身在外层 Scroll 里滚动。
+// 除帧内越界外，还用 viva 的布局检查兜住重叠/溢出（ellipsis 横向截断不算）。
+func TestCalendarSmallWindowLayout(t *testing.T) {
+	m, repo := newTestModel(t)
+	now := time.Now()
+	ms := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, time.Local).UnixMilli()
+	for i := range 8 {
+		if _, err := repo.Create(store.TaskInput{Title: "窄窗任务" + strconv.Itoa(i), DueAt: &ms}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	driver := open(t, m)
+	click(t, driver, "日历")
+	if err := driver.Resize(880, 360); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Pump(); err != nil {
+		t.Fatal(err)
+	}
+	// 360 高时格高必须不低于下限 88：否则 3 行任务块只露出不到两行，
+	// 靠格内 Scroll 虽然不越界，但违背「每格 3~5 条」的口径。
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	dayIndex := calIndexForDate(m, today)
+	if dayIndex < 0 {
+		t.Fatalf("可见网格里没有今天：%v", m.calDays)
+	}
+	var cell gfx.Rect
+	found := false
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == m.calDayA11y[dayIndex] {
+			cell, found = hit.Bounds, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("找不到今天的格子：%v", hitLabels(driver))
+	}
+	const minCellForThreeRows float32 = 87 // 内边距 8 + 日号 19 + 间距 2 + 3×18 块 + 2×2 块间距
+	if cell.Height < minCellForThreeRows {
+		t.Fatalf("360 高下格高 %.1f 低于 3 行任务块所需 %.1f，会压进下一行或需要格内滚动", cell.Height, minCellForThreeRows)
+	}
+	chips, more := 0, false
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Bounds.Y < cell.Y || hit.Bounds.Y+hit.Bounds.Height > cell.Y+cell.Height+1 {
+			continue
+		}
+		if hit.Bounds.X < cell.X || hit.Bounds.X+hit.Bounds.Width > cell.X+cell.Width+1 {
+			continue
+		}
+		if strings.HasPrefix(hit.Label, "编辑任务:") {
+			chips++
+		}
+		if strings.HasPrefix(hit.Label, "查看 ") {
+			more = true
+		}
+	}
+	if chips < 2 || !more {
+		t.Fatalf("8 条任务应至少露出 2 个任务块 + 「+N 更多」，得到 %d 块 more=%v", chips, more)
+	}
+	assertLayoutClean(t, driver)
+	for _, problem := range headless.CheckLayout(driver.Snapshot()) {
+		switch problem.Kind {
+		case headless.LayoutOverlap, headless.LayoutSpill, headless.LayoutOffscreen:
+			t.Fatalf("布局问题 %s：%q %+v（%s）", problem.Kind, problem.Text, problem.Bounds, problem.Detail)
+		}
+	}
+}

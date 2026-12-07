@@ -338,8 +338,8 @@ func (m *model) calMonthCellHeight(c ui.C, rows int) float32 {
 		available = 0
 	}
 	cell := available/float32(rows) - 4
-	if cell < 64 {
-		cell = 64
+	if cell < calMonthCellMinHeight {
+		cell = calMonthCellMinHeight
 	}
 	return cell
 }
@@ -410,7 +410,8 @@ func (m *model) calMonthView(c ui.C) {
 	}
 	cellHeight := m.calMonthCellHeight(c, rows)
 	chipLimit := calMonthChipLimit(cellHeight)
-	ui.Column(c).FillWidth().Children(func() {
+	ui.Column(c).FillWidth().Grow(1).Children(func() {
+		// 星期头固定；窗口过矮或 6 行月份时网格在下方滚动，而不是越出页面。
 		ui.Row(c).FillWidth().Gap(4).Children(func() {
 			for _, name := range calWeekdays {
 				ui.Row(c).Grow(1).Items(ui.Center).Children(func() {
@@ -418,13 +419,17 @@ func (m *model) calMonthView(c ui.C) {
 				})
 			}
 		})
-		for row := range rows {
-			ui.Row(c).FillWidth().Height(cellHeight).Gap(4).Children(func() {
-				for col := range 7 {
-					m.calMonthDayCell(c, row*7+col, chipLimit)
+		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Children(func() {
+				for row := range rows {
+					ui.Row(c).FillWidth().Height(cellHeight).Gap(4).Children(func() {
+						for col := range 7 {
+							m.calMonthDayCell(c, row*7+col, chipLimit)
+						}
+					})
 				}
 			})
-		}
+		})
 	})
 }
 
@@ -454,17 +459,22 @@ func (m *model) calMonthDayCell(c ui.C, index, chipLimit int) {
 		if len(items) > chipLimit {
 			shown = chipLimit - 1 // 留一行给「+N 更多」
 		}
-		for k := range min(shown, len(items)) {
-			m.calMonthChip(c, m.calTasks[items[k]])
-		}
-		if rest := len(items) - shown; rest > 0 {
-			more := ui.Text(c, fmt.Sprintf("+%d 更多", rest)).FontSize(11).Muted()
-			if more.Hit(ui.ID(c), "查看 "+m.calDayA11y[index]+" 全部任务").Clicked() {
-				// 切视图会改变本次绘制正在渲染的日期列表，推迟到绘制结束后
-				//（c.After 只在点击事件过程里生效），避免旧网格继续按下标取新切片。
-				c.After(func() { m.calOpenDay(date) })
-			}
-		}
+		// 任务块区自带滚动兜底：格高估算有偏差时在格内滚动，绝不再画进下一行。
+		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for k := range min(shown, len(items)) {
+					m.calMonthChip(c, m.calTasks[items[k]])
+				}
+				if rest := len(items) - shown; rest > 0 {
+					more := ui.Text(c, fmt.Sprintf("+%d 更多", rest)).FontSize(11).Muted()
+					if more.Hit(ui.ID(c), "查看 "+m.calDayA11y[index]+" 全部任务").Clicked() {
+						// 切视图会改变本次绘制正在渲染的日期列表，推迟到绘制结束后
+						//（c.After 只在点击事件过程里生效），避免旧网格继续按下标取新切片。
+						c.After(func() { m.calOpenDay(date) })
+					}
+				}
+			})
+		})
 	})
 	if cell.Clicked() {
 		c.After(func() { m.calOpenDay(date) })
