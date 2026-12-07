@@ -329,6 +329,11 @@ func (m *model) calNextLabel() string {
 	}
 }
 
+// calMonthCellMinHeight 是月格最小高度：日号 19 + 间距 2 + 3 行任务块
+// （各 18 高、行距 2）+ 上下内边距 8 ≈ 87，取 88 保证 chipLimit 下限 3 时
+// 三行任务块放得下，不会画进下一行。窗口更矮时由月视图外层 Scroll 兜底。
+const calMonthCellMinHeight float32 = 88
+
 // calMonthCellHeight 月格高度：页面可用高度减去工具栏/页边距/星期行后的等分。
 // 估算而非精确布局值——只用于决定每格放几条任务，宁小勿大以免文字被裁切。
 func (m *model) calMonthCellHeight(c ui.C, rows int) float32 {

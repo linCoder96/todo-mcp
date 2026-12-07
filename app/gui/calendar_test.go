@@ -14,6 +14,7 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
 )
 
 // clickExact 按可达名精确点击。「日」是「日历」的前缀，视图切换必须用精确
@@ -389,7 +390,7 @@ func countChipHits(driver *app.Driver) int {
 }
 
 // TestCalendarChipLimitAdaptsToHeight：月格每格任务块数量随窗口高度自适应
-//（3~5 行，含「+N 更多」）：窗口变高后同一天露出更多任务块。
+// （3~5 行，含「+N 更多」）：窗口变高后同一天露出更多任务块。
 func TestCalendarChipLimitAdaptsToHeight(t *testing.T) {
 	m, repo := newTestModel(t)
 	now := time.Now()
