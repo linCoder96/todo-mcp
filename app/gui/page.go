@@ -1053,8 +1053,13 @@ func (m *model) editorModalBody(c ui.C) {
 			if m.errorText != "" {
 				ui.Text(c, m.errorText).FontSize(12).Color(c.Theme().Danger)
 			}
-			ui.FormField(c, &m.formTitle, "标题").FillWidth().Children(func() {
-				m.editField(c, ui.TextField(c, &m.editTitle, "标题", "").FillWidth(), &m.editTitle, &m.editTitleSeen)
+
+			// 标题要多行可见（长标题折行）：FormField 的控件槽固定为主题的单行控制高
+			// （field.Measure 用 metrics.ControlHeight），TextArea 放进去会被压回一行，
+			// 所以这里用 ui.Label + Column 复刻同一套节奏（标题行 + 4px 间距）。
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				ui.Label(c, "标题")
+				m.editField(c, ui.TextArea(c, &m.editTitle, "标题", "").FillWidth().Height(titleFieldHeight), &m.editTitle, &m.editTitleSeen)
 			})
 			ui.FormField(c, &m.formRemark, "备注").FillWidth().Children(func() {
 				m.editField(c, ui.TextField(c, &m.editRemark, "备注", "补充详情，可选").FillWidth(), &m.editRemark, &m.editRemarkSeen)
@@ -1117,6 +1122,10 @@ func (m *model) editorModalBody(c ui.C) {
 // editBodyMaxHeight 编辑弹窗主体（可滚动）的高度上限。640 高的窗口里主体可用高度
 // 约 440，这个值在它之上：限高实际交给窗口，更小的窗口由布局自己收。
 const editBodyMaxHeight float32 = 460
+
+// titleFieldHeight 标题多行输入框的高度：长标题折行后整段可见（约三行），
+// 主体本身可滚动（editBodyMaxHeight），不会把底部按钮挤出窗口。
+const titleFieldHeight float32 = 72
 
 // editField 给编辑弹窗里的文本框接上「文件名粘贴识别」（2026-11-30）：在输入框里
 // Ctrl+V 贴「资源管理器复制的文件」，文本框收到的是文件名——认出来就回退文本、把

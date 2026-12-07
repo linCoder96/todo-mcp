@@ -86,8 +86,8 @@ type model struct {
 	editCompletedAt string // 完成时间（只读展示；未完成为空）
 	editArchivedAt  string // 归档时间（只读展示；未归档为空）
 	// 编辑弹窗的 FormField 状态（2026-11-27 布局重构）：ui.FormField 要求每
-	// 字段一个 FormFieldState；标签列对齐与节奏由它统一。
-	formTitle  ui.FormFieldState
+	// 字段一个 FormFieldState；标签列对齐与节奏由它统一。标题用 ui.Label +
+	// ui.TextArea 自己排（多行输入要高过单行控制槽），不需要状态。
 	formRemark ui.FormFieldState
 	formPrio   ui.FormFieldState
 	formStart  ui.FormFieldState
@@ -714,7 +714,9 @@ func (m *model) endEdit() {
 // design-viva.md §5.2）；自定义字段值与打开编辑器时的原值比较：没改的不写，
 // 改成空即清除该值。
 func (m *model) saveEdit(id string) {
-	title := strings.TrimSpace(m.editTitle)
+	// 标题是单行概念：表格按单行省略渲染，知识文档按 markdown 标题写入（"## %s"），
+	// 多行输入把换行与连续空白折成一个空格。
+	title := strings.Join(strings.Fields(m.editTitle), " ")
 	if title == "" {
 		m.errorText = "任务标题不能为空白"
 		return
