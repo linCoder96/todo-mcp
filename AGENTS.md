@@ -43,7 +43,7 @@ The loop for every change:
 | A table with sortable columns | Tables | `ui.Table`, `ui.TableSpec`, `ui.TableRows`, `components.TableColumn` |
 | Tabs or a navigation strip | Tabs and select | `ui.Tabs`, `ui.Choice`, a `switch` on the value |
 | A tree, a file tree, a gallery, a calendar grid | Lists, trees and scrolling | `ui.Tree`, `ui.TreeState`, `ui.Grid`, `ui.Flow` |
-| A dialog, menu, popup, drawer or dashboard | Menus, dialogs and popups | `ui.Modal`, `ui.ModalWith`, `ui.Dialog`, `ui.Menu`, `ui.PopoverWith`, `ui.Drawer` |
+| A dialog, menu, popup, drawer or dashboard | Menus, dialogs and popups | `ui.Modal`, `ui.Dialog`, `ui.Menu`, `ui.Popover`, `ui.Drawer` |
 | Animation, a progress bar, a timer, a media player | Animation and time | `c.Canvas().Now()`, `c.Canvas().RequestFrame()`, `ui.Progress`, `ui.Spinner` |
 | Light/dark, a color picker, custom colors | The theme | `gfx.LightTheme()`, `gfx.DarkTheme()`, `PageConfig.Theme`, `c.Theme()` |
 | A split pane, a divider, drag and drop | Keys, drag and the mouse | `ui.Splitter`, `ui.DragState`, `.DragSource`, `.DropTarget` |
@@ -91,8 +91,8 @@ func (m *model) page(c ui.C) {
 		})
 		if ui.Button(c, "Save").Clicked() { m.save() }
 	})
-	ui.Modal(c, &m.confirm, "Delete host?", func() { /* body */ }, func() { /* footer buttons */ })
-	ui.Popover(c, anchorBox, &m.menuOpen, func() { /* the panel */ })
+	ui.Modal(c, &m.confirm, "Delete host?", ui.ModalSpec{}, func() { /* body */ }, func() { /* footer buttons */ })
+	ui.Popover(c, anchorBox, &m.menuOpen, ui.PopoverSpec{}, func() { /* the panel */ })
 }
 ```
 
@@ -101,7 +101,8 @@ func (m *model) page(c ui.C) {
 - `c.Key("text")` / `c.KeyInt(id)` name the next element (a row); `c.Part("word")` names a part of a
   component. Everything else is named by its place in its parent: no names to declare.
 - Bind fields of the model (`&h.Done`). A copy (`v := m.viewed[id]; ui.Checkbox(c, &v, ...)`) works too:
-  write it back on `.Changed()`.
+  write it back on `.Changed()`. A control inside `c.Key` or named with `c.Part` keeps that name whatever it
+  is bound to.
 - `Changed()` reports the paint in which a bound control changed its value; `Clicked()` on a `Button`.
   `Popover` and `Modal` set their `*bool` to false when dismissed (Escape, a press outside, the close
   button) and give the focus back.
@@ -131,6 +132,8 @@ func (m *model) page(c ui.C) {
   `ui.Row(c).Clip().Children(func() { ui.Row(c).Width(900).ScrollWith(&m.list).Children(titles) })`.
 - A tree: keep a `ui.TreeState` with `Node` describing each visible row, `ui.Tree(c, &m.tree, n, label, nil)`,
   then `m.tree.Toggled()` (open or close that branch, give the tree its new rows) and `m.tree.Chosen()`.
+  To load a branch's children on demand, answer `Toggled()` by fetching and set `TreeNode.Loading` on that row
+  until they arrive: it shows a spinner in place of the chevron and takes no second press.
   Typing the start of a name moves to that row. To drag rows, set `m.tree.CanDrop = func(from, to int,
   where ui.TreeDrop) bool` (`TreeDropBefore`, `TreeDropInside`, `TreeDropAfter`) and read `m.tree.Dropped()`;
   change the rows in `c.After`, since the paint that reports the drop is declaring them.
@@ -145,7 +148,10 @@ func (m *model) page(c ui.C) {
   up (and again when they scroll back down; `.Follow(m.autoScroll)` makes it a switch); `Following()` says whether it is
   attached to the end now, `Prepend(delta)` keeps the reader's rows in place when content above changes, and `Pinned()` says the next
   layout puts it at its end before `Offset` has caught up. `.Sideways()` scrolls left and right too (`OffsetX`,
-  `ContentWidth`, `ViewportWidth`, `MaxX()` and `ScrollToX(px)`), and `.Scrollbars()` draws draggable bars over the
+  `ContentWidth`, `ViewportWidth`, `MaxX()` and `ScrollToX(px)`). `.MinContentWidth(px)` sets a minimum content width
+  inside a sideways area's padding, even when it has no children: use it on a sideways List to keep its separate
+  column headers scrollable when the list is empty; wider children still set the width. Do not combine a List's
+  `RowWidth` with `.Sideways()`, since they keep independent offsets. `.Scrollbars()` draws draggable bars over the
   overflowing edges. The bars are the hover style: they appear while the pointer is over the area or the view
   moves, stay a moment after the pointer leaves, and fade out; `.AlwaysScrollbars()` keeps them drawn at rest
   instead of revealing them on hover. `.ScrollbarSize(px)` sets their thickness (a right `Pad` leaves the gutter
@@ -168,21 +174,26 @@ func (m *model) page(c ui.C) {
 - A row a menu cannot say: `menu.ContentPage(40, func(c ui.C, bounds ui.Rect) { ui.ColorSwatch(c, ...) })` declares page controls
   in a row of their own (the keyboard passes over it); `menu.Content(height, paint)` is the canvas painter for a row
   the page cannot declare.
-- `ui.SelectID(c, id, &m.size, choices, nil)` is `ui.Select` for a control the application names: a row's words can be its `LabelFor`, and the application's key and focus routing can target it.
+- `ui.Select(c, &m.size, choices, nil, ui.WithID(id))` names a control the application holds an identity for: a row's words can be its `LabelFor`, and the application's key and focus routing can target it.
+- `ui.TextField(c, &m.title, "Title", "", ui.MaxLength(80), ui.ShowCount())` caps a text control at 80 runes and shows "n/80" at the end of a `TextField` (it takes the place of an `Action`); `ui.MaxLength` also takes a `TextArea`. A model-kept `ui.Field` uses `Field.Restrict(accept, maxRunes)`.
+- `.Warning(m.port == "22")` on a `TextField` or `TextArea` paints the warning border (the theme's `Warning` color) for a value that needs a look but did not fail; a field marked `Invalid` keeps its destructive border over it. A model-kept `ui.Field` sets `Field.Warning`; `inputgroup.Group.Warning(bool)` does the same for a group.
+- `ui.Progress(c, m.done/m.total).Status(ui.StatusSuccess)` fills a progress bar in the theme's color for the outcome (success, warning or danger) instead of the primary one; it is the status vocabulary an alert and a tag use. `.Circle()` draws the progress as a ring that fills clockwise (64 across unless sized; `Indeterminate()` makes it a turning arc), `ui.Progress(c, m.done/m.total).Circle().Size(80, 80)`. `.Segments(5)` draws the bar as five separate segments with the first ones filled for the fraction, for work that comes in stages.
+- `ui.Button(c, "Connect").Loading(m.connecting).Clicked()` marks a button busy: a spinner takes the place of its icon (or stands before its label), the button keeps its look and delivers no press while it is on, so the work cannot start twice. `ui.Switch(c, &m.forwarding, "Forwarding").Loading(m.applying)` does the same for a switch: the spinner turns on the thumb and the bound value is not flipped while it is on.
+- `ui.Slider(c, &m.quality).Range(0, 100).Step(25).Marks(m.marks)` puts a dot on the track at each `ui.SliderMark{Value, Label}` and the label under it (a horizontal slider with a labelled mark is taller by the room the words take); keep the `[]ui.SliderMark` in the model.
+- `ui.Select(c, &m.host, m.hosts, nil, ui.SelectGroups(m.groups))` puts a heading row before the first option of each `ui.SelectGroup{Label, From}`; the choices must be in group order. A heading is not an option (no focus, click or type-ahead), and `Picked`, `DisabledOptions` and `Icons` keep the choices' own indexes.
 - Color choices: `ui.ColorSwatch(c, color, chosen, "Red")` is a radio (`.Flush()` fills its border with the color, `.TabStop(chosen)` makes one swatch the Tab stop, `ColorSwatchID` keeps an application identity); `ui.ColorPicker(c, &m.picker, &m.color, "Accent")` opens a panel to pick one, `.Draft()` follows the drag before Apply and `.Applied()` says a choice was committed.
 - A side panel: `ui.Drawer(c, &m.open, "Title", ui.DrawerSpec{Side: ui.DrawerLeft, Size: 320}, body, footer)`;
   an empty title gives the body the whole panel, `NonModal` keeps the keyboard on the page, `Swipe` adds a
   handle that a drag toward the edge closes it by (past half its size, or thrown).
-- A modal dialog: declare it while it is open, `ui.Modal(c, &m.confirm, "Delete host?", body, footer)`; the title is
+- A modal dialog: declare it while it is open, `ui.Modal(c, &m.confirm, "Delete host?", ui.ModalSpec{}, body, footer)`; the title is
   required because it names the dialog for screen readers, and `body`/`footer` may be nil. It is centered over a scrim,
   keeps the keyboard while open and gives it back as it closes; a press on the scrim, the close button and Escape set
-  `m.confirm` to false. `ui.ModalWith(c, &m.confirm, "Delete host?", ui.ModalSpec{Description: "...", Width: 400}, body, footer)`
+  `m.confirm` to false. `ui.Modal(c, &m.confirm, "Delete host?", ui.ModalSpec{Description: "...", Width: 400}, body, footer)`
   adds a description, a size, `NoClose` or `InitialFocus`. For a dialog whose identities the application names itself, use
   `ui.Dialog(c, ui.DialogSpec{...})`: `Scope`, `DismissID`, `CloseID` and `InitialFocusID` are yours, `.Header(fn)`,
   `.Body(fn)` and `.Footer(fn)` declare it, and `.Dismissed()` reports the closing click. Do not write an Escape handler
   for any of these; they dismiss themselves.
-- A popup of your own: `ui.Popover(c, anchor, &m.open, body)` or
-  `ui.PopoverWith(c, anchor, ui.PopoverSpec{Width: 220, Align: ui.Start}, &m.open, body)`; it opens off its anchor,
+- A popup of your own: `ui.Popover(c, anchor, &m.open, ui.PopoverSpec{Width: 220, Align: ui.Start}, body)`; it opens off its anchor,
   flips when there is no room, closes on Escape or an outside press, and gives the focus back. A floating region that
   is none of these is `ui.Overlay(c, ui.OverlaySpec{Band: ui.LayerPaneChrome, Bounds: r})` (or `ui.LayerDrag` for a
   drag ghost): it takes no room, paints after the page and below Viva's menus and dialogs, and its children are page
@@ -190,7 +201,7 @@ func (m *model) page(c ui.C) {
   `Slot` and a `Hit`; the page's overlays keep the pointer, focus and dismissal a popup needs. A component author who
   declares the underlying popup places it with `Beside(rect, gap, align)` or `BesideBox(box, gap, align)` to the right
   of an anchor (a submenu), `BesideLeft`/`BesideLeftBox` to its left, and `Within(rect)` to keep it inside a region
-  instead of the window; `ui.PopoverWith`'s `Side` is the application-level form of the same placement.
+  instead of the window; `ui.Popover`'s `Side` is the application-level form of the same placement.
   `Below`/`BelowBox` and `Above`/`AboveBox` place below and above.
 
 ### Choices, toasts and shortcuts
@@ -221,11 +232,16 @@ func (m *model) page(c ui.C) {
   `ui/chart`, `ui/sidebar`. Its state type is named by role, not by repeating the package: `calendar.State`,
   `message.Row`, `attachment.Card`. Use `cal`, `msg`, `pic` for locals; a model field may keep the noun
   (`m.calendar`) because a selector never shadows a package.
-- Editors and visuals: `ui/codeeditor`, `ui/chart`, `ui/markdown`, `ui/image`, `ui/calendar`, `ui/carousel`,
+- Editors and visuals: `ui/codeeditor`, `ui/textview`, `ui/chart`, `ui/markdown`, `ui/image`, `ui/video`, `ui/calendar`, `ui/carousel`,
   `ui/columnresize`, `ui/reordergrid`. Navigation and overlays: `ui/command`, `ui/menubar`, `ui/navigationmenu`,
   `ui/sidebar`, `ui/hovercard`. Data and inputs: `ui/avatar`, `ui/avatareditor`, `ui/attachment`, `ui/metriccard`,
   `ui/marker`, `ui/skeleton`, `ui/aspectratio`, `ui/questionnaire`, `ui/messagescroller`, `ui/message`,
-  `ui/inputgroup`, `ui/inputotp`, `ui/multiselect`, `ui/hierarchypicker`, `ui/buttongroup`, `ui/togglegroup`.
+  `ui/inputgroup`, `ui/inputotp`, `ui/multiselect`, `ui/hierarchypicker`, `ui/buttongroup`, `ui/togglegroup`,
+  `ui/steps`, `ui/descriptions`, `ui/timeline`, `ui/rate`, `ui/inputnumber`, `ui/datepicker`, `ui/timepicker`,
+  `ui/transfer`, `ui/alert`, `ui/tag`, `ui/breadcrumb`, `ui/card`, `ui/empty`, `ui/result`, `ui/pagination`, `ui/editabletabs`, `ui/popconfirm`, `ui/divider`, `ui/typography`, `ui/validate`, `ui/upload`, `ui/anchor`, `ui/comment`, `ui/imagepreview`, `ui/mentions`, `ui/tour`, `ui/overflowlist`, `ui/statistic`, `ui/inputtag`, `ui/autocomplete`, `ui/indicator`.
+- For read-only selectable output, keep a `textview.View` in the model and call
+  `m.output.Declare(c, textview.Spec{Source: lines, Scroll: true})`. The caller owns the
+  lines, spans and actions; `ui/textview` owns selection and drawing without an editing model.
 - Some packages expose `pkg.View(c, label, &state)` (`calendar.View`, `markdown.View`); others a method on the state
   (`avatar.New().View(c, label)`, `questionnaire.New().View(c, label)`). `go doc github.com/vivaui/viva/ui/<package>`
   shows which.
@@ -250,6 +266,10 @@ func (m *model) page(c ui.C) {
   repaint that delivers Enter, not for a click; `OnKey` is not needed). The label (first string) is never empty.
 - Several rows: `ui.TextArea(c, &m.notes, "Notes", "").Height(120)` (Enter is a new line). Arrow keys and Page Up/Down
   move by row while the platform edits it, and the page routes them; no `OnKey` is needed.
+- A field that takes more than text (a chat box that attaches copied files or a screenshot) chains
+  `.OnPaste(func(text string) bool { ... })` on its TextField or TextArea: it sees every paste first, with the text the
+  paste would insert or "" when the clipboard has none; return true to take it (read `app.ClipboardFiles()` before the
+  text, then `app.ClipboardImagePNG()`), false to let the text paste.
 - Other fields: `ui.TextField(...).Icon(plus)` puts an icon before the text, `.Action(cross, "Clear")` a button at its end
   (`.ActionClicked()` reads it), `.AutoFocus()` takes the focus as it appears and `.Secure()` makes it a password field.
   A search box is a TextField with `.Icon(search)` and `.Action(cross, "Clear")`, as above.
@@ -304,6 +324,11 @@ func (m *model) page(c ui.C) {
   `ui.Control`'s `Draw`, a part (a card of a custom grid) is a source or target of the same state with
   `d.DragSource(&m.drag, part, r)` and `d.DropTarget(&m.drag, part, r, accept, drop)`, declared beside
   `d.Canvas.Hit(part, r)`; a target part needs no `Hit`.
+- Files dragged from the system land on a box declared with `.DropFiles(&m.drop)`, a `ui.FileDropState` in the
+  model: `m.drop.Over()` paints the highlight while files are over it, and `m.drop.Dropped()` returns the files
+  (and their paths, empty in a browser) once. `ui.OpenFiles(c, options, done)` is the system's picker, answering
+  with files that read the same way; `ui.FilePath(file)` is a file's path where there is one. For a whole upload
+  area with a file list, use `ui/upload`, `ui/anchor`, `ui/comment`, `ui/imagepreview`, `ui/mentions`, `ui/tour`, `ui/overflowlist`, `ui/statistic`, `ui/inputtag`, `ui/autocomplete`, `ui/indicator`.
 - For a divider between two panes, use `ui.Splitter` (see "Keys, drag and the mouse"), not a `DragState`.
 
 ## Mistakes that compile (and how each is reported)
@@ -411,7 +436,8 @@ func (m *model) page(c ui.C) {
   `Color`, `Ring`, `Shadow` and `Opacity`; looks combine field by field (Focus, then Hover, then Pressed win).
   `Transition()` fades between them over the theme's motion and schedules nothing while at rest. `StateFrom(row)` makes a
   child follow its row's state: a pencil that shows on hover is
-  `ui.Icon(c, edit).Opacity(0).StateFrom(row).Hover(ui.Look{}.Opacity(1))`.
+  `ui.Icon(c, edit).Opacity(0).StateFrom(row).Hover(ui.Look{}.Opacity(1))`. The row's state takes in what it holds (the
+  pencil stays while the pointer is on it); `row.StateWithin()` gives that state to a declaration.
 - Finished, themed examples to copy (settings row, list row with a hover action, avatar, badge, stat card, gradient hero, icon button, empty state): <https://github.com/vivaui/viva/tree/main/examples/recipes>, with guidance in <https://github.com/vivaui/viva/blob/main/docs/skills/building-with-viva/recipes.md>.
 - Icons move inside their box, not the box: `ui.Icon(c, glyph).IconTransform(gfx.IconTransform{Rotate: radians, Scale: 0.9, Offset: gfx.Point{X: 2, Y: 0}})`
   turns and scales the glyph about the center of its box and moves it after that, while the row keeps its place, its
@@ -430,10 +456,13 @@ func (m *model) page(c ui.C) {
 
 ### Text and icons
 
-- Text: `FontSize`, `Weight`, `Bold`, `Color`, `Highlight`, `Muted`, `Mono`, `MonoFace`, `TextCenter`, `TextEnd`, `TextDirection`, `LineHeight`;
+- Text: `FontSize`, `Weight`, `Bold`, `Italic`, `Strike`, `Color`, `Highlight`, `Muted`, `Mono`, `MonoFace`, `TextCenter`, `TextEnd`, `TextDirection`, `LineHeight`;
   `Ellipsis()` keeps a Text to one line and ends it with … when it does not fit; `MaxLines(n)` lets a Text
-  break into at most n lines (the last ends with …), `ui.Wrap(c, text)` into as many as the width needs. Lines
-  break where Unicode (UAX #14) allows: at spaces, after hyphens and slashes, between CJK characters (kinsoku
+  break into at most n lines (the last ends with …), `ui.Wrap(c, text)` into as many as the width needs. A
+  paragraph its container does not stretch asks for its widest line, so a long URL or path runs out over the
+  container; `OverflowWrap(ui.OverflowWrapAnywhere)` makes it ask for the room it has instead and break that
+  word between whole characters. Lines break where Unicode (UAX #14) allows: at spaces, after hyphens and
+  slashes, between CJK characters (kinsoku
   rules apply), between the syllables of Thai, Lao, Khmer and Myanmar, at the spaces of Korean; a word wider than
   the line breaks after a `/ - _ .` or between characters, never inside an emoji, a conjunct or a letter with its
   marks. Hebrew, Arabic and other right-to-left text is reordered (UAX #9), aligned to the start of its paragraph
@@ -441,11 +470,15 @@ func (m *model) page(c ui.C) {
   overrides it. The height follows the width. Viva measures text with its own metrics,
   the same on every platform, and draws the platform's glyphs at that width: a button as wide as its label, a tab, a
   table column sized to content and every line break are the same on macOS, Windows and Linux, so do not size by a
-  platform's font (or special-case a platform) to make text fit.
+  platform's font (or special-case a platform) to make text fit. `Italic()` draws a Text in the italic face of its
+  font and wraps it at that face's widths; a text is never slanted by a transform, so a font whose family has no
+  italic face stays upright. `Strike()` draws a one-pixel line in the text's color through the middle of every line
+  it breaks into, from its first glyph to its last, as Markdown does for ~~struck~~ text: it changes no width, so a
+  struck Text keeps the layout it had upright.
 
 ### Buttons and controls
 
-- Buttons (the plain one is the primary; there is no `Primary()`): `Secondary`, `Outline`, `Ghost`, `Link`, `Destructive`, `DestructiveOutline`,
+- Buttons (the plain one is the primary; there is no `Primary()`): `Secondary`, `Outline`, `Ghost`, `Link`, `Destructive`, `DestructiveOutline`, or `Variant(v)` for one chosen at run time (the last variant set wins; they do not combine),
   `XSmall`, `Small`, `Large`, `IconOnly`, `Disabled(cond bool)` (so `ui.Button(c, "-").Disabled(m.n <= 0)`, no `if`).
 - A control call returns a `ui.Box` (there is no `ui.Box` constructor); keep it when you need it later: `filter := ui.Button(c, "Filter")`.
   A bound Checkbox, Switch, Choice or Tabs writes its value where it is declared, so a click you do not read still changes it;
@@ -492,18 +525,19 @@ func (m *model) page(c ui.C) {
   from the state when the spec leaves them zero:
 
   ```go
-  columns := []components.TableColumn{
-      {Width: 160},
-      {}, // no width: the last column takes the rest
+  columns := []ui.TableColumn{
+      {Title: "Name", Width: 160, Sortable: true},
+      {Title: "Age", Sortable: true}, // no width: the last column takes the rest
   }
-  t := ui.Table(c, &m.table, ui.TableSpec{Headers: []string{"Name", "Age"},
-      Sortable: []bool{true, true}, Source: &m.data, Striped: true, Columns: columns})
+  t := ui.Table(c, &m.table, ui.TableSpec{Source: &m.data, Striped: true, Columns: columns})
   if i, ok := t.RowClicked(); ok { m.table.Select(i) }       // Selected() is the row or -1, ClearSort() unsorts
   if col, ok := t.HeaderClicked(); ok { m.table.SortBy(col); m.sortData() } // Sort() returns (column, descending, ok)
   ```
 
-  A header cell is clickable only where `Sortable[c]` is true; `Headers` alone draws a title nobody can click. In a
+  A header cell is clickable only where the column is `Sortable`; a `Title` alone draws a heading nobody can click, and a table none of whose columns has a `Title` has no header row. `m.table.GetSortDirection(column)` reports the accessible sort state for a header. In a
   `ui.Scroll` the table is as tall as its rows and only visible rows are read; with `Height`, `Fill` or `Grow` it scrolls
+  `Checked: &m.checked` (a `ui.Selection` of row numbers kept in the model) puts a column of checkboxes in front of the columns, with a header checkbox that ticks every row, clears them and shows mixed while some are ticked; `state.CheckedChanged()` reports a tick in the paint that delivered it. The ticks are separate from the selected row, and `Source.Cell`, `HeaderClicked` and `CellRect` keep the indexes of `Columns`.
+  A column with `Filterable: true` gets a funnel button at the end of its heading (`Filtered: true` paints it as on); `table.FilterClicked()` reports a press on it as the column's index, and `state.HeaderRect(column)` is where to anchor the choice of what to show, for instance a `ui.MenuAt`. The application filters its own rows.
   its rows under a fixed header and draws its own hover bars: `Scrollbar` names the bar's hit, `ScrollbarLabel` names it
   for assistive technology, `ScrollbarSize` sets its thickness (else the page's `PageConfig.ScrollbarSize`) and
   `ScrollbarGutter` keeps a strip beside the columns for it. An application painting its own vertical bar sets
@@ -592,8 +626,9 @@ asks for a repaint, `Handled: true` stops the default handling; it is a struct, 
 `gfx.PointerDown`, `PointerMove`, `PointerUp` or `PointerExit`, `e.X`/`e.Y` are window pixels, `e.Target` is the identity
 pressed (it stays the pressed one while a drag runs). Two panes with a draggable divider need none of it: keep a
 `ui.SplitterState` in the model, give the first pane its `Pos` and declare `ui.Splitter(c, &m.split)` between them (the
-pointer is captured, the resize cursor shows, `Mins` bounds both panes, and `SplitterState.Key` given to the config's
-`OnKey` adds the arrow keys; `m.split.Dragging()` says a drag is running):
+pointer is captured, the resize cursor shows, `Mins` and `Maxs` bound both panes, and the page routes the focused
+divider's arrow keys (or give `SplitterState.Key` to the config's `OnKey`); a width the user chose comes back after a
+window that was too narrow for it grows, and `m.split.Dragging()` says a drag is running):
 
 ```go
 m.split = ui.SplitterState{Pos: 240} // once, in newModel
@@ -670,7 +705,7 @@ err := app.RunApplication(func(a *app.Application) error {
 
 Colors, all `gfx.Color`: `Background`, `Foreground`, `Card`, `CardForeground`, `CardElevated`, `Popover`,
 `PopoverForeground`, `Muted`, `MutedForeground`, `Border`, `Hover`, `Input`, `Primary`, `PrimaryForeground`,
-`Selection`, `SelectionForeground`, `Secondary`, `SecondaryForeground`, `Accent`, `AccentForeground`, `Ring`, `Success`, `Danger`, `DangerForeground`, and
+`Selection`, `SelectionForeground`, `Secondary`, `SecondaryForeground`, `Accent`, `AccentForeground`, `Ring`, `Success`, `Danger`, `DangerForeground`, `Warning` (the warning status color; `Theme.WarningColor` falls back to `Danger` when a hand-built theme leaves it zero), and
 `Chart` (an array of five). There is no `Surface`, `Text` or `Error`: use `Card`, `Foreground`, `Danger`.
 A `gfx.Color` is `{Red, Green, Blue, Alpha float32}` with each in 0..1 (so `gfx.Color{Alpha: 0.5}` is a black scrim);
 it has `Mix(other, t)`, `Over(backdrop)` and `WithAlpha(a)`, and no `R` or `A`. To write a color of your own, `gfx.RGB24(0x0a84ff)`
@@ -680,7 +715,8 @@ of `gfx.LightTheme()`: keep the theme in the model (`m.theme`) and give it to th
 value is the next paint's theme. `PageConfig.Background` fills the window with a color other than the theme's
 `Background`.
 `theme.Metrics` has `ControlHeight`, `RadiusControl`, `RadiusSurface`, `FontSizeS`, `FontSizeM`, `FontSizeL`,
-`PadControlX`, `PadSurface`, `GapItem`. Take colors and sizes from the theme rather than writing literals.
+`PadControlX`, `PadSurface`, `GapItem`. The theme's `TooltipDelay` (a `time.Duration`) is how long the pointer rests before a
+hover tooltip appears; zero shows it with the pointer. Take colors and sizes from the theme rather than writing literals.
 
 ## Components (package github.com/vivaui/viva/components)
 

@@ -29,6 +29,10 @@ const (
 	popoverWidth           = 240
 )
 
+// startPopover 是工具栏「筛选 / 排序 / 分组」面板的 spec：Viva v0.6.8 之前不带 spec 的
+// Popover 与锚点起始边对齐；v0.6.9 两个函数合并后零值 spec 改为居中，写明 Align 保持原样。
+var startPopover = ui.PopoverSpec{Align: ui.Start}
+
 // defaultColWidth 各列默认宽；自定义字段列统一 colFieldWidth。
 func defaultColWidth(key string) float32 {
 	switch key {
@@ -184,7 +188,8 @@ func (m *model) page(c ui.C) {
 		})
 	})
 
-	ui.Modal(c, &m.fieldModalOpen, "字段",
+	// v0.6.9 起 Modal 只有一个函数，spec 不能省（零值 = 默认宽度）。
+	ui.Modal(c, &m.fieldModalOpen, "字段", ui.ModalSpec{},
 		func() { m.fieldModalBody(c) },
 		func() { m.fieldModalFooter(c) })
 
@@ -197,7 +202,7 @@ func (m *model) page(c ui.C) {
 		if thumbs, err, ok := m.editThumbLoad.Take(); ok && err == nil {
 			m.editThumbs = thumbs
 		}
-		ui.ModalWith(c, &m.editModalOpen, "编辑任务", ui.ModalSpec{Width: 480},
+		ui.Modal(c, &m.editModalOpen, "编辑任务", ui.ModalSpec{Width: 480},
 			func() { m.editorModalBody(c) },
 			func() { m.editorModalFooter(c) })
 	}
@@ -216,7 +221,7 @@ func (m *model) page(c ui.C) {
 		if m.datePanelTarget == dateTargetDue {
 			title = "到期时间"
 		}
-		ui.ModalWith(c, &m.datePanelOpen, title, ui.ModalSpec{Width: 400, Height: 220},
+		ui.Modal(c, &m.datePanelOpen, title, ui.ModalSpec{Width: 400, Height: 220},
 			func() { m.datePanelBody(c) },
 			func() {
 				ui.Row(c).FillWidth().Children(func() {
@@ -304,28 +309,29 @@ func (m *model) fieldToolbar(c ui.C) {
 			m.colsOpen = true
 			m.filterOpen, m.sortOpen, m.groupOpen = false, false, false
 		}
-		ui.PopoverWith(c, colsBtn, ui.PopoverSpec{Width: 448}, &m.colsOpen, func() { m.colsPanel(c) })
+		// v0.6.9 起 PopoverWith 并入 Popover（open 在 spec 之前）；带 spec 的写法 Align 缺省仍是居中。
+		ui.Popover(c, colsBtn, &m.colsOpen, ui.PopoverSpec{Width: 448}, func() { m.colsPanel(c) })
 
 		filterBtn := ui.Button(c, m.filterLabel).Small().Ghost()
 		if filterBtn.Clicked() {
 			m.filterOpen = true
 			m.sortOpen, m.groupOpen, m.colsOpen = false, false, false
 		}
-		ui.Popover(c, filterBtn, &m.filterOpen, func() { m.filterPanel(c) })
+		ui.Popover(c, filterBtn, &m.filterOpen, startPopover, func() { m.filterPanel(c) })
 
 		sortBtn := ui.Button(c, m.sortLabel).Small().Ghost()
 		if sortBtn.Clicked() {
 			m.sortOpen = true
 			m.filterOpen, m.groupOpen, m.colsOpen = false, false, false
 		}
-		ui.Popover(c, sortBtn, &m.sortOpen, func() { m.sortPanel(c) })
+		ui.Popover(c, sortBtn, &m.sortOpen, startPopover, func() { m.sortPanel(c) })
 
 		groupBtn := ui.Button(c, m.groupLabel).Small().Ghost()
 		if groupBtn.Clicked() {
 			m.groupOpen = true
 			m.filterOpen, m.sortOpen, m.colsOpen = false, false, false
 		}
-		ui.Popover(c, groupBtn, &m.groupOpen, func() { m.groupPanel(c) })
+		ui.Popover(c, groupBtn, &m.groupOpen, startPopover, func() { m.groupPanel(c) })
 
 		// 行多选的批量操作区（2026-11-26）：Spacer 推到右端，无选择时不占内容
 		ui.Spacer(c)
