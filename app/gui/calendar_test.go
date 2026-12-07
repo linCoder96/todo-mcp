@@ -389,7 +389,7 @@ func countChipHits(driver *app.Driver) int {
 }
 
 // TestCalendarChipLimitAdaptsToHeight：月格每格任务块数量随窗口高度自适应
-//（3~5 行，含「+N 更多」）：窗口变高后同一天露出更多任务块。
+// （3~5 行，含「+N 更多」）：窗口变高后同一天露出更多任务块。
 func TestCalendarChipLimitAdaptsToHeight(t *testing.T) {
 	m, repo := newTestModel(t)
 	now := time.Now()
@@ -420,4 +420,71 @@ func TestCalendarChipLimitAdaptsToHeight(t *testing.T) {
 		t.Fatalf("每格最多 5 行（4 块 +「+N 更多」），得到 %d 个任务块", tall)
 	}
 	assertLayoutClean(t, driver)
+}
+
+// TestCalendarChipStaysInsideDayCell：超长标题的任务块必须被日期格约束——
+// 七列格子等宽（大小固定），块边界落在本格内（Ellipsis 截断），不允许按内容
+// 宽撑开压到相邻日期格上。回归：格子没有 Basis(0)+Grow(1) 等分时，长标题块
+// 会把所在格子撑宽，整行七列宽窄不一。
+func TestCalendarChipStaysInsideDayCell(t *testing.T) {
+	m, repo := newTestModel(t)
+	now := time.Now()
+	ms := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, time.Local).UnixMilli()
+	const longTitle = "这是一个非常非常长的任务标题用来验证日历单元格内的超长文本必须省略而不是横向撑开溢出去盖住相邻日期格子"
+	if _, err := repo.Create(store.TaskInput{Title: longTitle, DueAt: &ms}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	driver := open(t, m)
+	click(t, driver, "日历")
+
+	dayLabels := make(map[string]bool, len(m.calDayA11y))
+	for _, label := range m.calDayA11y {
+		dayLabels[label] = true
+	}
+	var cells []gfx.Hit
+	var chip *gfx.Hit
+	for i := range driver.Snapshot().Hits {
+		hit := &driver.Snapshot().Hits[i]
+		if dayLabels[hit.Label] {
+			cells = append(cells, *hit)
+		}
+		if hit.Label == "编辑任务:"+longTitle {
+			chip = hit
+		}
+	}
+	if len(cells) != len(m.calDays) || chip == nil {
+		t.Fatalf("日期格 %d 个（应 %d）或任务块缺失（tree: %v）", len(cells), len(m.calDays), hitLabels(driver))
+	}
+	// 大小固定：全部格子等宽等高（1px 容差）。
+	first := cells[0].Bounds
+	for _, c := range cells[1:] {
+		if absf32(c.Bounds.Width-first.Width) > 1 || absf32(c.Bounds.Height-first.Height) > 1 {
+			t.Fatalf("日期格大小不一致：首格 %+v，另有 %+v", first, c.Bounds)
+		}
+	}
+	// 块落在某个日期格内。
+	inside := false
+	for i := range cells {
+		c := &cells[i]
+		if chip.Bounds.X >= c.Bounds.X-1 && chip.Bounds.X+chip.Bounds.Width <= c.Bounds.X+c.Bounds.Width+1 &&
+			chip.Bounds.Y >= c.Bounds.Y-1 && chip.Bounds.Y+chip.Bounds.Height <= c.Bounds.Y+c.Bounds.Height+1 {
+			inside = true
+			break
+		}
+	}
+	if !inside {
+		t.Fatalf("任务块不在任何日期格内：chip=%+v", chip.Bounds)
+	}
+	assertLayoutClean(t, driver)
+}
+
+// absf32 浮点绝对值（断言容差比较用）。
+func absf32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
