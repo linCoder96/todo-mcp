@@ -27,6 +27,9 @@ type ViewPrefs struct {
 	// CalendarView 是日历页视图档位（2026-12-04）："day" / "week" / "month"；
 	// 空 = 旧偏好/首启，由 GUI 兜底为月视图。
 	CalendarView string `json:"calendar_view,omitempty"`
+	// ThemeMode 是设置页选定的外观（2026-12-07）："system" / "light" / "dark"；
+	// 空 = 旧偏好/首启，按跟随系统处理。
+	ThemeMode string `json:"theme_mode,omitempty"`
 }
 
 const prefsID = 1 // 单行表固定主键

@@ -149,16 +149,30 @@ func (m *model) page(c ui.C) {
 	ui.Row(c).Fill().Children(func() {
 		// 左侧竖排导航页签：任务清单 / 日历 / 仪表盘（navSections）
 		// 宽度自适应：竖排页签自然宽 = 文字 + triggerPadding + 指示线，
-		// 写死会在真实字体下裁字（headless CJK 测量偏小测不出来）
+		// 写死会在真实字体下裁字（headless CJK 测量偏小测不出来）。
+		// 底部固定「设置」入口（2026-12-07）：Spacer 把它压到左下角。
 		ui.Column(c).Pad(8).Gap(8).Children(func() {
 			if ui.Tabs(c, &m.section, navSections, nil).Line().Vertical().Changed() {
 				m.errorText = ""
 				m.endEdit()
+				m.settingsOpen = false
+			}
+			ui.Spacer(c)
+			settings := ui.Button(c, "设置").Small()
+			if !m.settingsOpen {
+				settings = settings.Ghost()
+			}
+			if settings.Clicked() {
+				m.openSettings()
 			}
 		})
 		// 导航与内容区的竖分隔线（2026-11-26 表格与布局线条）：Row 里是竖线
 		ui.Divider(c)
 		ui.Column(c).Grow(1).Fill().Children(func() {
+			if m.settingsOpen {
+				m.settingsPage(c) // 设置：外观 / MCP（settings.go）
+				return
+			}
 			switch m.section {
 			case navSections[1]:
 				m.calendarPage(c) // 日历（calendar.go）

@@ -18,7 +18,6 @@ import (
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/app/singleinstance"
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -90,16 +89,13 @@ func Run() {
 	err = app.RunApplication(func(application *app.Application) error {
 		var window *app.Window
 
-		// 深色主题跟随系统（2026-11-25 ④）：初值按当前外观，切换回调实时换主题。
-		if app.SystemAppearance() == app.AppearanceDark {
-			viewModel.theme = gfx.DarkTheme()
-		}
+		// 主题（2026-11-25 ④ / 2026-12-07 设置页）：偏好为 system 时跟随系统
+		// 外观实时切换；light / dark 固定，系统切换不改变它。
+		viewModel.applyTheme()
+		viewModel.syncNativeAppearance()
 		app.WatchSystemAppearance(func() {
-			if app.SystemAppearance() == app.AppearanceDark {
-				viewModel.theme = gfx.DarkTheme()
-			} else {
-				viewModel.theme = gfx.LightTheme()
-			}
+			viewModel.applyTheme()
+			viewModel.syncNativeAppearance()
 			invalidator.Invalidate()
 		})
 

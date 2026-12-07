@@ -164,8 +164,19 @@ type model struct {
 	hiddenCols map[string]bool
 	colStates  map[string]*ui.SplitterState // 键=列键；缺失时用默认宽
 
-	// 主题（2026-11-25 ④）：跟随系统明暗；PageConfig.Theme 指向它
-	theme gfx.Theme
+	// 主题（2026-11-25 ④）：模式由设置页决定（system / light / dark），
+	// applyTheme（settings.go）把它落地成 m.theme；PageConfig.Theme 指向它。
+	theme     gfx.Theme
+	themeMode string // 主题偏好：system / light / dark；空 = 跟随系统（旧偏好）
+	themeNow  string // 「当前生效：浅色/深色」缓存（applyTheme 写入，绘制只读）
+
+	// 设置页（2026-12-07）：入口是左侧导航底部按钮；子导航见 settingsTabs。
+	settingsOpen bool
+	settingsTab  string // 设置页子导航：外观 / MCP
+	// MCP 接入页的展示内容（首次进入时算好缓存，绘制只读）。
+	mcpExePath    string
+	mcpConfigJSON string
+	mcpToolsLine  string
 
 	// 字段管理弹窗状态
 	fieldModalOpen bool
@@ -231,6 +242,8 @@ func newModel(repo *store.TaskRepo) *model {
 		repo:          repo,
 		tab:           filterTabs[0],
 		section:       navSections[0],
+		settingsTab:   settingsTabs[0],
+		themeMode:     themeModeSystem,
 		dashDimension: dimStatus,
 		theme:         gfx.LightTheme(),
 		hiddenCols: map[string]bool{
@@ -287,6 +300,8 @@ func newModel(repo *store.TaskRepo) *model {
 	if err := m.loadViewPrefs(); err != nil {
 		m.errorText = err.Error()
 	}
+	// 主题偏好恢复后立即落地（gui.go 在应用启动时还会按系统外观刷新一次）。
+	m.applyTheme()
 	if err := m.refresh(); err != nil {
 		m.errorText = err.Error()
 	}
@@ -317,6 +332,13 @@ func (m *model) loadViewPrefs() error {
 	case calViewDay, calViewWeek, calViewMonth:
 		m.calView = prefs.CalendarView
 	}
+	switch prefs.ThemeMode {
+	case themeModeSystem, themeModeLight, themeModeDark:
+		m.themeMode = prefs.ThemeMode
+	default:
+		// 旧偏好（无 theme_mode）归一到 system：radio 组需要一个明确选中值。
+		m.themeMode = themeModeSystem
+	}
 	return nil
 }
 
@@ -329,6 +351,7 @@ func (m *model) saveViewPrefs() {
 		SortDesc:     m.sortDesc,
 		GroupBy:      m.groupBy,
 		CalendarView: m.calView,
+		ThemeMode:    m.themeMode,
 	}
 	if err := m.repo.SaveViewPrefs(prefs); err != nil {
 		m.errorText = err.Error()
