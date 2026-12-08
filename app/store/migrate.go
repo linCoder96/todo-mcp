@@ -111,71 +111,124 @@ CREATE TABLE IF NOT EXISTS app_prefs (
 );
 `
 
-// v6（2026-11-26，归档与知识文档）：tasks 增加 archived_at 列。
+// v6（2026-11-26，归档与知识文档）：tasks 增加 archived_at 列（见下方
+// migrationSteps）。
 //   - NULL = 未归档（默认，存量任务自动落此值）；非 NULL = 归档时间（UTC 毫秒）。
 //   - 「归档必已完成」不变式由应用层保证（Archive 只接受 status=1；Reopen 顺带
 //     清空归档），SQLite 的 ALTER TABLE ADD COLUMN 无法写跨列 CHECK。
 //   - 已归档任务从全部常规视图隐去（GUI 状态 tab / MCP list_tasks 默认口径，
 //     见 query.go 的 Archived 筛选与 TaskFilter.Archived 默认值）。
-const schemaV6 = `
-ALTER TABLE tasks ADD COLUMN archived_at INTEGER;
-`
 
 // v7（2026-12-04，日历多视图）：tasks 增加 start_at 列（任务开始日期）。
 //   - NULL = 未设置；非 NULL = 本地日期零点的 UTC 毫秒。与 due_at 组成
 //     [开始, 结束] 闭区间，日历按区间每一天上历（见 calendar_range.go）。
-const schemaV7 = `
-ALTER TABLE tasks ADD COLUMN start_at INTEGER;
-`
 
 // 当前最新 schema 版本。
 const latestVersion = 7
 
+// migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
+// alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
+// 已存在（历史版本非原子迁移可能留下的「列已加、版本没写」状态）则跳过。
+type migrationStep struct {
+	version int
+	schema  string
+	alter   *alterStep
+}
+
+// alterStep 一条 ADD COLUMN（SQLite 无 ADD COLUMN IF NOT EXISTS）。
+type alterStep struct {
+	table, column, definition string
+}
+
+// migrationSteps 按版本升序；新增版本时追加一步并同步 latestVersion。
+var migrationSteps = []migrationStep{
+	{version: 1, schema: schemaV1},
+	{version: 2, schema: schemaV2},
+	{version: 3, schema: schemaV3},
+	{version: 4, schema: schemaV4},
+	{version: 5, schema: schemaV5},
+	{version: 6, alter: &alterStep{"tasks", "archived_at", "INTEGER"}},
+	{version: 7, alter: &alterStep{"tasks", "start_at", "INTEGER"}},
+}
+
+// migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个
+// 事务里提交（2026-12-08）：中途崩溃时两者一起回滚，下次启动从上一步重放——
+// 旧实现里 DDL 已执行、版本号最后才写，中途退出会让下次启动重放 ALTER 报
+// duplicate column，GUI 与 MCP 都打不开库。版本比程序新时拒绝打开（降级运行
+// 会误写旧结构）。
 func migrate(db *sql.DB) error {
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("读取 user_version 失败: %w", err)
 	}
-	if version >= latestVersion {
-		return nil
+	if version > latestVersion {
+		return fmt.Errorf("数据库 schema 版本 v%d 比本程序支持的 v%d 新，请升级程序后再打开", version, latestVersion)
 	}
-	if version < 1 {
-		if _, err := db.Exec(schemaV1); err != nil {
-			return fmt.Errorf("执行 v1 迁移失败: %w", err)
+	for _, step := range migrationSteps {
+		if version >= step.version {
+			continue
 		}
-	}
-	if version < 2 {
-		if _, err := db.Exec(schemaV2); err != nil {
-			return fmt.Errorf("执行 v2 迁移失败: %w", err)
+		if err := runMigrationStep(db, step); err != nil {
+			return err
 		}
-	}
-	if version < 3 {
-		if _, err := db.Exec(schemaV3); err != nil {
-			return fmt.Errorf("执行 v3 迁移失败: %w", err)
-		}
-	}
-	if version < 4 {
-		if _, err := db.Exec(schemaV4); err != nil {
-			return fmt.Errorf("执行 v4 迁移失败: %w", err)
-		}
-	}
-	if version < 5 {
-		if _, err := db.Exec(schemaV5); err != nil {
-			return fmt.Errorf("执行 v5 迁移失败: %w", err)
-		}
-	}
-	if version < 6 {
-		if _, err := db.Exec(schemaV6); err != nil {
-			return fmt.Errorf("执行 v6 迁移失败: %w", err)
-		}
-	}
-	if version < 7 {
-		if _, err := db.Exec(schemaV7); err != nil {
-			return fmt.Errorf("执行 v7 迁移失败: %w", err)
-		}
-	}
-	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", latestVersion)); err != nil {
-		return fmt.Errorf("写入 user_version 失败: %w", err)
+		version = step.version
 	}
 	return nil
+}
+
+// runMigrationStep 在一个事务里执行一步迁移并写入该步的 user_version。
+func runMigrationStep(db *sql.DB, step migrationStep) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("开始 v%d 迁移事务失败: %w", step.version, err)
+	}
+	defer tx.Rollback()
+	if step.schema != "" {
+		if _, err := tx.Exec(step.schema); err != nil {
+			return fmt.Errorf("执行 v%d 迁移失败: %w", step.version, err)
+		}
+	}
+	if step.alter != nil {
+		exists, err := columnExists(tx, step.alter.table, step.alter.column)
+		if err != nil {
+			return fmt.Errorf("检查 v%d 迁移的表结构失败: %w", step.version, err)
+		}
+		if !exists {
+			if _, err := tx.Exec(fmt.Sprintf(
+				"ALTER TABLE %s ADD COLUMN %s %s",
+				step.alter.table, step.alter.column, step.alter.definition,
+			)); err != nil {
+				return fmt.Errorf("执行 v%d 迁移失败: %w", step.version, err)
+			}
+		}
+	}
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", step.version)); err != nil {
+		return fmt.Errorf("写入 user_version 失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交 v%d 迁移失败: %w", step.version, err)
+	}
+	return nil
+}
+
+// columnExists 报告表里是否已有该列（PRAGMA table_info）。
+func columnExists(tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, columnType string
+		var notNull, pk int
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
