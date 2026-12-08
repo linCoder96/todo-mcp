@@ -196,7 +196,7 @@ func (m *model) page(c ui.C) {
 	// 任务编辑弹窗（2026-11-26）：点标题打开；主体与底部按钮见 editorModal 系列。
 	// 弹窗打开条件是 editModalOpen（Modal 由 ui 写 false：Esc/遮罩关闭）；
 	// editingID 只是记录编辑的是哪个任务，关闭时由 endEdit 一并清掉。
-	if m.editModalOpen && !m.datePanelOpen && m.taskOf(m.editingID) != nil {
+	if m.editModalOpen && m.taskOf(m.editingID) != nil {
 		// 附件缩略图按 editKey 异步加载（换任务 / 附件变化 = 换键重载，见 syncEditAttachments）
 		ui.Effect(c, m.editThumbLoad, m.editKey)
 		if thumbs, err, ok := m.editThumbLoad.Take(); ok && err == nil {
@@ -209,29 +209,10 @@ func (m *model) page(c ui.C) {
 
 	// 用户用 Esc/遮罩关闭弹窗时 ui.Modal 只写了 editModalOpen=false，
 	// 这里顺手清掉 editingID，避免残留（endEdit 幂等）。
-	if !m.editModalOpen && !m.datePanelOpen && m.editingID != "" {
+	if !m.editModalOpen && m.editingID != "" {
 		m.endEdit()
 	}
 
-	// 日期时间面板（2026-12-07）：独立小对话框。Viva 的 Popover 叠在 Modal 上
-	// 收不到点击，叠加两个 Modal 又会被 layout 检查判为重叠；面板打开期间让编辑
-	// 弹窗让位（状态保留），关闭后自动回到编辑弹窗。
-	if m.datePanelOpen {
-		title := "开始日期"
-		if m.datePanelTarget == dateTargetDue {
-			title = "到期时间"
-		}
-		ui.Modal(c, &m.datePanelOpen, title, ui.ModalSpec{Width: 400, Height: 220},
-			func() { m.datePanelBody(c) },
-			func() {
-				ui.Row(c).FillWidth().Children(func() {
-					ui.Spacer(c)
-					if ui.Button(c, "完成").Small().Clicked() {
-						m.datePanelOpen = false
-					}
-				})
-			})
-	}
 	// 任务详情抽屉（附件：图片 + 文件）：入口是行内「图 N」「文 N」徽标
 	m.detailDrawer(c)
 
@@ -1080,7 +1061,7 @@ func (m *model) editorModalBody(c ui.C) {
 					ui.Column(c).FillWidth().Gap(4).Children(func() {
 						ui.TextField(c, &m.editStart, "开始日期", "yyyy-MM-dd").FillWidth()
 						if ui.Button(c, "选择开始日期").Small().Ghost().Clicked() {
-							m.openDatePanel(dateTargetStart)
+							m.toggleDatePanel(dateTargetStart)
 						}
 					})
 				})
@@ -1088,11 +1069,17 @@ func (m *model) editorModalBody(c ui.C) {
 					ui.Column(c).FillWidth().Gap(4).Children(func() {
 						ui.TextField(c, &m.editDue, "到期时间", "yyyy-MM-dd HH:mm").FillWidth()
 						if ui.Button(c, "选择到期日期").Small().Ghost().Clicked() {
-							m.openDatePanel(dateTargetDue)
+							m.toggleDatePanel(dateTargetDue)
 						}
 					})
 				})
 			})
+
+			// 内联日期时间面板（2026-12-07，date_picker.go）：在弹窗主体展开，
+			// 不是弹层（Popover 叠 Modal 收不到指针，见面板头注释）。
+			if m.editDatePanelOpen {
+				m.datePanelBody(c)
+			}
 
 			// 系统维护的时间元信息（只读，轻量展示；归档时间仅在已归档时出现）
 			meta := "创建 " + m.editCreatedAt

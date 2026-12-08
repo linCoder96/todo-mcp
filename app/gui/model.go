@@ -69,22 +69,27 @@ type model struct {
 	statusLine string // 头部状态摘要（refresh 时缓存，禁止每帧分配）
 	countLine  string // 列表计数行（refresh 时缓存）
 
-	confirmID       string // 删除原位二次确认（design.md §5 第 4 项）
-	editingID       string // 编辑弹窗打开的任务 id（2026-11-26 由行内编辑改弹窗）
-	editModalOpen   bool   // 编辑弹窗开关（Modal 关闭时写 false）
-	editTitle       string
-	editRemark      string // 备注（description 列）
-	editOrigRemark  string // 打开弹窗时备注原值；保存时比较决定写/清空/不动
-	editPrio        int
-	editDue         string
-	pickerDate      string // 面板日期缓冲（yyyy-MM-dd）
-	pickerTime      string // 面板时间缓冲（HH:mm）
-	datePanelOpen   bool   // 日期时间面板开关
-	datePanelTarget string // 面板回填目标：start / due
-	editStart       string // 开始日期（yyyy-MM-dd，可空）
-	editCreatedAt   string // 创建时间（只读展示，编辑弹窗打开时填充）
-	editCompletedAt string // 完成时间（只读展示；未完成为空）
-	editArchivedAt  string // 归档时间（只读展示；未归档为空）
+	confirmID      string // 删除原位二次确认（design.md §5 第 4 项）
+	editingID      string // 编辑弹窗打开的任务 id（2026-11-26 由行内编辑改弹窗）
+	editModalOpen  bool   // 编辑弹窗开关（Modal 关闭时写 false）
+	editTitle      string
+	editRemark     string // 备注（description 列）
+	editOrigRemark string // 打开弹窗时备注原值；保存时比较决定写/清空/不动
+	editPrio       int
+	editDue        string
+	editStart      string // 开始日期（yyyy-MM-dd，可空；文本是唯一落库口径）
+	// 内联日期时间面板（2026-12-07，date_picker.go）：在编辑弹窗主体展开、
+	// 点选写回上面的文本缓冲；不是弹层（Popover 叠 Modal 收不到指针，见
+	// date_picker.go 头注释与 viva-upgrade 升级记录）。
+	editDatePanelOpen   bool      // 面板开关
+	editDatePanelTarget string    // 目标：dateTargetStart / dateTargetDue
+	editDatePanelMonth  time.Time // 面板查看的月（1 号，本地零点）
+	panelDate           time.Time // 已选日期（打开时从目标字段初始化）
+	panelHour           int       // 到期钟点（下拉索引 0~23）
+	panelMinute         int       // 到期分钟（下拉索引 0~59）
+	editCreatedAt       string    // 创建时间（只读展示，编辑弹窗打开时填充）
+	editCompletedAt     string    // 完成时间（只读展示；未完成为空）
+	editArchivedAt      string    // 归档时间（只读展示；未归档为空）
 	// 编辑弹窗的 FormField 状态（2026-11-27 布局重构）：ui.FormField 要求每
 	// 字段一个 FormFieldState；标签列对齐与节奏由它统一。标题用 ui.Label +
 	// ui.TextArea 自己排（多行输入要高过单行控制槽），不需要状态。
@@ -649,7 +654,6 @@ func (m *model) beginEdit(task *store.Task) {
 	if task.DueAt != nil {
 		m.editDue = time.UnixMilli(*task.DueAt).In(time.Local).Format(localTimeLayout)
 	}
-	m.closeDatePanel()
 	m.editStart = ""
 	if task.StartAt != nil {
 		m.editStart = time.UnixMilli(*task.StartAt).In(time.Local).Format(localDateLayout)
