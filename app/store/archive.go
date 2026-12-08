@@ -22,6 +22,9 @@ var archivePriorityLabels = [...]string{"无", "低", "中", "高"}
 
 // docsDir 推导并缓存数据库文件配套的文档目录 docs/（与 imagesDir 同法，
 // 见 image.go；本功能写入频率低，不做一次成功后的强缓存，推导失败每次重试）。
+// macOS 上 PRAGMA database_list 给的是 /private/var/…（符号链接的真实路径），
+// 而调用方传入的可能是 /var/…：统一 EvalSymlinks 成同一种口径（2026-12-08，
+// macOS CI 暴露）。
 func (r *TaskRepo) docsDir() (string, error) {
 	var file string
 	rows, err := r.db.Query("PRAGMA database_list")
@@ -42,12 +45,22 @@ func (r *TaskRepo) docsDir() (string, error) {
 	if file == "" {
 		return "", fmt.Errorf("数据库未关联文件（内存库等），知识文档不可用")
 	}
-	return filepath.Join(filepath.Dir(file), "docs"), nil
+	return filepath.Join(filepath.Dir(physicalPath(file)), "docs"), nil
 }
 
 // ArchiveDocPath 给出某数据库文件配套的知识文档路径（测试与 GUI 打开用）。
 func ArchiveDocPath(dbPath string) string {
-	return filepath.Join(filepath.Dir(dbPath), "docs", ArchiveDocFileName)
+	return filepath.Join(filepath.Dir(physicalPath(dbPath)), "docs", ArchiveDocFileName)
+}
+
+// physicalPath 把路径统一成物理路径（解符号链接），解析失败原样返回。
+// macOS 的 /var → /private/var 是典型场景：同一文件两种写法，路径比较会失配。
+func physicalPath(path string) string {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return path
+	}
+	return resolved
 }
 
 // GenerateArchiveDoc 把全部已归档任务整理成知识文档并覆盖写入 docs/ 下。

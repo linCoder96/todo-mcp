@@ -40,6 +40,11 @@ func open(t *testing.T, m *model) *app.Driver {
 
 // openWithInvalidator 同 open，并把 Invalidator 交给调用方：测试「窗口线程之外
 // 的重查 + 请求重绘」这类路径时需要它。
+//
+// 外观钉成浅色（2026-12-08，macOS CI 暴露）：newModel 在驱动创建前调 applyTheme，
+// 那时 app.SystemAppearance() 会问真实系统——macOS 上这个 cgo 调用在没有窗口
+// 循环的测试进程里阻塞过 600 秒。Driver 一建好就把系统外观钉成 Light（驱动模式
+// 下 SystemAppearance 只读驱动值、不碰真机），再重算一次主题。
 func openWithInvalidator(t *testing.T, m *model) (*app.Driver, *app.Invalidator) {
 	t.Helper()
 	page := ui.NewPage(ui.PageConfig{View: m.page})
@@ -67,6 +72,8 @@ func openWithInvalidator(t *testing.T, m *model) (*app.Driver, *app.Invalidator)
 		t.Fatal(err)
 	}
 	t.Cleanup(driver.Close)
+	driver.SetSystemAppearance(app.AppearanceLight)
+	m.applyTheme()
 	return driver, invalidator
 }
 

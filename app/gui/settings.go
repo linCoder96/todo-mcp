@@ -61,6 +61,11 @@ const mcpConfigTemplate = `{
 // 系统外观变化回调（gui.go 的 WatchSystemAppearance）也走这里——固定模式下
 // 结果不变，跟随系统时实时切换。themeNow 是设置页展示的「当前生效」文案，
 // 在这里算好，绘制只读（禁止每帧分配）。
+//
+// 注意调用时机（2026-12-08，macOS CI 暴露）：app.SystemAppearance() 在 macOS
+// 上是同步 cgo 调用，没有窗口循环的进程里会阻塞。所以 newModel 阶段用
+// applyThemeStatic（不查系统外观，先按浅色），等 gui.go 的 RunApplication /
+// 设置页回调再调这里。
 func (m *model) applyTheme() {
 	switch m.themeMode {
 	case themeModeLight:
@@ -77,6 +82,19 @@ func (m *model) applyTheme() {
 			m.theme = gfx.LightTheme()
 			m.themeNow = "浅色"
 		}
+	}
+}
+
+// applyThemeStatic 是 applyTheme 的不查系统版：light / dark 照常，system 先按
+// 浅色（随后由 applyTheme 校正）。只用于窗口/驱动尚未就绪的建模阶段。
+func (m *model) applyThemeStatic() {
+	switch m.themeMode {
+	case themeModeDark:
+		m.theme = gfx.DarkTheme()
+		m.themeNow = "深色"
+	default:
+		m.theme = gfx.LightTheme()
+		m.themeNow = "浅色"
 	}
 }
 

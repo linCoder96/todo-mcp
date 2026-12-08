@@ -309,8 +309,10 @@ func newModel(repo *store.TaskRepo) *model {
 	if err := m.loadViewPrefs(); err != nil {
 		m.errorText = err.Error()
 	}
-	// 主题偏好恢复后立即落地（gui.go 在应用启动时还会按系统外观刷新一次）。
-	m.applyTheme()
+	// 主题偏好恢复后先按固定模式落地；「跟随系统」的最终结果留给 gui.go 在
+	// RunApplication 里（驱动/窗口就绪后）刷新——newModel 阶段 app.SystemAppearance()
+	// 会问真实系统，macOS 上在没有窗口循环的测试进程里会阻塞（2026-12-08）。
+	m.applyThemeStatic()
 	if err := m.refresh(); err != nil {
 		m.errorText = err.Error()
 	}
