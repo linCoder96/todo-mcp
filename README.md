@@ -5,7 +5,7 @@
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)
 ![UI](https://img.shields.io/badge/UI-Viva%20GPU%20%E5%8E%9F%E7%94%9F%E7%BB%98%E5%88%B6-4C8BF5)
-![Version](https://img.shields.io/badge/version-v0.1.0-green)
+![Version](https://img.shields.io/badge/version-v0.2.0-green)
 
 ## 它解决什么问题
 

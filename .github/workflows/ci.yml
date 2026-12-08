@@ -1,0 +1,39 @@
+# 测试 CI（2026-12-08）：push（任意分支）与 PR 触发，三端跑 go vet、viva vet
+# 与全量测试——发布流水线（release.yml）只认 v* tag，此前 v0.1.0 之后的提交
+# 从未在 macOS/Linux 上构建过。
+# - go.mod 锁 viva v0.6.12，viva vet 用 `go tool viva vet`（tool 指令自动解析）。
+# - 不跑 gofmt 检查：仓库存量文件与本地新版 gofmt 有格式差异，与正确性无关。
+# - concurrency 按引用分组取消旧 run：push+PR 双触发只留最新一次。
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: viva vet
+        run: go tool viva vet
+
+      - name: go test
+        run: go test ./... -count=1

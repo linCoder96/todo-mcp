@@ -1,7 +1,7 @@
 [app]
 name = "todo-mcp"
 id = "com.todomcp.app"
-version = "0.1.0"
+version = "0.2.0"
 executable = "todo-mcp"
 package = "."
 icon = "assets/icon.png"

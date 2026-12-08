@@ -21,7 +21,7 @@ todo-mcp 是一个**单 exe 双模式**的跨平台桌面应用(Windows / macOS 
         └────────────┘
 ```
 
-- MCP 服务器名:`todo`,版本 `v0.1.0`,传输为 stdio(换行分隔的 JSON-RPC)。
+- MCP 服务器名:`todo`,版本 `v0.2.0`,传输为 stdio(换行分隔的 JSON-RPC)。
 - stdout 是协议通道,**日志一律走 stderr**(`[todo-mcp]` 前缀),排错时在客户端的日志里找。
 - MCP 进程的生命周期由宿主客户端管理:启动、重启、stdin 关闭(EOF)即退出。
 - 单实例锁只作用于 GUI 模式;MCP 是独立进程,**可与 GUI 同时运行**(这正是设计场景)。
@@ -177,7 +177,7 @@ npx @modelcontextprotocol/inspector
 预期输出(节选,已实测):
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"logging":{},"tools":{"listChanged":true}},"protocolVersion":"2025-03-26","serverInfo":{"name":"todo","version":"v0.1.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"logging":{},"tools":{"listChanged":true}},"protocolVersion":"2025-03-26","serverInfo":{"name":"todo","version":"v0.2.0"}}}
 {"jsonrpc":"2.0","id":2,"result":{...,"tools":[{"name":"archive_task",...}, {"name":"create_task",...}, ...]}}
 ```
 

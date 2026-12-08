@@ -25,7 +25,7 @@ func Run() int {
 	}
 	defer db.Close()
 
-	server := mcp.NewServer(&mcp.Implementation{Name: "todo", Version: "v0.1.0"}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: "todo", Version: "v0.2.0"}, nil)
 	registerTools(server, store.NewTaskRepo(db))
 
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
