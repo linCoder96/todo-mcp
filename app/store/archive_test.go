@@ -4,7 +4,6 @@ package store
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -248,8 +247,9 @@ func TestArchiveDocSkipsBrokenFieldValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(filepath.Dir(path), "docs", ArchiveDocFileName); docPath != want {
-		t.Fatalf("路径错误: %s", docPath)
+	// 期望值走 ArchiveDocPath（含 macOS /var→/private/var 的物理路径归一）
+	if want := ArchiveDocPath(path); docPath != want {
+		t.Fatalf("路径错误: %s，期望 %s", docPath, want)
 	}
 	data, _ := os.ReadFile(docPath)
 	if !strings.Contains(string(data), "## 带字段任务") {
