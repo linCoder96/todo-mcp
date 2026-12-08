@@ -180,10 +180,11 @@ func countByDue(tasks []*store.Task) []dashBucket {
 }
 
 // countByField 自定义字段取值分布：多选字段每个选项各计一次，空值跳过。
+// 值以字段名为键（store 口径，见 dto.go Values 注释），不是字段 ID。
 func countByField(tasks []*store.Task, field *store.Field) []dashBucket {
 	counts := map[string]int{}
 	for _, task := range tasks {
-		for _, value := range dashFieldValues(field, task.Values[field.ID]) {
+		for _, value := range dashFieldValues(field, task.Values[field.Name]) {
 			counts[value]++
 		}
 	}
@@ -232,7 +233,9 @@ func (m *model) dashboardPage(c ui.C) {
 		})
 		ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
 			ui.Text(c, "统计维度").FontSize(theme.Metrics.FontSizeS)
-			if ui.Select(c, &m.dashDimension, m.dashDimensions(), m.dashDimLabel).Changed() {
+			// Label 给下拉可达名（旁边的 ui.Text 只是可见标题，控件本身要能被
+			// 读屏与测试按名找到）。
+			if ui.Select(c, &m.dashDimension, m.dashDimensions(), m.dashDimLabel).Label("统计维度").Changed() {
 				m.refreshDashboard()
 			}
 		})
