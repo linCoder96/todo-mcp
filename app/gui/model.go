@@ -476,7 +476,17 @@ func (m *model) refresh() error {
 	}
 	m.pruneSelection(views)
 	m.statusLine = m.buildStatusLine()
-	m.countLine = fmt.Sprintf("共 %d 项", len(views))
+	// 计数说真话（2026-12-08）：总数用查询的 Total（分组模式下含未加载任务，
+	// 也不再把组头行计入），已加载不足时明示——截断不再静默。
+	loaded := 0
+	if result.Groups != nil {
+		for _, group := range result.Groups {
+			loaded += len(group.Tasks)
+		}
+	} else {
+		loaded = len(result.Tasks)
+	}
+	m.countLine = countLineFor(result.Total, loaded)
 	m.filterLabel = toolbarCountLabel("筛选", len(m.filterConds))
 	m.sortLabel = toolbarLabel("排序", m.sortField != "")
 	m.groupLabel = toolbarLabel("分组", m.groupBy != "")
@@ -493,6 +503,14 @@ func (m *model) refresh() error {
 	m.refreshDashboard()
 	m.refreshCalendar()
 	return nil
+}
+
+// countLineFor 列表计数行：总数来自查询的 Total；超过已加载条数时明示。
+func countLineFor(total, loaded int) string {
+	if loaded < total {
+		return fmt.Sprintf("共 %d 项，已加载前 %d 项", total, loaded)
+	}
+	return fmt.Sprintf("共 %d 项", total)
 }
 
 // toolbarLabel 工具栏按钮文案：激活时附计数（参照多维表格「筛选 1」样式）。

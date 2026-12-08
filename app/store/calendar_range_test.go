@@ -133,7 +133,8 @@ func TestListCalendarRange(t *testing.T) {
 	}
 }
 
-// TestListCalendarRangeBeyondListLimit：范围查询不套用 List 的 200 条钳制。
+// TestListCalendarRangeBeyondListLimit：范围查询与 List 都不再有 200 条钳制
+//（store 上限自 2026-12-08 起是 RowCeiling，协议 200 在 MCP 侧）。
 func TestListCalendarRangeBeyondListLimit(t *testing.T) {
 	db, _ := newTestDB(t)
 	repo := NewTaskRepo(db)
@@ -151,8 +152,8 @@ func TestListCalendarRangeBeyondListLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed) != 200 {
-		t.Fatalf("List 应钳到 200 条作对照：%d", len(listed))
+	if len(listed) != total {
+		t.Fatalf("List 应返回全部 %d 条（曾经的 200 钳制已移除）：%d", total, len(listed))
 	}
 	tasks, err := repo.ListCalendarRange(from, to)
 	if err != nil {

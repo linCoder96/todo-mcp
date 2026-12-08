@@ -81,9 +81,10 @@ func (m *model) refreshDashboardMeta() {
 	}
 }
 
-// refreshDashboard 统计全量任务并写入图表数据。查询失败只记错误，不影响任务清单。
+// refreshDashboard 统计全部未归档任务并写入图表数据（TaskFilter{} 的口径即未
+// 归档；文案与口径一致，2026-12-08）。查询失败只记错误，不影响任务清单。
 func (m *model) refreshDashboard() {
-	tasks, err := m.repo.List(store.TaskFilter{}, 200, 0)
+	tasks, err := m.repo.List(store.TaskFilter{}, store.RowCeiling, 0)
 	if err != nil {
 		m.dashError = "统计加载失败：" + err.Error()
 		return
@@ -229,7 +230,7 @@ func (m *model) dashboardPage(c ui.C) {
 	ui.Column(c).Fill().Pad(16).Gap(12).Children(func() {
 		ui.Row(c).Gap(12).Items(ui.Center).Children(func() {
 			ui.Text(c, "仪表盘").FontSize(20).Weight(gfx.WeightSemibold)
-			ui.Text(c, "统计全部任务").FontSize(theme.Metrics.FontSizeS).Muted()
+			ui.Text(c, "统计全部未归档任务").FontSize(theme.Metrics.FontSizeS).Muted()
 		})
 		ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
 			ui.Text(c, "统计维度").FontSize(theme.Metrics.FontSizeS)

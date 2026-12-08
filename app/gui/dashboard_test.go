@@ -151,3 +151,20 @@ func TestDashboardSectionSwitch(t *testing.T) {
 	}
 	assertLayoutClean(t, driver)
 }
+
+// TestDashboardCountsAllTasks：仪表盘要的是「全部未归档任务」——曾经的 store 级
+// 200 钳制让统计在 200 条处失真（2026-12-08 修复的回归闸）。
+func TestDashboardCountsAllTasks(t *testing.T) {
+	m, repo := newTestModel(t)
+	for range 205 {
+		if _, err := repo.Create(store.TaskInput{Title: "统计批量"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if m.dashTotal != 205 {
+		t.Fatalf("仪表盘应统计全部 205 项，得到 %d——200 截断回归？", m.dashTotal)
+	}
+}

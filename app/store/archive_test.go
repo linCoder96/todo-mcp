@@ -5,6 +5,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -256,5 +257,41 @@ func TestArchiveDocSkipsBrokenFieldValue(t *testing.T) {
 	}
 	if strings.Contains(string(data), "笔记：") {
 		t.Fatalf("空展示文本的字段值应被跳过：\n%s", string(data))
+	}
+}
+
+// TestArchiveDocCoversAllArchivedTasks：知识文档要的是「全部已归档任务」——
+// 曾经的 store 级 200 钳制让文档在 200 条处静默缺尾（2026-12-08 修复的回归闸）。
+func TestArchiveDocCoversAllArchivedTasks(t *testing.T) {
+	db, _ := newTestDB(t)
+	repo := NewTaskRepo(db)
+
+	const total = 205
+	for i := range total {
+		task, err := repo.Create(input("归档批量" + strconv.Itoa(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.Complete(task.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.Archive(task.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docPath, err := repo.GenerateArchiveDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(docPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	if got := strings.Count(doc, "## 归档批量"); got != total {
+		t.Fatalf("文档应含全部 %d 条归档任务，实际 %d 条（200 截断回归）", total, got)
+	}
+	if !strings.Contains(doc, "## 归档批量"+strconv.Itoa(total-1)) {
+		t.Fatal("文档应包含最后一条归档任务")
 	}
 }

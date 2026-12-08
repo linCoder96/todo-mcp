@@ -362,19 +362,24 @@ func TestListOrderPaginationFiltersAndClamp(t *testing.T) {
 		t.Fatalf("叠加筛选错误: %+v err=%v", high, err)
 	}
 
-	// limit 钳制：>200 → 200；<1 → 1
+	// limit 钳制：store 层只防病态数据（RowCeiling），200 的协议上限在 MCP 侧
+	// （2026-12-08 改动）——>200 的请求必须拿全，不再静默截断；<1 → 1
 	for index := range 210 {
 		if _, err := repo.Create(input(fmt.Sprintf("批量任务%03d", index))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	capped, err := repo.List(TaskFilter{}, 9999, 0)
-	if err != nil || len(capped) != 200 {
-		t.Fatalf("limit 上限钳制错误: %d err=%v", len(capped), err)
+	all, err := repo.List(TaskFilter{}, 9999, 0)
+	if err != nil || len(all) != 216 {
+		t.Fatalf("超过 200 条应全部返回（曾经的静默截断回归）: %d err=%v", len(all), err)
 	}
 	floor, err := repo.List(TaskFilter{}, 0, 0)
 	if err != nil || len(floor) != 1 {
 		t.Fatalf("limit 下限钳制错误: %d err=%v", len(floor), err)
+	}
+	paged, err := repo.Query(ListQuery{Limit: 9999})
+	if err != nil || len(paged.Tasks) != 216 || paged.Total != 216 {
+		t.Fatalf("Query 平铺同样不应在 200 截断: len=%d total=%d err=%v", len(paged.Tasks), paged.Total, err)
 	}
 	total, err := repo.Count(TaskFilter{})
 	if err != nil || total != 216 {

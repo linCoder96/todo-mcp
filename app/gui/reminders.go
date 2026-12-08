@@ -45,8 +45,10 @@ func (m *model) remindLoop(application *app.Application) {
 }
 
 // dueReminders 扫描进行中任务，产出本轮应提醒的条目并记录去重水位。
+// 2026-12-08：limit 改用 store.RowCeiling——曾经的 store 级 200 钳制让第 201 条
+// 起的到期任务永远不被提醒。
 func (m *model) dueReminders(now time.Time, notified map[string]int64) []reminder {
-	tasks, err := m.repo.List(store.TaskFilter{Status: new(0)}, 1000, 0)
+	tasks, err := m.repo.List(store.TaskFilter{Status: new(0)}, store.RowCeiling, 0)
 	if err != nil {
 		return nil // 下一轮重试；不打断 ticker
 	}

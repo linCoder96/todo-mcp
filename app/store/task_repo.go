@@ -191,15 +191,21 @@ func listQuery(filter TaskFilter) (string, []any) {
 	return " WHERE " + strings.Join(conditions, " AND "), args
 }
 
+// RowCeiling 是仓储层内部「取全部」的安全上限：需要全量数据的调用方（GUI 主
+// 列表/仪表盘/到期提醒、归档知识文档）以它为 limit，防病态数据把内存打爆。
+// 对外协议的 200 分页上限由 MCP 层执行（mcp.toListQuery 钳 1..200），store 不再
+// 重复钳制——曾经的 200 钳制让这些内部调用方静默截断（2026-12-08 修复）。
+const RowCeiling = 100_000
+
 // List 固定排序分页（design.md §4.2，design-viva.md §1.2 原样继承）：
 // ORDER BY status ASC, (due_at IS NULL) ASC, due_at ASC, priority DESC, id ASC。
-// limit 在代码层钳制到 [1, 200]，offset 负数按 0 处理。
+// limit 在代码层钳制到 [1, RowCeiling]，offset 负数按 0 处理。
 func (r *TaskRepo) List(filter TaskFilter, limit, offset int) ([]*Task, error) {
 	if limit < 1 {
 		limit = 1
 	}
-	if limit > 200 {
-		limit = 200
+	if limit > RowCeiling {
+		limit = RowCeiling
 	}
 	if offset < 0 {
 		offset = 0

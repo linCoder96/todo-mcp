@@ -98,6 +98,8 @@ func (m *model) refreshFields() error {
 }
 
 // buildQuery 根据 model 的 tab / 筛选条件 / 排序 / 分组状态构造 store.ListQuery。
+// Limit 1000 是主列表自己的页预算（内存/刷新成本），不是 store 钳制——超出时
+// 计数行用查询的 Total 明示「已加载前 N 项」（2026-12-08，截断不再静默）。
 func (m *model) buildQuery() store.ListQuery {
 	query := store.ListQuery{Limit: 1000}
 	base := m.filter() // 沿用 Tab 的状态筛选（保留旧行为）

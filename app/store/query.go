@@ -407,14 +407,15 @@ func (r *TaskRepo) Query(q ListQuery) (*ListResult, error) {
 	return r.queryPaged(q, where, args, total)
 }
 
-// queryPaged 平铺分页查询。
+// queryPaged 平铺分页查询。limit 钳制到 [1, RowCeiling]（协议层的 200 上限由
+// MCP 侧执行，store 只防病态数据）。
 func (r *TaskRepo) queryPaged(q ListQuery, where string, args []any, total int) (*ListResult, error) {
 	limit := q.Limit
 	if limit < 1 {
 		limit = 1
 	}
-	if limit > 200 {
-		limit = 200
+	if limit > RowCeiling {
+		limit = RowCeiling
 	}
 	offset := q.Offset
 	if offset < 0 {
@@ -455,14 +456,14 @@ func (r *TaskRepo) queryPaged(q ListQuery, where string, args []any, total int) 
 	return &ListResult{Total: total, Tasks: tasks}, nil
 }
 
-// queryGrouped 分组查询：取全部匹配任务（上限 1000）后内存分组（组内保持排序）。
+// queryGrouped 分组查询：取全部匹配任务（上限 RowCeiling）后内存分组（组内保持排序）。
 func (r *TaskRepo) queryGrouped(q ListQuery, custom map[string]*Field, where string, args []any, total int) (*ListResult, error) {
 	order, orderArgs, err := r.buildOrderClause(ListQuery{Sort: q.Sort}, custom)
 	if err != nil {
 		return nil, err
 	}
 	queryArgs := append(append([]any{}, args...), orderArgs...)
-	queryArgs = append(queryArgs, 1000)
+	queryArgs = append(queryArgs, RowCeiling)
 	rows, err := r.db.Query(
 		`SELECT `+taskColumns+` FROM tasks`+where+` ORDER BY `+order+` LIMIT ?`,
 		queryArgs...,

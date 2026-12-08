@@ -64,7 +64,9 @@ func (r *TaskRepo) GenerateArchiveDoc() (string, error) {
 	}
 
 	filter := true
-	tasks, err := r.List(TaskFilter{Archived: &filter}, 1_000_000, 0)
+	// RowCeiling（2026-12-08）：曾经的 store 级 200 钳制让归档文档在 200 条处
+	// 静默缺尾；这里要的是「全部已归档任务」。
+	tasks, err := r.List(TaskFilter{Archived: &filter}, RowCeiling, 0)
 	if err != nil {
 		return "", fmt.Errorf("读取归档任务失败: %w", err)
 	}
