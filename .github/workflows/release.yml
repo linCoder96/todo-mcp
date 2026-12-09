@@ -59,6 +59,11 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # wails v3 Linux 目标的编译期依赖（GTK4 + WebKitGTK 6.0）
+      - name: 安装 GTK4/WebKitGTK（仅 linux 目标）
+        if: matrix.target == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
       - name: 交叉编译（单 exe，含 web 前端）
         shell: bash
         env:
