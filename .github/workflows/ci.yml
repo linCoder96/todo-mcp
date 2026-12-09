@@ -30,6 +30,11 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # wails v3 Linux 端编译期依赖 GTK4 + WebKitGTK 6.0（cgo + pkg-config）
+      - name: 安装 GTK4/WebKitGTK（仅 ubuntu）
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
       - name: go vet
         run: go vet ./...
 
