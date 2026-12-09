@@ -1,0 +1,18 @@
+# Go / Viva 构建产物
+build/
+*.exe
+*.pdb
+*.test
+*.out
+
+# 归档的旧 Tauri 工程（只忽略生成物，源码保留供迁移核对）
+
+# 临时脚手架与日志
+*.log
+.ps_*.ps1
+
+# 协调循环运行时状态与调试临时产物
+.todo-loop/
+.m4_before.png
+hs2.err
+frontend/node_modules/
