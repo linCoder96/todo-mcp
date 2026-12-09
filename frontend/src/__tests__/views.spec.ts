@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { bucketTasks, dateKey, rangeMs, taskSpan, visibleDays, weekStart, type CalView } from "../calendar";
+import { computeMetrics, countByDimension } from "../dashboard";
+import type { Field, Task } from "../format";
+
+const task = (partial: Partial<Task>): Task => ({
+    ID: "x", Title: "任务", Description: null, Priority: 0,
+    DueAt: null, StartAt: null, Status: 0, ArchivedAt: null,
+    CompletedAt: null, CreatedAt: 0, UpdatedAt: 0, Values: null,
+    Images: [], Files: [], CommentCount: 0, ...partial,
+});
+
+describe("日历可见日", () => {
+    const d = new Date(2026, 11, 8); // 2026-12-08 周一
+    it("周视图：周一~周日", () => {
+        const days = visibleDays("week" as CalView, d, d);
+        expect(days.length).toBe(7);
+        expect(dateKey(days[0])).toBe("2026-12-07");
+        expect(dateKey(days[6])).toBe("2026-12-13");
+    });
+    it("月视图：补齐格且为 7 的倍数", () => {
+        const days = visibleDays("month", d, d);
+        expect(days.length % 7).toBe(0);
+        expect(dateKey(days[0])).toBe("2026-11-30");
+        expect(days.some((x) => dateKey(x) === "2026-12-01")).toBe(true);
+    });
+    it("日视图：当天", () => {
+        expect(visibleDays("day", d, d).length).toBe(1);
+    });
+    it("weekStart 周一", () => {
+        expect(dateKey(weekStart(new Date(2026, 11, 13)))).toBe("2026-12-07"); // 周日回退
+    });
+    it("rangeMs 是 [from, to)", () => {
+        const [from, to] = rangeMs(visibleDays("day", d, d));
+        expect(to - from).toBe(24 * 3600 * 1000);
+    });
+});
+
+describe("任务上历", () => {
+    it("开始晚于到期：交换后区间", () => {
+        const span = taskSpan(task({ StartAt: new Date(2026, 11, 10).getTime(), DueAt: new Date(2026, 11, 8).getTime() }));
+        expect(span && dateKey(span[0])).toBe("2026-12-08");
+        expect(span && dateKey(span[1])).toBe("2026-12-10");
+    });
+    it("仅到期：单日上历", () => {
+        const span = taskSpan(task({ DueAt: new Date(2026, 11, 8, 15).getTime() }));
+        expect(span && dateKey(span[0])).toBe("2026-12-08");
+    });
+    it("无日期：不上历", () => {
+        expect(taskSpan(task({}))).toBeNull();
+    });
+    it("跨天任务在多格出现；完成日额外上历且同日去重", () => {
+        const days = visibleDays("week", new Date(2026, 11, 8), new Date(2026, 11, 8));
+        const t = task({
+            ID: "t1", Title: "跨天",
+            StartAt: new Date(2026, 11, 8).getTime(),
+            DueAt: new Date(2026, 11, 10).getTime(),
+            CompletedAt: new Date(2026, 11, 12, 10).getTime(),
+        });
+        const buckets = bucketTasks(days, [t]);
+        const hitDays = buckets.map((list, i) => (list.length > 0 ? dateKey(days[i]) : "")).filter(Boolean);
+        expect(hitDays).toEqual(["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-12"]);
+    });
+    it("按到期/标题排序", () => {
+        const days = visibleDays("day", new Date(2026, 11, 8), new Date(2026, 11, 8));
+        const a = task({ ID: "a", Title: "B任务", DueAt: new Date(2026, 11, 8, 15).getTime() });
+        const b = task({ ID: "b", Title: "A任务", DueAt: new Date(2026, 11, 8, 9).getTime() });
+        expect(bucketTasks(days, [a, b])[0].map((t) => t.ID)).toEqual(["b", "a"]);
+    });
+});
+
+describe("仪表盘", () => {
+    const now = new Date(2026, 11, 8, 21, 0).getTime();
+    const tasks = [
+        task({ ID: "1", Status: 0, DueAt: now - 3600_000 }), // 逾期
+        task({ ID: "2", Status: 0, DueAt: now + 3600_000 }), // 今天晚些
+        task({ ID: "3", Status: 0 }), // 无期限
+        task({ ID: "4", Status: 1, DueAt: now - 7200_000 }), // 已完成
+    ];
+    it("四指标", () => {
+        const m = computeMetrics(tasks, now);
+        expect(m.active).toBe(3);
+        expect(m.done).toBe(1);
+        expect(m.overdue).toBe(1);
+        expect(m.dueToday).toBe(1);
+        expect(m.doneRatio).toBe("完成率 25%");
+    });
+    it("状态维度", () => {
+        expect(countByDimension(tasks, "status", [], now)).toEqual([
+            { label: "进行中", count: 3 },
+            { label: "已完成", count: 1 },
+        ]);
+    });
+    it("到期维度（五类守恒）", () => {
+        const b = countByDimension(tasks, "due", [], now);
+        expect(b.reduce((s, x) => s + x.count, 0)).toBe(4);
+        expect(b.find((x) => x.label === "已逾期")?.count).toBe(1);
+    });
+    it("自定义字段维度：按数量降序、未设置兜底", () => {
+        const f: Field = { id: "f1", name: "等级", type: "single_select", display: "plain", choices: ["A", "B"], position: 0 };
+        const withValues = [
+            task({ Values: { 等级: "A" } }),
+            task({ Values: { 等级: "A" } }),
+            task({ Values: { 等级: "B" } }),
+            task({ Values: null }),
+        ];
+        const b = countByDimension(withValues, "f1", [f], now);
+        expect(b[0]).toEqual({ label: "A", count: 2 });
+        expect(b.some((x) => x.label === "未设置" && x.count === 1)).toBe(true);
+    });
+});

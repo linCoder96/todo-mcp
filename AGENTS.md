@@ -1,0 +1,38 @@
+# todo-mcp
+
+单 exe 双模式桌面待办应用：**GUI（Wails v3 + 系统 WebView，Vue 3 web 前端）+ MCP（stdio，19 个工具）**，共享同一份 SQLite。本文件是开发速查；改代码前先读。
+
+```sh
+go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o todo-mcp.exe .   # Windows 正式构建
+go test ./... -p 1        # 全量 Go 测试（-p 1：Windows 并行编译会 OOM）
+cd frontend && npm run build   # 前端（vue-tsc 类型检查 + vite build → app/guiweb/dist）
+cd frontend && npm run test    # 前端单测（vitest）
+```
+
+Go 侧日常构建不依赖 node：前端产物已入库（`app/guiweb/dist`，go:embed）。改了前端源码才需要 `npm run build`（再提交 dist）。
+
+## 架构与红线
+
+- **app/store（不变层）**：SQLite 仓储、schema 迁移、查询语义。GUI 与 MCP 共用，改语义=改双端协议，慎之又慎。
+- **app/mcp（不变层）**：19 个工具的 MCP 协议与语义，docs/mcp.md 是对外文档。
+- **app/guiweb**：Wails v3 壳。`service.go` 把 store 绑定给前端（一个 TaskService 全量 API）；`gui.go` 装配窗口、`/attachment` 附件流式路由、2 秒 data_version 外部写探测（`sync.go`，MCP 写入 GUI 约 2 秒可见，体验红线）；`AttachmentPath` 供路由读文件。
+- **frontend/**：Vue 3 + Vite + TS。`src/state.ts` 中央状态；`src/query.ts / format.ts / calendar.ts / dashboard.ts` 是纯逻辑（vitest 覆盖）；`src/wailsjs/` 是生成的 bindings（`wails3 generate bindings -dir . -d frontend/src/wailsjs ./app/guiweb -ts -clean`，生成物入库）。
+- **main.go**：`--mcp` 分发。红线：MCP 模式不得链接进 GUI 资源副作用（wails 包唯一 init 是 LockOSThread，实测安全）。
+
+## 语义口径（勿重新发明）
+
+- 筛选/排序/分组/搜索全部下推 `store.Query(ListQuery)`（FilterCond AND≤10 / SortKey / GroupBy / Search 标题备注 OR）；前端只拼参数，列表语义零重实现。
+- 时间：存储 UTC epoch 毫秒；补丁三态（缺席=不动，显式 null=清空）；自定义字段值编解码见 `frontend/src/format.ts`（与 store 的 encodeCustomValue 同文案同口径）。
+- `TaskService.Log(line)` 是前端异常上报通道（stderr），排障时看 Go 侧日志。
+
+## 本机环境坑（实测）
+
+- Go 模块代理：`GOPROXY=https://goproxy.cn,direct`（proxy.golang.org 超时）；npm 走 npmmirror（`frontend/.npmrc` 已固化）。
+- GitHub git 通道（SSH/HTTPS）全断，但 api.github.com 正常：推代码走 Git Data API（blob→tree→commit→ref），能触发 Actions。
+- `-H=windowsgui=true` 是错语法，正确是 `-H=windowsgui`；Windows 上 `go test` 记得 `-p 1`。
+
+## 测试纪律
+
+- store/mcp 既有测试必须全绿；guiweb 的 service 测试走临时库（`store.OpenAt`，别碰真实数据）。
+- 前端逻辑改动补 vitest；交互验证用 CDP 冒烟（临时构建带 `--remote-debugging-port=9222` 的实例驱动 DOM 断言/截图，**调试端口绝不能进正式构建**，验证完 `git checkout` 还原）。
+- 用户的真实数据在 %APPDATA%\todo-mcp（32 条任务的状态板，一条都不能动）；一切 GUI 测试用 APPDATA 环境变量重定向。

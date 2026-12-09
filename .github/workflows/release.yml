@@ -1,0 +1,112 @@
+# 三端发布流水线：推 v* tag 触发，六路矩阵（三平台 amd64+arm64）交叉编译
+# 出包后合并创建 GitHub Release。web 版 GUI 的构建产物（app/guiweb/dist）
+# 已 go:embed 入库，编译期不需要 node；Wails v3 各平台使用系统 WebView
+# （Windows=WebView2 / macOS=WKWebView / Linux=WebKitGTK），Go 侧交叉编译即可。
+# - 全程不签名：macOS 未签名包首次打开需右键「打开」。
+# - lint/test 交给 ci.yml；release 只做构建 + 打包。
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.target }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: windows
+            arch: amd64
+            ext: .exe
+            archive: zip
+          - os: ubuntu-latest
+            target: windows
+            arch: arm64
+            ext: .exe
+            archive: zip
+          - os: ubuntu-latest
+            target: linux
+            arch: amd64
+            ext: ""
+            archive: tar.gz
+          - os: ubuntu-latest
+            target: linux
+            arch: arm64
+            ext: ""
+            archive: tar.gz
+          - os: macos-latest
+            target: darwin
+            arch: amd64
+            ext: ""
+            archive: zip
+          - os: macos-latest
+            target: darwin
+            arch: arm64
+            ext: ""
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: 交叉编译（单 exe，含 web 前端）
+        shell: bash
+        env:
+          GOOS: ${{ matrix.target }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          BIN="todo-mcp${{ matrix.ext }}"
+          go build -tags desktop,production -trimpath \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o "dist/${BIN}" .
+          # Linux/Mac 下 windows.exe 的可执行位对最终用户无害
+          cp README.md docs/mcp.md dist/ 2>/dev/null || true
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd dist && zip -q "todo-mcp-${VERSION}-${{ matrix.target }}-${{ matrix.arch }}.zip" "${BIN}" README.md docs/mcp.md 2>/dev/null || zip -q "todo-mcp-${VERSION}-${{ matrix.target }}-${{ matrix.arch }}.zip" "${BIN}")
+          else
+            tar -czf "dist/todo-mcp-${VERSION}-${{ matrix.target }}-${{ matrix.arch }}.tar.gz" -C dist "${BIN}" README.md docs/mcp.md 2>/dev/null || \
+            tar -czf "dist/todo-mcp-${VERSION}-${{ matrix.target }}-${{ matrix.arch }}.tar.gz" -C dist "${BIN}"
+          fi
+          rm -f "dist/${BIN}"
+
+      - name: 收集产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - name: 汇集三端产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "todo-mcp ${GITHUB_REF_NAME}" \
+            --generate-notes

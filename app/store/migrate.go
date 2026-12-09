@@ -1,0 +1,253 @@
+package store
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// v1 表结构与索引（design-viva.md §5.1 内嵌 DDL，以 user_version 为门闸）。
+//
+// 与文档逐字文本的唯一差异：原文本把“未完成不得有完成时间”的 CHECK 作为
+// 表级约束夹在两列定义之间，SQLite 语法不接受（表级约束必须在所有列定义
+// 之后）。这里把它改写为 completed_at 列的列级 CHECK，语义完全不变。
+const schemaV1 = `
+CREATE TABLE IF NOT EXISTS tasks (
+    id           TEXT    NOT NULL PRIMARY KEY,        -- UUIDv7，字典序≈创建时间序，可作排序 tiebreak
+    title        TEXT    NOT NULL,                    -- 1~500 字符（应用层校验）
+    description  TEXT,                                -- NULL = 无描述
+    priority     INTEGER NOT NULL DEFAULT 0
+                 CHECK (priority IN (0, 1, 2, 3)),   -- 0=无 1=低 2=中 3=高
+    due_at       INTEGER,                             -- UTC epoch 毫秒；NULL = 无到期
+    status       INTEGER NOT NULL DEFAULT 0
+                 CHECK (status IN (0, 1)),            -- 0=进行中 1=已完成
+    completed_at INTEGER
+                 CHECK (status = 1 OR completed_at IS NULL), -- 行级不变式
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_due_at ON tasks (due_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);
+`
+
+// v2（2026-11-24，自定义字段）：fields 元数据表 + task_field_values 值表（EAV）。
+//   - 外键不带 ON DELETE：本包未开 PRAGMA foreign_keys（单连接 + WAL 惯例），
+//     级联删除由应用层在 Remove / RemoveField 事务内显式执行，避免惰性约束误导。
+//   - options 存 JSON 数组文本；multi_select 的 text_value 也存 JSON 数组文本。
+//   - 唯一索引 uq_fields_name：字段名全局唯一（应用层先查后插给友好中文错误，
+//     索引兜底并发重复）。
+const schemaV2 = `
+CREATE TABLE IF NOT EXISTS fields (
+    id         TEXT    NOT NULL PRIMARY KEY,   -- UUIDv7
+    name       TEXT    NOT NULL,               -- 1~50 字符（应用层校验）
+    type       TEXT    NOT NULL
+               CHECK (type IN ('text', 'single_select', 'multi_select', 'number', 'date')),
+    display    TEXT    NOT NULL DEFAULT 'plain'
+               CHECK (display IN ('plain', 'percent', 'currency', 'progress')),
+    options    TEXT,                           -- 选择类 JSON 数组；其它类型 NULL
+    position   INTEGER NOT NULL DEFAULT 0,     -- 显示顺序，小在前
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fields_name ON fields (name);
+CREATE INDEX IF NOT EXISTS idx_fields_position ON fields (position);
+
+CREATE TABLE IF NOT EXISTS task_field_values (
+    task_id    TEXT NOT NULL,
+    field_id   TEXT NOT NULL,
+    text_value TEXT,                           -- text/single_select/multi_select(JSON 数组)
+    num_value  REAL,                           -- number 原值；date 为 epoch 毫秒
+    PRIMARY KEY (task_id, field_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tfv_field_text ON task_field_values (field_id, text_value);
+CREATE INDEX IF NOT EXISTS idx_tfv_field_num  ON task_field_values (field_id, num_value);
+`
+
+// v3（2026-11-26，图片附件）：task_images 元数据表。
+//   - 图片文件本体在数据库目录的 images/<task_id>/ 下（ImagesDirFor），库里只存
+//     元数据与磁盘文件名（stored_name = 图片 id + 扩展名）；删除任务/图片时应用层
+//     在事务外连带删文件（文件系统无事务，先库后文件的顺序见 RemoveImage）。
+//   - task_id 无外键：与 v1/v2 同一口径，级联由应用层显式执行。
+const schemaV3 = `
+CREATE TABLE IF NOT EXISTS task_images (
+    id          TEXT    NOT NULL PRIMARY KEY,   -- UUIDv7，同时用作磁盘文件名
+    task_id     TEXT    NOT NULL,
+    file_name   TEXT    NOT NULL,               -- 原始文件名（展示用）
+    stored_name TEXT    NOT NULL,               -- 磁盘文件名 = <id>.<扩展名>
+    mime        TEXT    NOT NULL,               -- image/png | image/jpeg | image/gif
+    size_bytes  INTEGER NOT NULL,
+    position    INTEGER NOT NULL DEFAULT 0,     -- 显示顺序，小在前
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_images_task ON task_images (task_id, position);
+`
+
+// v4（2026-11-26，文件附件）：task_files 元数据表（与 task_images 同构，两种模式）。
+//   - copy：文件拷入数据库目录的 files/<task_id>/ 下（stored_name = <id>.<扩展名>），
+//     与源文件解耦，删除附件时连带删文件；
+//   - ref：只存源文件绝对路径（src_path），不拷贝文件，kind 仍为 ref。
+//   - task_id 无外键：与 v1-v3 同一口径，级联由应用层显式执行。
+const schemaV4 = `
+CREATE TABLE IF NOT EXISTS task_files (
+    id          TEXT    NOT NULL PRIMARY KEY,   -- UUIDv7
+    task_id     TEXT    NOT NULL,
+    file_name   TEXT    NOT NULL,               -- 原始文件名（展示用）
+    kind        TEXT    NOT NULL CHECK (kind IN ('copy', 'ref')),
+    stored_name TEXT,                           -- copy 模式 <id>.<扩展名>；ref 模式 NULL
+    src_path    TEXT,                           -- ref 模式源文件绝对路径；copy 模式 NULL
+    size_bytes  INTEGER NOT NULL,
+    position    INTEGER NOT NULL DEFAULT 0,     -- 显示顺序，小在前
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_files_task ON task_files (task_id, position);
+`
+
+// v5（2026-11-26，视图偏好持久化）：app_prefs 单行表，承载任务清单的
+// 状态 tab、筛选条件、排序、分组（ViewPrefs JSON）。单用户桌面应用，
+// 主键固定 1；写侧全量覆盖（UPSERT），无历史版本需求。
+const schemaV5 = `
+CREATE TABLE IF NOT EXISTS app_prefs (
+    id    INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    prefs TEXT    NOT NULL
+);
+`
+
+// v6（2026-11-26，归档与知识文档）：tasks 增加 archived_at 列（见下方
+// migrationSteps）。
+//   - NULL = 未归档（默认，存量任务自动落此值）；非 NULL = 归档时间（UTC 毫秒）。
+//   - 「归档必已完成」不变式由应用层保证（Archive 只接受 status=1；Reopen 顺带
+//     清空归档），SQLite 的 ALTER TABLE ADD COLUMN 无法写跨列 CHECK。
+//   - 已归档任务从全部常规视图隐去（GUI 状态 tab / MCP list_tasks 默认口径，
+//     见 query.go 的 Archived 筛选与 TaskFilter.Archived 默认值）。
+
+// v7（2026-12-04，日历多视图）：tasks 增加 start_at 列（任务开始日期）。
+//   - NULL = 未设置；非 NULL = 本地日期零点的 UTC 毫秒。与 due_at 组成
+//     [开始, 结束] 闭区间，日历按区间每一天上历（见 calendar_range.go）。
+
+// v8（2026-12-08，任务动态）：task_comments 评论表（AI 协作回路）。
+//   - AI 客户端经 MCP add_comment 把进度/结论写成任务动态，GUI 详情抽屉时间线
+//     展示；人也可以在抽屉里回评。协调过程进应用，不再散落在外部通道。
+//   - task_id 无外键：与 v1-v4 同一口径，级联删除由应用层在 Remove 事务内
+//     显式执行（见 task_repo.go Remove 与 comment.go removeTaskComments）。
+const schemaV8 = `
+CREATE TABLE IF NOT EXISTS task_comments (
+    id         TEXT    NOT NULL PRIMARY KEY,   -- UUIDv7，字典序≈创建时间序
+    task_id    TEXT    NOT NULL,
+    author     TEXT    NOT NULL,               -- 来源角色展示名：GUI 固定「我」；MCP 为 author 参数（缺省 AI）
+    source     TEXT    NOT NULL
+               CHECK (source IN ('gui', 'mcp')),
+    body       TEXT    NOT NULL,               -- 1~2000 字符（应用层校验）
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments (task_id, created_at);
+`
+
+// 当前最新 schema 版本。
+const latestVersion = 8
+
+// migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
+// alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
+// 已存在（历史版本非原子迁移可能留下的「列已加、版本没写」状态）则跳过。
+type migrationStep struct {
+	version int
+	schema  string
+	alter   *alterStep
+}
+
+// alterStep 一条 ADD COLUMN（SQLite 无 ADD COLUMN IF NOT EXISTS）。
+type alterStep struct {
+	table, column, definition string
+}
+
+// migrationSteps 按版本升序；新增版本时追加一步并同步 latestVersion。
+var migrationSteps = []migrationStep{
+	{version: 1, schema: schemaV1},
+	{version: 2, schema: schemaV2},
+	{version: 3, schema: schemaV3},
+	{version: 4, schema: schemaV4},
+	{version: 5, schema: schemaV5},
+	{version: 6, alter: &alterStep{"tasks", "archived_at", "INTEGER"}},
+	{version: 7, alter: &alterStep{"tasks", "start_at", "INTEGER"}},
+	{version: 8, schema: schemaV8},
+}
+
+// migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个
+// 事务里提交（2026-12-08）：中途崩溃时两者一起回滚，下次启动从上一步重放——
+// 旧实现里 DDL 已执行、版本号最后才写，中途退出会让下次启动重放 ALTER 报
+// duplicate column，GUI 与 MCP 都打不开库。版本比程序新时拒绝打开（降级运行
+// 会误写旧结构）。
+func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("读取 user_version 失败: %w", err)
+	}
+	if version > latestVersion {
+		return fmt.Errorf("数据库 schema 版本 v%d 比本程序支持的 v%d 新，请升级程序后再打开", version, latestVersion)
+	}
+	for _, step := range migrationSteps {
+		if version >= step.version {
+			continue
+		}
+		if err := runMigrationStep(db, step); err != nil {
+			return err
+		}
+		version = step.version
+	}
+	return nil
+}
+
+// runMigrationStep 在一个事务里执行一步迁移并写入该步的 user_version。
+func runMigrationStep(db *sql.DB, step migrationStep) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("开始 v%d 迁移事务失败: %w", step.version, err)
+	}
+	defer tx.Rollback()
+	if step.schema != "" {
+		if _, err := tx.Exec(step.schema); err != nil {
+			return fmt.Errorf("执行 v%d 迁移失败: %w", step.version, err)
+		}
+	}
+	if step.alter != nil {
+		exists, err := columnExists(tx, step.alter.table, step.alter.column)
+		if err != nil {
+			return fmt.Errorf("检查 v%d 迁移的表结构失败: %w", step.version, err)
+		}
+		if !exists {
+			if _, err := tx.Exec(fmt.Sprintf(
+				"ALTER TABLE %s ADD COLUMN %s %s",
+				step.alter.table, step.alter.column, step.alter.definition,
+			)); err != nil {
+				return fmt.Errorf("执行 v%d 迁移失败: %w", step.version, err)
+			}
+		}
+	}
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", step.version)); err != nil {
+		return fmt.Errorf("写入 user_version 失败: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交 v%d 迁移失败: %w", step.version, err)
+	}
+	return nil
+}
+
+// columnExists 报告表里是否已有该列（PRAGMA table_info）。
+func columnExists(tx *sql.Tx, table, column string) (bool, error) {
+	rows, err := tx.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, columnType string
+		var notNull, pk int
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}

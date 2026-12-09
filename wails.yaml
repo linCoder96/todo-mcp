@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://v3.wails.io/schemas/wails.v3.json
+# 供 wails3 CLI 开发/调试使用；CI 与发布走纯 go build（前端产物已 go:embed 入库）。
+version: 3
+project:
+  name: todo-mcp
+  product_name: 待办
+  identifier: com.todomcp.app
+  version: 0.4.0
+frontend:
+  disabled: true

@@ -1,0 +1,57 @@
+# 测试 CI：push（任意分支）与 PR 触发，三端跑 go vet、全量 Go 测试与
+# 前端类型检查/单测。web 版 GUI 构建产物已入库（app/guiweb/dist），
+# go build 不依赖 node，故构建检查只在带 node 的环境跑 vitest。
+# - viva vet 不再需要：GUI 层已换成 Wails v3 + Vue web 前端（app/gui 保留
+#   仅为不变层回归兼容，不再有 viva 页面声明）。
+# - 不跑 gofmt 检查：仓库存量文件与本地新版 gofmt 有格式差异，与正确性无关。
+# - concurrency 按引用分组取消旧 run：push+PR 双触发只留最新一次。
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./... -count=1 -p 1
+
+  frontend:
+    name: frontend (type-check + unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: npm ci
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: vue-tsc type-check
+        working-directory: frontend
+        run: npx vue-tsc --noEmit
+      - name: vitest
+        working-directory: frontend
+        run: npx vitest run
