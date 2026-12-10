@@ -1,6 +1,6 @@
 # todo-mcp
 
-单 exe 双模式桌面待办应用：**GUI（Wails v3 + 系统 WebView，Vue 3 web 前端）+ MCP（stdio，19 个工具）**，共享同一份 SQLite。本文件是开发速查；改代码前先读。
+单 exe 双模式桌面待办应用：**GUI（Wails v3 + 系统 WebView，Vue 3 web 前端）+ MCP（stdio，24 个工具）**，共享同一份 SQLite。本文件是开发速查；改代码前先读。
 
 ```sh
 go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o todo-mcp.exe .   # Windows 正式构建
@@ -14,7 +14,8 @@ Go 侧日常构建不依赖 node：前端产物已入库（`app/guiweb/dist`，g
 ## 架构与红线
 
 - **app/store（不变层）**：SQLite 仓储、schema 迁移、查询语义。GUI 与 MCP 共用，改语义=改双端协议，慎之又慎。
-- **app/mcp（不变层）**：19 个工具的 MCP 协议与语义，docs/mcp.md 是对外文档。
+- **app/mcp（不变层）**：24 个工具的 MCP 协议与语义（任务 9 + 字段 4 + 文件 3 + 图片 2 + 动态 3 + 批量 3），docs/mcp.md 是对外文档。
+- **app/ai（2026-12-10，GUI 内置 AI）**：模型接入层——OpenAI 兼容 / Anthropic / Gemini 三协议的流式适配（`Provider` 接口 + 自解析 SSE，零新依赖），统一消息模型 `Message/ToolCall/StreamDelta`。store v11 配套 `ai_config`（单行）/`ai_sessions`/`ai_messages` 三表。红线：不 import wails、无包级 init 副作用，仅 GUI 分支装配，MCP 模式不启动 AI。
 - **app/mobile（2026-12-10）**：移动端扫码访问的局域网 HTTP 服务（Bearer 令牌 + 端口配对持久化：`mobile_config` 表 v10，重启 URL 稳定；`Server.StartWith/Regenerate`）。`/mobile` 出独立移动页（`frontend/mobile.html` 入口，纯 fetch 无 wails 依赖），`/api/*` 只做 store 转发（清单/新建/三态补丁/状态切换/动态/字段/统计/附件回放），`/assets/*` 透传嵌入 FS——**移动页引用的 JS/CSS 必须能从这个 mux 出去，否则手机白屏**（回归测试 TestMobileEndTimeToEnd）。由 guiweb `Run()` 启动，MCP 模式不启动；二维码/URL 经 `TaskService.MobileInfo()` 给设置页，`MobileRegenerate()` 换令牌（旧地址立即失效）。
 - **app/guiweb**：Wails v3 壳。`service.go` 把 store 绑定给前端（一个 TaskService 全量 API）；`gui.go` 装配窗口、`/attachment` 附件流式路由、2 秒 data_version 外部写探测（`sync.go`，MCP 写入 GUI 约 2 秒可见，体验红线）；`AttachmentPath` 供路由读文件。
 - **frontend/**：Vue 3 + Vite + TS。`src/state.ts` 中央状态；`src/query.ts / format.ts / calendar.ts / dashboard.ts` 是纯逻辑（vitest 覆盖）；`src/wailsjs/` 是生成的 bindings（`wails3 generate bindings -dir . -d frontend/src/wailsjs ./app/guiweb -ts -clean`，生成物入库）。

@@ -155,8 +155,47 @@ CREATE TABLE IF NOT EXISTS mobile_config (
 );
 `
 
+// v11（2026-12-10，GUI 内置 AI）：三张表承载本地 AI 能力的配置与对话持久化。
+//   - ai_config 单行表：模型接入配置（协议/base_url/api_key/model/人设/参数）。
+//     与 app_prefs 分表原因同 mobile_config（app_prefs 由前端 SavePrefs 全量
+//     覆盖，两个写入方共用一行会互相覆盖）；写方只有设置页经 TaskService，
+//     读方是 GUI 侧 AI 引擎。MCP 模式不读写本表。
+//   - ai_sessions / ai_messages：多轮对话会话与消息，重启不丢。role 取
+//     user/assistant/tool；assistant 消息的 tool_calls_json 记模型发起的工具
+//     调用数组，tool 消息以 tool_call_id 关联其中一次调用、tool_name 记工具名。
+//   - api_key 明文存库：同 mobile_config token 口径（同目录同权限，威胁模型一致）。
+const schemaV11 = `
+CREATE TABLE IF NOT EXISTS ai_config (
+    id          INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    protocol    TEXT    NOT NULL DEFAULT '',   -- openai / anthropic / gemini
+    base_url    TEXT    NOT NULL DEFAULT '',   -- 空 = 用协议默认端点
+    api_key     TEXT    NOT NULL DEFAULT '',
+    model       TEXT    NOT NULL DEFAULT '',
+    persona     TEXT    NOT NULL DEFAULT '',   -- 个性化 agent 人设（system 前缀）
+    params_json TEXT    NOT NULL DEFAULT '{}', -- 预留扩展（temperature 等）
+    updated_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_sessions (
+    id         TEXT    NOT NULL PRIMARY KEY,
+    title      TEXT    NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL           -- 最后一次追加消息的时间（列表按它倒序）
+);
+CREATE TABLE IF NOT EXISTS ai_messages (
+    id              TEXT    NOT NULL PRIMARY KEY,
+    session_id      TEXT    NOT NULL,
+    role            TEXT    NOT NULL CHECK (role IN ('user', 'assistant', 'tool')),
+    content         TEXT    NOT NULL DEFAULT '',
+    tool_calls_json TEXT,                -- assistant：发起的工具调用 JSON 数组
+    tool_call_id    TEXT,                -- tool：对应的调用 id
+    tool_name       TEXT,                -- tool：被调用的工具名
+    created_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, created_at);
+`
+
 // 当前最新 schema 版本。
-const latestVersion = 10
+const latestVersion = 11
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -186,6 +225,7 @@ var migrationSteps = []migrationStep{
 	{version: 8, schema: schemaV8},
 	{version: 9, custom: migrateV9TaskStatusThreeState},
 	{version: 10, schema: schemaV10},
+	{version: 11, schema: schemaV11},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个
