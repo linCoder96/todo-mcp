@@ -139,3 +139,34 @@ func TestAnthropicErrorPaths(t *testing.T) {
 		t.Fatalf("流中 error 事件应上抛: %v", err)
 	}
 }
+
+func TestAnthropicStreamThinking(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: content_block_start\n"+
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}`+"\n\n")
+		fmt.Fprint(w, "event: content_block_delta\n"+
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"推理片段"}}`+"\n\n")
+		fmt.Fprint(w, "event: content_block_start\n"+
+			`data: {"type":"content_block_start","index":1,"content_block":{"type":"text"}}`+"\n\n")
+		fmt.Fprint(w, "event: content_block_delta\n"+
+			`data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"结论"}}`+"\n\n")
+		fmt.Fprint(w, "event: message_delta\n"+
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`+"\n\n")
+	}))
+	defer srv.Close()
+
+	p, _ := NewProvider(ProviderConfig{Protocol: "anthropic", BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	var deltas []StreamDelta
+	msg, finish, err := p.StreamChat(context.Background(), ChatRequest{Messages: []Message{{Role: RoleUser, Content: "x"}}},
+		func(d StreamDelta) error { deltas = append(deltas, d); return nil })
+	if err != nil {
+		t.Fatalf("流式对话失败: %v", err)
+	}
+	if len(deltas) != 2 || deltas[0].Reasoning != "推理片段" || deltas[1].Text != "结论" {
+		t.Fatalf("思考/文本增量不对: %+v", deltas)
+	}
+	if msg.Content != "结论" || finish != FinishStop {
+		t.Fatalf("聚合结果不对: %+v finish=%s", msg, finish)
+	}
+}

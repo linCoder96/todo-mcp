@@ -56,11 +56,15 @@ type Message struct {
 	ToolName   string
 }
 
-// StreamDelta 是流式增量。Text 与 ToolCall 二选一；ToolCall 分片按 Index
-// 聚合（ID/Name 只在首片出现，Arguments 是参数 JSON 的增量片段）。
+// StreamDelta 是流式增量。Text / Reasoning / ToolCall 三者按增量互斥；
+// Reasoning 是推理模型的思考流（DeepSeek reasoning_content / Anthropic
+// thinking / Gemini thought 同概念）——只透给前端做「思考中」展示，不落库
+// 不回放。ToolCall 分片按 Index 聚合（ID/Name 只在首片出现，Arguments 是
+// 参数 JSON 的增量片段）。
 type StreamDelta struct {
-	Text     string
-	ToolCall *ToolCallDelta
+	Text      string
+	Reasoning string
+	ToolCall  *ToolCallDelta
 }
 
 // ToolCallDelta 是一次工具调用的流式分片。

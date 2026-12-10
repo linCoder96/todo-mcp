@@ -64,8 +64,8 @@ onMounted(async () => {
 type AIProtocol = "openai" | "anthropic" | "gemini";
 const AI_PROTOCOLS: { value: AIProtocol; label: string; hint: string; placeholder: string }[] = [
     {
-        value: "openai", label: "OpenAI 兼容", hint: "DeepSeek / 通义 / Kimi / OpenAI，以及 Ollama、LM Studio 等本地推理（key 可空）",
-        placeholder: "留空用 https://api.openai.com/v1；DeepSeek 填 https://api.deepseek.com；本地 Ollama 填 http://localhost:11434/v1",
+        value: "openai", label: "OpenAI 兼容", hint: "DeepSeek / 通义 / Kimi / OpenAI，以及 Ollama、LM Studio 等本地推理（key 可空）；本机 magpie 网关：http://127.0.0.1:11111/v1",
+        placeholder: "留空用 https://api.openai.com/v1；DeepSeek 填 https://api.deepseek.com；本机 magpie 网关 http://127.0.0.1:11111/v1；Ollama 填 http://localhost:11434/v1",
     },
     {
         value: "anthropic", label: "Anthropic", hint: "Claude 系列（api.anthropic.com）",

@@ -17,6 +17,7 @@ export const chatSending = ref(false); // 发送请求在途
 export const chatStreaming = ref(false); // 有生成回合在进行（全局）
 export const chatStreamingSession = ref(""); // 正在生成的会话 id
 export const chatStreamingText = ref(""); // 当前会话的流式缓冲（跨会话切换时各自独立渲染）
+export const chatReasoningText = ref(""); // 当前会话的思考流缓冲（推理模型「思考中」暗色块）
 export const chatReady = ref<boolean | null>(null); // 模型配置是否齐备（null=未知）
 
 // ToolRun 是一次工具调用的实时状态（ai:tool 事件；持久化后的卡片以消息
@@ -34,10 +35,16 @@ export const chatToolRuns = ref<Record<string, ToolRun>>({});
 
 // 各会话独立的流式缓冲：切换会话时保留另一会话的进行中文本。
 const streamBuffers = new Map<string, string>();
+// 思考流缓冲（ai:reasoning；只在生成中存在，轮次边界/结束即清）。
+const reasoningBuffers = new Map<string, string>();
 
-// 视图消息 = 持久化消息 + 当前会话的流式占位。
+// 视图消息 = 持久化消息 + 当前会话的流式占位（含思考流）。
 export function chatViewMessages(): ChatMessage[] {
-    return mergeWireMessages(chatMessages.value, streamBuffers.get(chatSessionId.value) ?? "");
+    return mergeWireMessages(
+        chatMessages.value,
+        streamBuffers.get(chatSessionId.value) ?? "",
+        reasoningBuffers.get(chatSessionId.value) ?? "",
+    );
 }
 
 export function isStreamingHere(): boolean {
@@ -57,16 +64,25 @@ export function initChat() {
         streamBuffers.set(sid, appendDelta(streamBuffers.get(sid) ?? "", String(data?.text ?? "")));
         if (sid === chatSessionId.value) chatStreamingText.value = streamBuffers.get(sid)!;
     });
+    Events.On("ai:reasoning", (ev: { data?: { sessionId?: string; text?: string } }) => {
+        const data = ev?.data;
+        const sid = String(data?.sessionId ?? "");
+        if (!sid) return;
+        reasoningBuffers.set(sid, (reasoningBuffers.get(sid) ?? "") + String(data?.text ?? ""));
+        if (sid === chatSessionId.value) chatReasoningText.value = reasoningBuffers.get(sid)!;
+    });
     Events.On("ai:tool", (ev: { data?: { sessionId?: string; callId?: string; name?: string; args?: string; phase?: "start" | "end"; ok?: boolean; result?: string; elapsedMs?: number } }) => {
         const d = ev?.data;
         const sid = String(d?.sessionId ?? "");
         if (!d?.callId || !sid) return;
         if (d.phase === "start") {
-            // 新一轮开始：清掉上一轮的流式文本并重拉消息——上一轮 assistant
-            //（含调用数组）此刻已落库，避免缓冲与持久化文本重复显示。
+            // 新一轮开始：清掉上一轮的流式文本与思考流并重拉消息——上一轮
+            // assistant（含调用数组）此刻已落库，避免缓冲与持久化文本重复显示。
             streamBuffers.delete(sid);
+            reasoningBuffers.delete(sid);
             if (sid === chatSessionId.value) {
                 chatStreamingText.value = "";
+                chatReasoningText.value = "";
                 void reloadMessages(sid);
             }
         }
@@ -83,8 +99,10 @@ export function initChat() {
     Events.On("ai:done", (ev: { data?: { sessionId?: string; cancelled?: boolean; message?: ChatMessage } }) => {
         const sid = String(ev?.data?.sessionId ?? "");
         streamBuffers.delete(sid);
+        reasoningBuffers.delete(sid);
         if (sid === chatSessionId.value) {
             chatStreamingText.value = "";
+            chatReasoningText.value = "";
             chatToolRuns.value = {}; // 持久化卡片已可见，live 卡片退场
         }
         chatStreaming.value = false;
@@ -96,8 +114,10 @@ export function initChat() {
     Events.On("ai:error", (ev: { data?: { sessionId?: string; error?: string } }) => {
         const sid = String(ev?.data?.sessionId ?? "");
         streamBuffers.delete(sid);
+        reasoningBuffers.delete(sid);
         if (sid === chatSessionId.value) {
             chatStreamingText.value = "";
+            chatReasoningText.value = "";
             chatToolRuns.value = {};
         }
         chatStreaming.value = false;
@@ -168,6 +188,7 @@ export async function selectSession(id: string) {
     chatSessionId.value = id;
     chatMessages.value = [];
     chatStreamingText.value = streamBuffers.get(id) ?? "";
+    chatReasoningText.value = reasoningBuffers.get(id) ?? "";
     chatToolRuns.value = {};
     await reloadMessages(id);
 }
@@ -243,11 +264,13 @@ export async function deleteSession(id: string) {
     try {
         await api.AIDeleteSession(id);
         streamBuffers.delete(id);
+        reasoningBuffers.delete(id);
         chatSessions.value = chatSessions.value.filter((s) => s.ID !== id);
         if (chatSessionId.value === id) {
             chatSessionId.value = "";
             chatMessages.value = [];
             chatStreamingText.value = "";
+            chatReasoningText.value = "";
             chatToolRuns.value = {};
             if (chatSessions.value.length > 0) {
                 await selectSession(chatSessions.value[0].ID);

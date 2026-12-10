@@ -8,7 +8,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import {
     chatOpen, chatSessions, chatSessionId, chatMessages, chatLoading, chatSending,
-    chatStreaming, chatStreamingText, chatReady, chatViewMessages, chatToolRuns,
+    chatStreaming, chatStreamingText, chatReasoningText, chatReady, chatViewMessages, chatToolRuns,
     isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
     renameSession, deleteSession,
 } from "../chat";
@@ -54,13 +54,16 @@ function isToolFailed(m: ChatMessage): boolean {
 // 仅当本来就贴近底部时跟随）。
 const bodyEl = ref<HTMLElement | null>(null);
 watch(
-    () => [view.value.length, chatStreamingText.value, Object.keys(chatToolRuns.value).length],
+    () => [view.value.length, chatStreamingText.value, chatReasoningText.value, Object.keys(chatToolRuns.value).length],
     () => {
         void nextTick(() => {
             const el = bodyEl.value;
             if (!el) return;
             const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
             if (nearBottom) el.scrollTop = el.scrollHeight;
+            // 思考块限高内滚，增量到达时跟随最新内容
+            const reasoning = el.querySelector(".reasoning");
+            if (reasoning) reasoning.scrollTop = reasoning.scrollHeight;
         });
     },
 );
@@ -147,6 +150,7 @@ function onSessionChange(e: Event) {
                     <div v-if="toolCallNames(m.ToolCallsJSON).length" class="tool-announce">
                         ⚙ 调用 {{ toolCallNames(m.ToolCallsJSON).join("、") }}
                     </div>
+                    <div v-if="m.Reasoning" class="reasoning">{{ m.Reasoning }}</div>
                     <div v-if="m.Content" class="md" v-html="renderMD(m.Content)"></div>
                     <span v-if="m.ID === STREAMING_ID" class="cursor">▌</span>
                 </div>
@@ -219,6 +223,16 @@ function onSessionChange(e: Event) {
 .cursor { display: inline-block; color: var(--primary); animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
+
+/* 思考流（推理模型）：暗色小字，超高限高内滚——透明度优先于完整性 */
+.reasoning {
+    font-size: 11.5px; line-height: 1.5; color: var(--faint);
+    font-style: italic;
+    white-space: pre-wrap; word-break: break-word;
+    max-height: 132px; overflow-y: auto;
+    border-left: 2px solid var(--border);
+    padding-left: 8px; margin-bottom: 6px;
+}
 
 .tool-line { font-size: 11px; color: var(--muted); background: var(--hover); border: 1px dashed var(--border); border-radius: 8px; padding: 4px 8px; }
 

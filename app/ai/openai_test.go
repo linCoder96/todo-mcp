@@ -155,3 +155,29 @@ func TestNewProviderValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenAIStreamReasoning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_content":"思考中"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"reasoning_content":"…"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"答案"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p, _ := NewProvider(ProviderConfig{Protocol: "openai", BaseURL: srv.URL, Model: "m"})
+	var deltas []StreamDelta
+	msg, _, err := p.StreamChat(context.Background(), ChatRequest{Messages: []Message{{Role: RoleUser, Content: "x"}}},
+		func(d StreamDelta) error { deltas = append(deltas, d); return nil })
+	if err != nil {
+		t.Fatalf("流式对话失败: %v", err)
+	}
+	if len(deltas) != 3 || deltas[0].Reasoning != "思考中" || deltas[1].Reasoning != "…" || deltas[2].Text != "答案" {
+		t.Fatalf("推理/文本增量不对: %+v", deltas)
+	}
+	if msg.Content != "答案" || strings.Contains(msg.Content, "思考") {
+		t.Fatalf("聚合消息不应混入推理流: %+v", msg)
+	}
+}

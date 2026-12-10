@@ -63,6 +63,21 @@ describe("mergeWireMessages", () => {
         expect(out[1].Role).toBe("assistant");
         expect(out[1].Content).toBe("正在生成的回");
     });
+    it("只有思考流时也生成占位（正文未到不空白）", () => {
+        const out = mergeWireMessages([base], "", "正在推理…");
+        expect(out).toHaveLength(2);
+        expect(out[1].Content).toBe("");
+        expect(out[1].Reasoning).toBe("正在推理…");
+    });
+    it("思考与正文并存（推理结束后正文开始流式）", () => {
+        const out = mergeWireMessages([base], "答案开头", "推理全文");
+        expect(out[1].Content).toBe("答案开头");
+        expect(out[1].Reasoning).toBe("推理全文");
+    });
+    it("无思考流时占位不带 Reasoning 字段", () => {
+        const out = mergeWireMessages([], "正文");
+        expect(out[0].Reasoning).toBeUndefined();
+    });
     it("流式占位永远在末尾（打字光标位置正确）", () => {
         const out = mergeWireMessages([base, { ...base, ID: "m2", Role: "assistant", Content: "前一条" }], "新");
         expect(out[out.length - 1].ID).toBe(STREAMING_ID);

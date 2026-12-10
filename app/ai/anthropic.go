@@ -136,6 +136,7 @@ type anthropicEventWire struct {
 	Delta *struct {
 		Type        string `json:"type"`
 		Text        string `json:"text"`
+		Thinking    string `json:"thinking"` // 扩展思考流（thinking_delta）
 		PartialJSON string `json:"partial_json"`
 		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
@@ -212,6 +213,12 @@ func (p *anthropicProvider) StreamChat(ctx context.Context, req ChatRequest, onD
 				if e.Delta.Text != "" {
 					content.WriteString(e.Delta.Text)
 					if err := onDelta(StreamDelta{Text: e.Delta.Text}); err != nil {
+						return err
+					}
+				}
+			case "thinking_delta":
+				if e.Delta.Thinking != "" {
+					if err := onDelta(StreamDelta{Reasoning: e.Delta.Thinking}); err != nil {
 						return err
 					}
 				}

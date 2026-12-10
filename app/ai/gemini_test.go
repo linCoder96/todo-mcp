@@ -106,3 +106,26 @@ func TestGeminiErrorPaths(t *testing.T) {
 		t.Fatalf("流中错误应上抛: %v", err)
 	}
 }
+
+func TestGeminiStreamThought(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"candidates":[{"content":{"parts":[{"text":"想一下","thought":true}],"role":"model"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"candidates":[{"content":{"parts":[{"text":"正式回答"}],"role":"model"},"finishReason":"STOP"}]}`+"\n\n")
+	}))
+	defer srv.Close()
+
+	p, _ := NewProvider(ProviderConfig{Protocol: "gemini", BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	var deltas []StreamDelta
+	msg, _, err := p.StreamChat(context.Background(), ChatRequest{Messages: []Message{{Role: RoleUser, Content: "x"}}},
+		func(d StreamDelta) error { deltas = append(deltas, d); return nil })
+	if err != nil {
+		t.Fatalf("流式对话失败: %v", err)
+	}
+	if len(deltas) != 2 || deltas[0].Reasoning != "想一下" || deltas[1].Text != "正式回答" {
+		t.Fatalf("思考/文本增量不对: %+v", deltas)
+	}
+	if msg.Content != "正式回答" {
+		t.Fatalf("思考流不应进聚合内容: %+v", msg)
+	}
+}

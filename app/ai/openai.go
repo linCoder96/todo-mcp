@@ -124,8 +124,11 @@ type openaiChunkWire struct {
 	} `json:"error"`
 	Choices []struct {
 		Delta struct {
-			Content   string `json:"content"`
-			ToolCalls []struct {
+			Content string `json:"content"`
+			// ReasoningContent 是 DeepSeek 系推理模型的思考流（Magpie 等
+			// 网关透传该字段）；只透传展示，不进聚合消息。
+			ReasoningContent string `json:"reasoning_content"`
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
 				Function struct {
@@ -165,6 +168,11 @@ func (p *openaiProvider) StreamChat(ctx context.Context, req ChatRequest, onDelt
 			return fmt.Errorf("OpenAI 兼容端点流式错误: %s", chunk.Error.Message)
 		}
 		for _, choice := range chunk.Choices {
+			if choice.Delta.ReasoningContent != "" {
+				if err := onDelta(StreamDelta{Reasoning: choice.Delta.ReasoningContent}); err != nil {
+					return err
+				}
+			}
 			if choice.Delta.Content != "" {
 				content.WriteString(choice.Delta.Content)
 				if err := onDelta(StreamDelta{Text: choice.Delta.Content}); err != nil {

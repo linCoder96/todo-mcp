@@ -144,6 +144,7 @@ type geminiChunkWire struct {
 		Content struct {
 			Parts []struct {
 				Text         string                  `json:"text"`
+				Thought      bool                    `json:"thought"` // 思考摘要流（thought=true 的 part）
 				FunctionCall *geminiFunctionCallWire `json:"functionCall"`
 			} `json:"parts"`
 		} `json:"content"`
@@ -228,6 +229,10 @@ func (p *geminiProvider) StreamChat(ctx context.Context, req ChatRequest, onDelt
 						Index: len(calls) - 1, ID: id,
 						Name: call.Name, Arguments: call.Arguments,
 					}}); err != nil {
+						return err
+					}
+				case part.Thought && part.Text != "":
+					if err := onDelta(StreamDelta{Reasoning: part.Text}); err != nil {
 						return err
 					}
 				case part.Text != "":

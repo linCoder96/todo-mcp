@@ -3,7 +3,8 @@
 // 与 nlparse.ts 同一套纪律：入口只依赖入参，不碰 store/网络/DOM。
 
 // ChatMessage 与 Go store.AIMessage 的 wire 形状一致（字段名 = Go 字段名，
-// 可选字段为数据库 NULL 时 bindings 返回 undefined）。
+// 可选字段为数据库 NULL 时 bindings 返回 undefined）。Reasoning 是流式
+// 占位专有的展示字段（推理模型的思考流，不落库）。
 export interface ChatMessage {
     ID: string;
     SessionID: string;
@@ -13,6 +14,7 @@ export interface ChatMessage {
     ToolCallID?: string;
     ToolName?: string;
     CreatedAt: number;
+    Reasoning?: string;
 }
 
 // ChatSession 与 Go store.AISession 的 wire 形状一致。
@@ -55,16 +57,18 @@ export function toolCallNames(json: string | undefined | null): string[] {
 }
 
 // mergeWireMessages 归并视图消息列表：持久化消息 + 正在生成的流式占位
-//（streamingText 非空时追加一条 assistant 占位，渲染层据此画打字光标）。
-// tool 消息（M3 起出现）透传，渲染层自行决定展示方式。
-export function mergeWireMessages(list: ChatMessage[], streamingText: string): ChatMessage[] {
+//（streamingText / reasoningText 任一非空即追加 assistant 占位——思考流先
+// 到、正文后到，占位两者都带；渲染层据此画暗色思考块与打字光标）。
+// tool 消息透传，渲染层自行决定展示方式。
+export function mergeWireMessages(list: ChatMessage[], streamingText: string, reasoningText = ""): ChatMessage[] {
     const out = list.map((m) => ({ ...m }));
-    if (streamingText !== "") {
+    if (streamingText !== "" || reasoningText !== "") {
         out.push({
             ID: STREAMING_ID,
             SessionID: "",
             Role: "assistant",
             Content: streamingText,
+            Reasoning: reasoningText === "" ? undefined : reasoningText,
             CreatedAt: 0,
         });
     }

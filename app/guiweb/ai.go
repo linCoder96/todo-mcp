@@ -241,6 +241,10 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 	for step := 0; step < aiMaxAgentSteps; step++ {
 		req := ai.ChatRequest{System: system, Messages: messages, Tools: tools}
 		msg, _, err := provider.StreamChat(ctx, req, func(d ai.StreamDelta) error {
+			if d.Reasoning != "" {
+				// 推理模型的思考流：只推前端展示（暗色块），不落库
+				aiEmit("ai:reasoning", map[string]any{"sessionId": sessionID, "text": d.Reasoning})
+			}
 			if d.Text == "" {
 				return nil
 			}
