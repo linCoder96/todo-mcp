@@ -141,8 +141,22 @@ CREATE TABLE IF NOT EXISTS task_comments (
 CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments (task_id, created_at);
 `
 
+// v10（2026-12-10，移动端配对持久化）：mobile_config 单行表，承载局域网
+// 移动端服务的访问令牌与端口。重启后 URL 稳定（端口+令牌不变），手机扫码
+// 一次长期可用；端口被占回退随机端口时由 GUI 侧回写实际值。
+//   - 与 app_prefs 分表：app_prefs 由前端 SavePrefs 全量覆盖（两个写入方共用
+//     一行会互相覆盖），mobile_config 只有 GUI 装配层读写，单行 id=1。
+//   - token 明文存库：与任务数据同目录同权限，威胁模型一致（能读库即能读数据）。
+const schemaV10 = `
+CREATE TABLE IF NOT EXISTS mobile_config (
+    id    INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    token TEXT    NOT NULL,
+    port  INTEGER NOT NULL DEFAULT 0   -- 0 = 未固定（首启或上次端口被占回退）
+);
+`
+
 // 当前最新 schema 版本。
-const latestVersion = 9
+const latestVersion = 10
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -171,6 +185,7 @@ var migrationSteps = []migrationStep{
 	{version: 7, alter: &alterStep{"tasks", "start_at", "INTEGER"}},
 	{version: 8, schema: schemaV8},
 	{version: 9, custom: migrateV9TaskStatusThreeState},
+	{version: 10, schema: schemaV10},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

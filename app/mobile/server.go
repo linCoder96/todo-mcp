@@ -5,9 +5,10 @@
 // SQLite）。手机浏览器没有 Wails runtime，故移动端不依赖任何 wails 绑定，
 // 走纯 fetch；读写与桌面同进程同库，天然一致（无需 2 秒探测）。
 //
-// 安全：启动时生成一次性访问令牌（crypto/rand），所有 API 请求须携带
-// （Authorization: Bearer <token> 或 ?token=）；静态页 URL 里已带 token，
-// 手机扫码打开即携带。无令牌返回 401，防同网段其它设备改数据。
+// 安全：访问令牌（crypto/rand）配对持久化（guiweb 落 store 的 mobile_config
+// 表，重启复用），所有 API 请求须携带（Authorization: Bearer <token> 或
+// ?token=）；静态页 URL 里已带 token，手机扫码打开即携带。无令牌返回 401，
+// 防同网段其它设备改数据；怀疑泄露可在设置页重新生成（旧 URL 立即失效）。
 //
 // 红线：本包只依赖 app/store（不变层）与标准库，不依赖任何 GUI/wails API，
 // MCP 模式（--mcp）不启动本服务。
@@ -20,6 +21,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"todo-mcp/app/store"
@@ -46,6 +49,7 @@ type Server struct {
 // Info 是对外暴露的连接信息（供 GUI 设置页展示二维码）。
 type Info struct {
 	Addr  string `json:"addr"`  // 实际监听地址 host:port
+	Port  int    `json:"port"`  // 实际监听端口（调用方持久化配对用）
 	URL   string `json:"url"`   // 首选访问 URL（已含 token）
 	Token string `json:"token"` // 访问令牌
 	// URLs 是本机所有可扫码的候选 URL（含首选）：一个网卡一个候选，供设置页
@@ -53,29 +57,82 @@ type Info struct {
 	URLs []string `json:"urls,omitempty"`
 }
 
-// NewServer 构造服务；不监听，调用方随后 Start。
+// NewServer 构造服务；不监听，调用方随后 Start / StartWith。
 func NewServer(repo *store.TaskRepo) *Server {
 	return &Server{repo: repo}
 }
 
-// Start 在 0.0.0.0:0 上监听（自动分配空闲端口）并启动 HTTP 服务。
+// Start 在 0.0.0.0:0 上监听（自动分配空闲端口）并启动 HTTP 服务，令牌新生成。
+// 等价于 StartWith("", 0)；独立测试与「配对不可用兜底」用。
 // 返回实际监听地址与连接信息；失败返回错误（不 panic）。
 func (s *Server) Start() (*Info, error) {
-	token, err := newToken()
-	if err != nil {
-		return nil, err
+	return s.listen("", 0)
+}
+
+// StartWith 以给定令牌与优先端口启动（配对持久化，2026-12-10）：重启后
+// token+端口不变，URL 稳定，手机扫码一次长期可用。
+//   - token 空 = 生成新令牌（首启）；非空原样使用（含历史库里的令牌）。
+//   - port>0 = 先试固定端口，被占（或非法）回退随机端口——URL 变了但配对
+//     仍成立，调用方按 Info.Port 回写持久化。
+func (s *Server) StartWith(token string, port int) (*Info, error) {
+	return s.listen(token, port)
+}
+
+// Regenerate 重新生成访问令牌并重启监听（设置页「重新生成令牌」）：
+// 旧 URL/二维码立即失效；端口优先沿用当前端口（刚释放，重绑一般成功，
+// 被抢则回退随机端口）。未启动过时等同 Start。
+func (s *Server) Regenerate() (*Info, error) {
+	prefer := 0
+	if s.ln != nil {
+		if _, p := splitHostPort(s.ln.Addr().String()); p != "" {
+			if n, err := strconv.Atoi(p); err == nil {
+				prefer = n
+			}
+		}
+		// 直接关监听器释放端口（在途请求随连接断开；单用户桌面场景可接受），
+		// 旧 httpd.Serve 因监听关闭自然退出。
+		_ = s.ln.Close()
+		s.ln = nil
+	}
+	return s.listen("", prefer)
+}
+
+// listen 是 Start/StartWith/Regenerate 的公共路径：确定令牌 → 监听（优先
+// preferPort，不可用回退随机端口）→ 构造候选 URL → 起服务 goroutine。
+func (s *Server) listen(token string, preferPort int) (*Info, error) {
+	if strings.TrimSpace(token) == "" {
+		var err error
+		token, err = newToken()
+		if err != nil {
+			return nil, err
+		}
 	}
 	s.token = token
 	s.started = time.Now()
 
-	ln, err := net.Listen("tcp", ":0")
-	if err != nil {
-		return nil, fmt.Errorf("监听局域网端口失败: %w", err)
+	// 优先固定端口（配对复用）；被占或未指定时随机端口。
+	var ln net.Listener
+	if preferPort > 0 {
+		if l, err := net.Listen("tcp", fmt.Sprintf(":%d", preferPort)); err == nil {
+			ln = l
+		} // 占用等失败静默回退：端口只是「优先」而非承诺，回写实际值即可。
+	}
+	if ln == nil {
+		var err error
+		ln, err = net.Listen("tcp", ":0")
+		if err != nil {
+			return nil, fmt.Errorf("监听局域网端口失败: %w", err)
+		}
+	}
+	// 防御：前一轮监听未关干净时先收掉（正常路径 Regenerate 已关）。
+	if s.httpd != nil {
+		_ = s.httpd.Close()
 	}
 	s.ln = ln
 
 	// 端口取自实际监听；host 枚举本机所有可用的局域网 IP（私网优先）。
 	_, port := splitHostPort(ln.Addr().String())
+	portNum, _ := strconv.Atoi(port)
 	candidates := lanIPs()
 	if len(candidates) == 0 {
 		// 兜底：回环（本机自测可用，手机连不上；设置页会给出提示）。
@@ -97,12 +154,22 @@ func (s *Server) Start() (*Info, error) {
 	go func() {
 		_ = s.httpd.Serve(ln)
 	}()
-	return &Info{Addr: s.addr, URL: url, Token: token, URLs: urls}, nil
+	return &Info{Addr: s.addr, Port: portNum, URL: url, Token: token, URLs: urls}, nil
 }
 
 // Addr 返回实际监听地址（未启动时为空串）。
 func (s *Server) Addr() string {
 	return s.addr
+}
+
+// Port 返回实际监听端口（未启动时为 0）。
+func (s *Server) Port() int {
+	if s.ln == nil {
+		return 0
+	}
+	_, p := splitHostPort(s.ln.Addr().String())
+	n, _ := strconv.Atoi(p)
+	return n
 }
 
 // Token 返回访问令牌（未启动时为空串）。

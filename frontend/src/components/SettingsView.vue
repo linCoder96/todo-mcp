@@ -50,14 +50,7 @@ onMounted(async () => {
     // 移动端连接信息（扫码卡片）：失败时静默，按未启用兜底。
     try {
         const info = await api.MobileInfo();
-        if (info) {
-            mobileUrl.value = info.url;
-            mobileQr.value = info.qr_png;
-            mobileUrls.value = (info.urls ?? []).map((u, i) => ({ url: u, qr: (info.qr_pngs ?? [])[i] ?? "" }));
-            if (mobileUrls.value.length === 0 && mobileUrl.value) {
-                mobileUrls.value = [{ url: mobileUrl.value, qr: mobileQr.value }];
-            }
-        }
+        if (info) applyMobileInfo(info);
     } catch {
         // 服务未启动等异常：卡片显示不可用提示
     }
@@ -69,6 +62,36 @@ const mobileQr = ref("");
 const mobileUrls = ref<{ url: string; qr: string }[]>([]);
 const mobileCopy = ref(false);
 const mobileIndex = ref(0);
+
+// applyMobileInfo 把服务返回的连接信息落到卡片状态（首载与重新生成令牌共用）。
+function applyMobileInfo(info: { url: string; qr_png: string; urls?: string[]; qr_pngs?: string[] }) {
+    mobileUrl.value = info.url;
+    mobileQr.value = info.qr_png;
+    mobileUrls.value = (info.urls ?? []).map((u, i) => ({ url: u, qr: (info.qr_pngs ?? [])[i] ?? "" }));
+    if (mobileUrls.value.length === 0 && mobileUrl.value) {
+        mobileUrls.value = [{ url: mobileUrl.value, qr: mobileQr.value }];
+    }
+    mobileIndex.value = 0;
+}
+
+// 重新生成访问令牌（怀疑地址泄露时用）：旧地址/二维码立即失效，服务端
+// 已切新令牌，这里只刷新卡片展示。失败 toast（服务未启动等异常）。
+const regenerating = ref(false);
+async function regenerateMobile() {
+    if (regenerating.value) return;
+    regenerating.value = true;
+    try {
+        const info = await api.MobileRegenerate();
+        if (info) {
+            applyMobileInfo(info);
+            toast("已重新生成令牌，旧地址/二维码已失效，请重新扫码", "ok");
+        }
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        regenerating.value = false;
+    }
+}
 
 async function copyMobileUrl() {
     const u = mobileUrls.value[mobileIndex.value]?.url ?? mobileUrl.value;
@@ -161,6 +184,16 @@ async function copyConfig() {
                 </div>
             </div>
             <p v-else class="mobile-nourl">移动端服务未启动。重启应用后重试；若持续不可用，请查看日志（MOBILE listening）。</p>
+
+            <div class="mobile-regen">
+                <button class="small copy-btn" :disabled="regenerating || mobileUrls.length === 0" @click="regenerateMobile">
+                    {{ regenerating ? "生成中…" : "重新生成令牌" }}
+                </button>
+                <p class="mobile-regen-hint">
+                    地址与令牌已固定：重启应用后二维码不变，扫码一次长期可用（换 Wi-Fi 导致 IP 变化时需用新地址重扫）。
+                    怀疑地址泄露时点此重新生成，旧地址立即失效。
+                </p>
+            </div>
             <p class="section-hint">提示：手机与电脑需在同一局域网；公司网络或访客 Wi-Fi 可能隔离设备（AP 隔离），无法互访。</p>
         </section>
 
@@ -350,6 +383,11 @@ async function copyConfig() {
 }
 .mobile-switch-item.active { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
 .mobile-nourl { font-size: 12.5px; color: var(--faint); margin: 4px 0; line-height: 1.6; }
+/* 重新生成令牌：按钮 + 说明同行（说明占余宽，按钮免被说明挤走） */
+.mobile-regen { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.mobile-regen .copy-btn { flex-shrink: 0; }
+.mobile-regen .copy-btn:disabled { opacity: 0.5; cursor: default; }
+.mobile-regen-hint { flex: 1; font-size: 11.5px; color: var(--faint); margin: 2px 0 0; line-height: 1.55; }
 
 @media (prefers-reduced-motion: reduce) {
     .theme-seg-item { transition: none; }

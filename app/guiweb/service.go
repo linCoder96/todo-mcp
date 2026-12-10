@@ -261,6 +261,31 @@ func (s *TaskService) MobileInfo() (*MobileInfoDTO, error) {
 	if mobileCache == nil {
 		return nil, nil
 	}
+	return mobileInfoDTO(), nil
+}
+
+// MobileRegenerate 重新生成移动端访问令牌并重启服务（设置页按钮）：
+// 旧 URL/二维码立即失效（同网段拿到旧地址的设备被 401 挡住），新配对
+// 落库重启不丢。移动端服务未启动（异常场景）时返回错误，前端 toast 提示。
+func (s *TaskService) MobileRegenerate() (*MobileInfoDTO, error) {
+	if mobileSrv == nil {
+		return nil, fmt.Errorf("移动端服务未启动，无法重新生成令牌")
+	}
+	info, err := mobileSrv.Regenerate()
+	if err != nil {
+		return nil, fmt.Errorf("重新生成移动端令牌失败: %w", err)
+	}
+	if err := s.repo.SaveMobileConfig(&store.MobileConfig{Token: info.Token, Port: info.Port}); err != nil {
+		// 服务已切到新令牌，落库失败只影响下次启动（回退未配对），记日志即可。
+		log.Printf("保存移动端配对失败: %v", err)
+	}
+	setMobileCache(info)
+	log.Printf("MOBILE regenerated url=%s", info.URL)
+	return mobileInfoDTO(), nil
+}
+
+// mobileInfoDTO 由当前缓存构造 wire DTO（mobileCache 非 nil 前提下调用）。
+func mobileInfoDTO() *MobileInfoDTO {
 	return &MobileInfoDTO{
 		Addr:   mobileCache.info.Addr,
 		URL:    mobileCache.info.URL,
@@ -268,7 +293,7 @@ func (s *TaskService) MobileInfo() (*MobileInfoDTO, error) {
 		QRPNG:  mobileCache.qr,
 		URLs:   mobileCache.info.URLs,
 		QRPNGs: mobileCache.qrs,
-	}, nil
+	}
 }
 
 // Log 前端日志通道：window.onerror / unhandledrejection 上报到 Go 侧 stderr，

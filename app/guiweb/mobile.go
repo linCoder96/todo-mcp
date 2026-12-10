@@ -31,24 +31,46 @@ type mobileInfoCache struct {
 var mobileCache *mobileInfoCache
 
 // startMobileServer 启动局域网移动端服务并注入静态处理器。
+// 配对持久化（2026-12-10）：先读 mobile_config（令牌+端口），重启复用——
+// URL 稳定，扫码一次长期可用；首启或端口被占回退时按实际监听结果回写。
 // 由 Run() 调用；失败仅记日志（不阻塞 GUI，扫码功能退化）。
 func startMobileServer(repo *store.TaskRepo) {
 	srv := mobile.NewServer(repo)
 	srv.SetStaticHandler(newMobileStaticHandler())
-	info, err := srv.Start()
+
+	token, port := "", 0
+	cfg, err := repo.LoadMobileConfig()
+	if err != nil {
+		// 配对读不出来（理论上只有库损坏）按首启处理：新生成并回写。
+		log.Printf("读取移动端配对失败（按未配对处理）: %v", err)
+	} else if cfg != nil {
+		token, port = cfg.Token, cfg.Port
+	}
+	info, err := srv.StartWith(token, port)
 	if err != nil {
 		log.Printf("移动端服务启动失败: %v", err)
 		return
 	}
 	mobileSrv = srv
 
+	// 配对回写：首启（无行）、令牌重发、端口被占回退后与持久化不一致时落库。
+	if cfg == nil || cfg.Token != info.Token || cfg.Port != info.Port {
+		if err := repo.SaveMobileConfig(&store.MobileConfig{Token: info.Token, Port: info.Port}); err != nil {
+			log.Printf("保存移动端配对失败: %v", err)
+		}
+	}
+	setMobileCache(info)
+	log.Printf("MOBILE listening %s url=%s", info.Addr, info.URL)
+}
+
+// setMobileCache 重建连接信息缓存与二维码（启动与重新生成令牌共用）。
+func setMobileCache(info *mobile.Info) {
 	qr := encodeQR(info.URL)
 	qrs := make([]string, 0, len(info.URLs))
 	for _, u := range info.URLs {
 		qrs = append(qrs, encodeQR(u))
 	}
 	mobileCache = &mobileInfoCache{info: info, qr: qr, qrs: qrs}
-	log.Printf("MOBILE listening %s url=%s", info.Addr, info.URL)
 }
 
 // encodeQR 生成二维码 data URI（失败返回空串，前端按无图兜底）。

@@ -4,6 +4,7 @@ package guiweb
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -172,4 +173,91 @@ func TestMobileStartTime(t *testing.T) {
 	if time.Since(started) > 2*time.Second {
 		t.Fatalf("启动耗时异常: %v", time.Since(started))
 	}
+}
+
+// TestMobilePairingPersisted 验证配对持久化全链路（2026-12-10）：
+// 启动即落库；重启（同库再 start）复用令牌与端口——URL 稳定；
+// MobileRegenerate 换令牌、端口沿用、落库同步、旧令牌立即 401。
+func TestMobilePairingPersisted(t *testing.T) {
+	svc, repo := newTestService(t)
+
+	// 首启：令牌/端口应写入 mobile_config
+	startMobileServer(svc.repo)
+	info1, err := svc.MobileInfo()
+	if err != nil || info1 == nil {
+		t.Fatalf("启动后应有连接信息: %v", err)
+	}
+	cfg, err := repo.LoadMobileConfig()
+	if err != nil || cfg == nil {
+		t.Fatalf("首启应落配对: %v", err)
+	}
+	if cfg.Token != info1.Token {
+		t.Fatalf("落库令牌应与连接信息一致: %q vs %q", cfg.Token, info1.Token)
+	}
+	if cfg.Port == 0 {
+		t.Fatalf("落库端口应为实际端口，实际 0")
+	}
+	closeMobileServer()
+
+	// 重启：同库再启动，令牌与端口复用（扫码一次长期可用的核心承诺）
+	startMobileServer(svc.repo)
+	info2, _ := svc.MobileInfo()
+	if info2 == nil || info2.Token != info1.Token {
+		t.Fatalf("重启应复用令牌: %v vs %q", info2, info1.Token)
+	}
+	if portOf(info2.Addr) != portOf(info1.Addr) {
+		t.Fatalf("重启应复用端口: %s vs %s", info2.Addr, info1.Addr)
+	}
+
+	// 重新生成令牌：换令牌、端口沿用、落库同步
+	regen, err := svc.MobileRegenerate()
+	if err != nil {
+		t.Fatalf("MobileRegenerate 失败: %v", err)
+	}
+	if regen.Token == info2.Token {
+		t.Fatalf("重新生成应换令牌")
+	}
+	if portOf(regen.Addr) != portOf(info2.Addr) {
+		t.Fatalf("重新生成应沿用端口: %s vs %s", regen.Addr, info2.Addr)
+	}
+	cfg2, _ := repo.LoadMobileConfig()
+	if cfg2 == nil || cfg2.Token != regen.Token {
+		t.Fatalf("重新生成后应同步落库: %+v vs %q", cfg2, regen.Token)
+	}
+
+	// 旧令牌 401、新令牌 200
+	base := "http://" + mobileSrv.Addr()
+	resp, err := http.Get(base + "/api/tasks?token=" + info2.Token)
+	if err != nil {
+		t.Fatalf("旧令牌请求失败: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("旧令牌应 401，实际 %d", resp.StatusCode)
+	}
+	resp, err = http.Get(base + "/api/tasks?token=" + regen.Token)
+	if err != nil {
+		t.Fatalf("新令牌请求失败: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("新令牌应 200，实际 %d", resp.StatusCode)
+	}
+	closeMobileServer()
+
+	// 服务未启动时重新生成应报错（而非 panic）
+	if _, err := svc.MobileRegenerate(); err == nil {
+		t.Fatalf("未启动时 MobileRegenerate 应报错")
+	}
+}
+
+// portOf 从 host:port 里取端口段（测试断言用）。
+func portOf(addr string) string {
+	_, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	return p
 }

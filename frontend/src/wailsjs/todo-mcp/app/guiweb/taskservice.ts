@@ -208,6 +208,17 @@ export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> 
 }
 
 /**
+ * MobileRegenerate 重新生成移动端访问令牌并重启服务（设置页按钮）：
+ * 旧 URL/二维码立即失效（同网段拿到旧地址的设备被 401 挡住），新配对
+ * 落库重启不丢。移动端服务未启动（异常场景）时返回错误，前端 toast 提示。
+ */
+export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | null> {
+    return $Call.ByID(1698338566).then(($result: any) => {
+        return $$createType16($result);
+    });
+}
+
+/**
  * QueryTasks 增强查询：Tab 状态筛选 + FilterCond（AND ≤10）+ 排序 + 分组 +
  * 即时搜索（标题/备注 OR），全部由 store 执行，语义与旧 GUI 逐字一致。
  */

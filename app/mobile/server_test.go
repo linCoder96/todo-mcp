@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -197,5 +198,114 @@ func TestFieldListAndNotFound(t *testing.T) {
 	resp, _ = httpDo(t, "GET", apiURL(srv, token, "/api/tasks/nonexistent"), token, nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("不存在任务应 404，实际 %d", resp.StatusCode)
+	}
+}
+
+// TestStartWithResumesTokenAndPort 验证配对持久化的复用路径：给定令牌与端口
+// 启动后原样生效；重启（新 Server 同参数）得到相同端口与令牌——URL 稳定。
+func TestStartWithResumesTokenAndPort(t *testing.T) {
+	db, err := store.OpenAt(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("打开临时库失败: %v", err)
+	}
+	defer db.Close()
+	repo := store.NewTaskRepo(db)
+
+	const token = "0123456789abcdef0123456789abcdef"
+	srv1 := NewServer(repo)
+	info1, err := srv1.StartWith(token, 0)
+	if err != nil {
+		t.Fatalf("StartWith 失败: %v", err)
+	}
+	if info1.Token != token {
+		t.Fatalf("给定令牌应原样使用: %q", info1.Token)
+	}
+	if info1.Port <= 0 {
+		t.Fatalf("Info.Port 应为实际端口，实际 %d", info1.Port)
+	}
+	if !strings.Contains(srv1.Addr(), ":"+strconv.Itoa(info1.Port)) {
+		t.Fatalf("Addr 应与 Port 一致: addr=%s port=%d", srv1.Addr(), info1.Port)
+	}
+	if err := srv1.Close(); err != nil {
+		t.Fatalf("关停失败: %v", err)
+	}
+
+	// 重启：同令牌同端口，URL 复用（配对持久化的核心承诺）
+	srv2 := NewServer(repo)
+	info2, err := srv2.StartWith(token, info1.Port)
+	if err != nil {
+		t.Fatalf("重启失败: %v", err)
+	}
+	defer srv2.Close()
+	if info2.Token != token || info2.Port != info1.Port {
+		t.Fatalf("重启应复用配对: got token=%q port=%d want token=%q port=%d",
+			info2.Token, info2.Port, token, info1.Port)
+	}
+}
+
+// TestStartWithOccupiedPortFallsBack 验证端口被占回退：固定端口被其它监听者
+// 占住时静默改用随机端口，令牌不丢（调用方按 Info.Port 回写持久化）。
+func TestStartWithOccupiedPortFallsBack(t *testing.T) {
+	srv, token := newTestServer(t)
+	occupied := srv.Port()
+
+	other := NewServer(srv.repo)
+	info, err := other.StartWith(token, occupied)
+	if err != nil {
+		t.Fatalf("被占端口应回退而非失败: %v", err)
+	}
+	defer other.Close()
+	if info.Port == occupied {
+		t.Fatalf("应回退到随机端口，实际仍用 %d", info.Port)
+	}
+	if info.Token != token {
+		t.Fatalf("回退后令牌应保留: %q", info.Token)
+	}
+}
+
+// TestStartWithEmptyTokenGenerates 验证空令牌（首启）走新生成路径。
+func TestStartWithEmptyTokenGenerates(t *testing.T) {
+	db, err := store.OpenAt(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("打开临时库失败: %v", err)
+	}
+	defer db.Close()
+	srv := NewServer(store.NewTaskRepo(db))
+	info, err := srv.StartWith("  ", 0)
+	if err != nil {
+		t.Fatalf("StartWith 失败: %v", err)
+	}
+	defer srv.Close()
+	if len(info.Token) != 2*tokenBytes {
+		t.Fatalf("空令牌应新生成 %d hex 字符，实际 %q", 2*tokenBytes, info.Token)
+	}
+}
+
+// TestRegenerateToken 验证设置页「重新生成令牌」：换令牌、端口沿用、
+// 旧令牌立即失效（401）、新令牌可用（200）。
+func TestRegenerateToken(t *testing.T) {
+	srv, oldToken := newTestServer(t)
+	oldPort := srv.Port()
+
+	info, err := srv.Regenerate()
+	if err != nil {
+		t.Fatalf("Regenerate 失败: %v", err)
+	}
+	if info.Token == oldToken {
+		t.Fatalf("令牌应已更换")
+	}
+	if info.Port != oldPort {
+		t.Fatalf("端口应沿用 %d，实际 %d", oldPort, info.Port)
+	}
+
+	// 旧令牌 401
+	resp, _ := httpDo(t, "GET", apiURL(srv, oldToken, "/api/tasks"), oldToken, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("旧令牌应 401，实际 %d", resp.StatusCode)
+	}
+	// 新令牌 200
+	resp, _ = httpDo(t, "GET", apiURL(srv, info.Token, "/api/tasks"), info.Token, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("新令牌应 200，实际 %d", resp.StatusCode)
 	}
 }
