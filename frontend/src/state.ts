@@ -5,6 +5,7 @@ import { Events } from "@wailsio/runtime";
 import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Field, Task } from "./format";
 import { buildListQuery, type QueryState, type Tab, TABS, type FilterCond } from "./query";
+import { parseNL } from "./nlparse";
 
 export interface Group {
     Key: string;
@@ -241,6 +242,35 @@ export async function quickCreate(title: string): Promise<boolean> {
     }
 }
 
+// nlCreate 自然语言快速新建（2026-12-09 方向B1）：先用 nlparse 把一句话拆成
+// 草稿（标题 + 可选优先级 + 可选到期），再决定走哪条创建路径——纯标题复用
+// QuickCreate（原路径），带时间/优先级则经 CreateTask 一次建全，省一次更新往返。
+// 语音输入复用同一入口：将来 ASR 把语音转文字后调本函数即可，解析语义集中在此。
+export async function nlCreate(text: string): Promise<boolean> {
+    const draft = parseNL(text);
+    const title = draft.title.trim();
+    if (!title) return false;
+    // 无附加字段 → 原快捷新建（保持旧行为，仅填标题，其余字段后续补）
+    if (draft.priority === undefined && draft.dueAt === null) {
+        return quickCreate(title);
+    }
+    try {
+        await api.CreateTask({
+            Title: title,
+            Description: null,
+            Priority: draft.priority ?? 0,
+            DueAt: draft.dueAt,
+            StartAt: null,
+            Values: undefined,
+        } as never);
+        await refresh();
+        return true;
+    } catch (err) {
+        report(err, "新建失败");
+        return false;
+    }
+}
+
 // setFieldValue 行内编辑提交：有值=设置，清空=显式 null 删除该字段值。
 // values 补丁只带当前键，其它自定义值不受影响（store 三态语义）。
 export async function setFieldValue(taskId: string, fieldName: string, value: unknown | null): Promise<boolean> {
@@ -374,6 +404,13 @@ export async function init() {
     // MCP 进程外部写入 → Go 侧 2 秒探测 → 此事件 → 重查（保持选中行的勾选态）。
     Events.On("tasks:changed", () => {
         refresh();
+    });
+
+    // 到期提醒（方向C1）：Go 侧 remindLoop 扫到即将到期/新逾期经此事件推来，用
+    // toast 展示（web 版无平台系统通知，走应用内事件零平台耦合）。
+    Events.On("due:reminder", (ev: { data?: { title?: string; body?: string } }) => {
+        const d = ev.data;
+        if (d && d.body) toast(`${d.title ?? "到期提醒"}：${d.body}`, "ok");
     });
 }
 

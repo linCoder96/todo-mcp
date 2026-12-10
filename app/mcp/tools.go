@@ -378,4 +378,5 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 	registerFileTools(server, repo)
 	registerImageTools(server, repo)
 	registerCollabTools(server, repo)
+	registerBatchTools(server, repo)
 }

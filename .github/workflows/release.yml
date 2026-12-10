@@ -74,7 +74,11 @@ jobs:
         run: |
           mkdir -p dist
           BIN="todo-mcp${{ matrix.ext }}"
-          go build -tags desktop,production -trimpath \
+          # Mac/Linux 目标在 CGO_ENABLED=0 下走 wails v3 的 CGO-free 后端，
+          # 必须加 purego tag（否则 internal/buildguard 报错拦编译）；Windows 不需要。
+          EXTRA_TAGS=""
+          if [ "${{ matrix.target }}" != "windows" ]; then EXTRA_TAGS=",purego"; fi
+          go build -tags "desktop,production${EXTRA_TAGS}" -trimpath \
             -ldflags "-s -w -X main.version=${VERSION}" \
             -o "dist/${BIN}" .
           # Linux/Mac 下 windows.exe 的可执行位对最终用户无害
