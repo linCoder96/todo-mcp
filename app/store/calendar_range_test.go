@@ -94,7 +94,7 @@ func TestListCalendarRange(t *testing.T) {
 			t.Fatal(err)
 		}
 		if tc.completed != nil {
-			if _, err := db.Exec(`UPDATE tasks SET status = 1, completed_at = ? WHERE id = ?`,
+			if _, err := db.Exec(`UPDATE tasks SET status = 2, completed_at = ? WHERE id = ?`,
 				*tc.completed, task.ID); err != nil {
 				t.Fatal(err)
 			}

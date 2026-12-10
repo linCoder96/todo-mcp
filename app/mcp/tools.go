@@ -40,7 +40,7 @@ const createTaskSchema = `{
 const listTasksSchema = `{
   "type": "object",
   "properties": {
-    "status":   { "type": "integer", "enum": [0, 1], "description": "筛选状态：0=进行中 1=已完成（缺省=不过滤）" },
+    "status":   { "type": "integer", "enum": [0, 1, 2], "description": "筛选状态：0=待开始 1=进行中 2=已完成（缺省=不过滤）" },
     "archived": { "type": "boolean", "description": "归档筛选（2026-11-26 归档功能）：true=只看已归档；缺省/false=只看未归档（归档任务默认不出现在列表里）" },
     "limit":    { "type": "integer", "minimum": 1, "maximum": 200, "default": 50, "description": "分页大小，上限 200" },
     "offset":   { "type": "integer", "minimum": 0, "default": 0, "description": "分页偏移" },
@@ -48,7 +48,7 @@ const listTasksSchema = `{
                    "type": "object",
                    "properties": {
                      "field": { "type": "string", "description": "字段：内置名（title/description/priority/due_at/start_at/status/created_at/completed_at）或自定义字段名" },
-                     "op":    { "type": "string", "enum": ["eq", "contains", "gt", "lt", "is", "has", "before", "after", "empty", "not_empty"], "description": "操作符，按字段类型限制（见 list_fields）" },
+                     "op":    { "type": "string", "enum": ["eq", "contains", "gt", "lt", "is", "has", "before", "after", "not_after", "empty", "not_empty"], "description": "操作符，按字段类型限制（见 list_fields）；not_after=为空或不晚于（NULL 或 ≤，可表达「已开始」）" },
                      "value": { "description": "比较值：文本/选项=string，数字=number，日期=RFC3339；empty/not_empty 省略" }
                    },
                    "required": ["field", "op"],
@@ -317,7 +317,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(server, "complete_task", "将任务标记为已完成（status=1，记录 completed_at）",
+	addTypedTool(server, "complete_task", "将任务标记为已完成（status=2，记录 completed_at）",
 		idSchema,
 		idSchema,
 		nil,
@@ -325,6 +325,32 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			task, err := repo.Complete(in.ID)
 			if err != nil {
 				return taskOut{}, businessError("完成任务失败", err)
+			}
+			return newTaskOut(task), nil
+		})
+
+	addTypedTool(server, "start_task",
+		"将待开始任务标记为进行中（status=1）。新建任务默认待开始(0)，点开始或 agent 认领后进入进行中；已完成的任务不能直接开始",
+		idSchema,
+		idSchema,
+		nil,
+		func(_ context.Context, in idInput) (taskOut, error) {
+			task, err := repo.StartTask(in.ID)
+			if err != nil {
+				return taskOut{}, businessError("开始任务失败", err)
+			}
+			return newTaskOut(task), nil
+		})
+
+	addTypedTool(server, "reopen_task",
+		"撤销完成：任务回到待开始(status=0)，completed_at 置空；已归档任务一并退出归档（幂等）",
+		idSchema,
+		idSchema,
+		nil,
+		func(_ context.Context, in idInput) (taskOut, error) {
+			task, err := repo.Reopen(in.ID)
+			if err != nil {
+				return taskOut{}, businessError("撤销完成失败", err)
 			}
 			return newTaskOut(task), nil
 		})

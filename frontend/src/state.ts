@@ -6,6 +6,7 @@ import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Field, Task } from "./format";
 import { buildListQuery, type QueryState, type Tab, TABS, type FilterCond } from "./query";
 import { parseNL } from "./nlparse";
+import { bytesToBase64 } from "./clipboard";
 
 export interface Group {
     Key: string;
@@ -179,7 +180,7 @@ export function setTab(tab: Tab) {
     if (state.tab === tab) return;
     state.tab = tab;
     // 归档页签保证归档时间列可见（该列只在归档语境有意义）。
-    if (tab === "归档" && hiddenCols.value.has("archived_at")) {
+    if (tab === "已归档" && hiddenCols.value.has("archived_at")) {
         toggleCol("archived_at", true);
     }
     clearSelection();
@@ -231,14 +232,14 @@ export function setSearch(text: string) {
 
 // ---------- 写操作 ----------
 
-export async function quickCreate(title: string): Promise<boolean> {
+export async function quickCreate(title: string): Promise<string | null> {
     try {
-        await api.QuickCreate(title);
+        const task = await api.QuickCreate(title);
         await refresh();
-        return true;
+        return task?.ID ?? null;
     } catch (err) {
         report(err, "新建失败");
-        return false;
+        return null;
     }
 }
 
@@ -246,16 +247,17 @@ export async function quickCreate(title: string): Promise<boolean> {
 // 草稿（标题 + 可选优先级 + 可选到期），再决定走哪条创建路径——纯标题复用
 // QuickCreate（原路径），带时间/优先级则经 CreateTask 一次建全，省一次更新往返。
 // 语音输入复用同一入口：将来 ASR 把语音转文字后调本函数即可，解析语义集中在此。
-export async function nlCreate(text: string): Promise<boolean> {
+// 返回新建任务 id（2026-12-10 粘贴暂存 chips 回车后随任务入库需要），失败 null。
+export async function nlCreate(text: string): Promise<string | null> {
     const draft = parseNL(text);
     const title = draft.title.trim();
-    if (!title) return false;
+    if (!title) return null;
     // 无附加字段 → 原快捷新建（保持旧行为，仅填标题，其余字段后续补）
     if (draft.priority === undefined && draft.dueAt === null) {
         return quickCreate(title);
     }
     try {
-        await api.CreateTask({
+        const task = await api.CreateTask({
             Title: title,
             Description: null,
             Priority: draft.priority ?? 0,
@@ -264,11 +266,52 @@ export async function nlCreate(text: string): Promise<boolean> {
             Values: undefined,
         } as never);
         await refresh();
-        return true;
+        return task?.ID ?? null;
     } catch (err) {
         report(err, "新建失败");
-        return false;
+        return null;
     }
+}
+
+// ---------- 剪贴板粘贴暂存（2026-12-10 图片/文件粘贴，旧 GUI paste.go 的 web 版） ----------
+
+// StagedAttach 暂存的粘贴项：快捷新建里先挂 chips，回车建任务后一并入库。
+export interface StagedAttach {
+    kind: "image" | "file";
+    name: string;
+    data: Uint8Array;
+}
+
+export const stagedAttachments = ref<StagedAttach[]>([]);
+
+export function stageAttachments(items: StagedAttach[]) {
+    if (items.length > 0) stagedAttachments.value.push(...items);
+}
+
+export function removeStagedAttachment(index: number) {
+    stagedAttachments.value.splice(index, 1);
+}
+
+export function clearStagedAttachments() {
+    stagedAttachments.value = [];
+}
+
+// attachToTask 把粘贴项直接入库到既有任务（详情抽屉 / 选中行粘贴路径）。
+// 图片走 AddImageBytes、文件走 AddFileBytes（service []byte = base64 字符串）。
+export async function attachToTask(taskId: string, items: StagedAttach[]): Promise<boolean> {
+    let ok = true;
+    for (const item of items) {
+        const data = bytesToBase64(item.data);
+        try {
+            if (item.kind === "image") await api.AddImageBytes(taskId, item.name, data);
+            else await api.AddFileBytes(taskId, item.name, data);
+        } catch (err) {
+            report(err, `附件 ${item.name} 添加失败`);
+            ok = false;
+        }
+    }
+    if (items.length > 0) await refresh();
+    return ok;
 }
 
 // setFieldValue 行内编辑提交：有值=设置，清空=显式 null 删除该字段值。
@@ -284,9 +327,32 @@ export async function setFieldValue(taskId: string, fieldName: string, value: un
     }
 }
 
+// patchTask 通用部分更新（2026-12-10 行内编辑备注/优先级/截止共用）：
+// 三态补丁字段直传（description/priority/due_at 等），语义同 update_task。
+export async function patchTask(taskId: string, patch: Record<string, unknown>): Promise<boolean> {
+    try {
+        await api.UpdateTask(taskId, patch as never);
+        await refresh();
+        return true;
+    } catch (err) {
+        report(err);
+        return false;
+    }
+}
+
 export async function toggleDone(id: string, done: boolean) {
     try {
         await api.ToggleDone(id, done);
+        await refresh();
+    } catch (err) {
+        report(err);
+    }
+}
+
+// startTask 把待开始任务标记为进行中（三态 status=0→1）；GUI「开始」按钮入口。
+export async function startTask(id: string) {
+    try {
+        await api.StartTask(id);
         await refresh();
     } catch (err) {
         report(err);
@@ -392,7 +458,9 @@ export async function init() {
             if (extra.theme_mode === "light" || extra.theme_mode === "dark") document.documentElement.dataset.theme = extra.theme_mode;
             else delete document.documentElement.dataset.theme;
             if (Array.isArray(prefs.conds)) state.conds = prefs.conds;
-            const tab = TABS.find((t) => t === prefs.status_tab);
+            // 旧偏好存的「归档」归一化为新五分口径的「已归档」（2026-12-10 tab 五分）。
+            const savedTab = prefs.status_tab === "归档" ? "已归档" : prefs.status_tab;
+            const tab = TABS.find((t) => t === savedTab);
             if (tab) state.tab = tab;
         }
     } catch (err) {

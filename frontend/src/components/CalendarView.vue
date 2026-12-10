@@ -42,6 +42,19 @@ async function load() {
 const buckets = computed(() => bucketTasks(days.value, tasks.value));
 const title = computed(() => (view.value === "month" ? monthTitle(month.value) : rangeTitle(days.value)));
 
+// 当天负荷：按未完成任务数分三档 → 闲/一般/忙碌（像素风图标 + 数量角标）。
+// 未完成 = 待开始(0) 或 进行中(1)，即 Status !== 2；阈值 0-2 闲 / 3-5 一般 / 6+ 忙碌。
+type Load = "idle" | "normal" | "busy";
+const LOAD_LABEL: Record<Load, string> = { idle: "闲", normal: "一般", busy: "忙碌" };
+interface DayLoad { level: Load; label: string; count: number }
+const dayLoads = computed<DayLoad[]>(() =>
+    buckets.value.map((b) => {
+        const count = b.filter((t) => t.Status !== 2).length;
+        const level: Load = count <= 2 ? "idle" : count <= 5 ? "normal" : "busy";
+        return { level, label: LOAD_LABEL[level], count };
+    }),
+);
+
 function switchView(v: CalView) {
     view.value = v; // setter 写 state + 持久化偏好
     void load();
@@ -119,11 +132,20 @@ onMounted(() => {
                         v-for="t in buckets[i].slice(0, MAX_PER_CELL)"
                         :key="t.ID"
                         class="task-chip"
-                        :class="{ done: t.Status === 1, overdue: t.DueAt !== null && t.DueAt < Date.now() && t.Status === 0 }"
+                        :class="{ done: t.Status === 2, overdue: t.DueAt !== null && t.DueAt < Date.now() && t.Status !== 2 }"
                         :title="t.Title"
                         @click.stop="openDetail(t)"
                     >{{ t.Title }}</button>
                     <button v-if="buckets[i].length > MAX_PER_CELL" class="more" @click.stop="gotoDay(d)">+{{ buckets[i].length - MAX_PER_CELL }} 更多</button>
+                </div>
+                <!-- 右下角：当天任务数 + 闲/一般/忙碌像素图标 -->
+                <div class="day-foot">
+                    <span
+                        class="load-icon"
+                        :class="`load-${dayLoads[i].level}`"
+                        :title="`${dayLoads[i].label}：${dayLoads[i].count} 个未完成`"
+                    />
+                    <span class="load-text">{{ dayLoads[i].label }} · {{ dayLoads[i].count }}</span>
                 </div>
             </div>
         </div>
@@ -143,7 +165,7 @@ onMounted(() => {
 .cal-grid.view-week { grid-template-columns: repeat(7, minmax(120px, 1fr)); grid-auto-rows: minmax(300px, 1fr); }
 .cal-grid.view-day { grid-template-columns: 1fr; grid-auto-rows: 1fr; }
 .weekday-head { background: var(--card); padding: 5px 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
-.day-cell { background: var(--card); padding: 5px 6px; cursor: pointer; overflow: hidden; }
+.day-cell { background: var(--card); padding: 5px 6px; cursor: pointer; overflow: hidden; display: flex; flex-direction: column; }
 .day-cell:hover { background: var(--hover); }
 .day-cell.other-month { background: color-mix(in srgb, var(--card) 85%, var(--bg)); }
 .day-cell.is-today { box-shadow: inset 0 0 0 2px var(--primary); }
@@ -153,7 +175,29 @@ onMounted(() => {
 .today-tag { font-size: 10px; color: var(--primary); }
 .day-tasks { display: flex; flex-direction: column; gap: 2px; }
 .task-chip { display: block; width: 100%; text-align: left; font-size: 11px; padding: 2px 5px; border: none; border-radius: 3px; background: var(--hover); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-chip.done { color: var(--muted); text-decoration: line-through; }
+.task-chip.done { color: var(--muted); }
 .task-chip.overdue { color: var(--danger); }
 .more { border: none; background: transparent; color: var(--primary); font-size: 11px; text-align: left; padding: 1px 5px; }
+
+/* 右下角负荷角标：数量 + 闲/一般/忙碌像素图标（沉底靠右） */
+.day-foot { margin-top: auto; padding-top: 3px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.load-text { font-size: 10px; color: var(--muted); line-height: 1; }
+/* 像素图标：一个 3px 点阵，用 box-shadow 在 4x4 网格上点亮像素拼出图标。
+   闲=单点（空） 一般=横条 中 忙碌=堆叠满（满） */
+.load-icon {
+    width: 3px;
+    height: 3px;
+    flex-shrink: 0;
+    image-rendering: pixelated;
+}
+/* 闲：低位一个孤点 */
+.load-idle { background: transparent; box-shadow: 3px 6px 0 currentColor; color: var(--ok); }
+/* 一般：中间横排三点 */
+.load-normal { background: transparent; box-shadow:
+    0 6px 0 currentColor, 3px 6px 0 currentColor, 6px 6px 0 currentColor; color: var(--warn-text); }
+/* 忙碌：两层堆叠（上 3 + 下 3）填满 */
+.load-busy { background: transparent; box-shadow:
+    0 3px 0 currentColor, 3px 3px 0 currentColor, 6px 3px 0 currentColor,
+    0 6px 0 currentColor, 3px 6px 0 currentColor, 6px 6px 0 currentColor; color: var(--danger); }
+.load-busy.load-icon { color: var(--danger); }
 </style>

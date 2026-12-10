@@ -62,7 +62,7 @@ function condText(cond: FilterCond): string {
     if (!condNeedsValue(cond.op)) return `${label} ${opLabel}`;
     let valueText = "";
     if (cond.field === "priority") valueText = PRIORITY_LABEL_OF(Number(cond.value));
-    else if (cond.field === "status") valueText = Number(cond.value) === 1 ? "已完成" : "进行中";
+    else if (cond.field === "status") valueText = STATUS_LABEL_OF(Number(cond.value));
     else if (typeof cond.value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(cond.value)) valueText = cond.value.slice(0, 16).replace("T", " ");
     else if (Array.isArray(cond.value)) valueText = cond.value.join("、");
     else valueText = String(cond.value ?? "");
@@ -70,6 +70,7 @@ function condText(cond: FilterCond): string {
 }
 
 const PRIORITY_LABEL_OF = (v: number) => PRIORITY_CHOICES.find((c) => c.value === v)?.label ?? String(v);
+const STATUS_LABEL_OF = (v: number) => STATUS_CHOICES.find((c) => c.value === v)?.label ?? String(v);
 
 function fieldTypeOf(name: string): string {
     if (name === "priority" || name === "status") return "single_select";
@@ -152,18 +153,20 @@ function toggleSortDir() {
         <!-- 列设置 -->
         <Popover :open="openPanel === 'cols'" @close="openPanel = null">
             <template #trigger>
-                <button class="small ghost" @click="togglePanel('cols')">列设置</button>
+                <button class="panel-btn" :class="{ open: openPanel === 'cols' }" @click="togglePanel('cols')">列设置</button>
             </template>
             <div class="panel-body">
                 <p class="panel-title">显示列</p>
-                <label v-for="col in TOGGLE_COLS" :key="col.key" class="check-row">
-                    <input type="checkbox" :checked="!isColHidden(col.key)" @change="toggleCol(col.key, ($event.target as HTMLInputElement).checked)" />
-                    {{ col.label }}
-                </label>
-                <label v-for="f in fields" :key="f.id" class="check-row">
-                    <input type="checkbox" :checked="!hiddenCols.has(f.name)" @change="toggleCol(f.name, ($event.target as HTMLInputElement).checked)" />
-                    {{ f.name }}
-                </label>
+                <div class="check-grid">
+                    <label v-for="col in TOGGLE_COLS" :key="col.key" class="check-row">
+                        <input type="checkbox" :checked="!isColHidden(col.key)" @change="toggleCol(col.key, ($event.target as HTMLInputElement).checked)" />
+                        {{ col.label }}
+                    </label>
+                    <label v-for="f in fields" :key="f.id" class="check-row">
+                        <input type="checkbox" :checked="!hiddenCols.has(f.name)" @change="toggleCol(f.name, ($event.target as HTMLInputElement).checked)" />
+                        {{ f.name }}
+                    </label>
+                </div>
                 <FieldManager />
             </div>
         </Popover>
@@ -171,14 +174,19 @@ function toggleSortDir() {
         <!-- 筛选 -->
         <Popover :open="openPanel === 'filter'" @close="openPanel = null">
             <template #trigger>
-                <button class="small ghost" @click="togglePanel('filter')">筛选{{ state.conds.length > 0 ? ` ${state.conds.length}` : "" }}</button>
+                <button class="panel-btn" :class="{ open: openPanel === 'filter' }" @click="togglePanel('filter')">
+                    筛选
+                    <span v-if="state.conds.length > 0" class="count">{{ state.conds.length }}</span>
+                </button>
             </template>
             <div class="panel-body">
                 <p class="panel-title">生效条件（同时满足）</p>
                 <div v-if="state.conds.length === 0" class="muted small-text">还没有筛选条件</div>
-                <div v-for="(cond, i) in state.conds" :key="i" class="cond-row">
-                    <span class="cond-text">{{ condText(cond) }}</span>
-                    <button class="small ghost" title="移除该条件" @click="removeCond(i)">✕</button>
+                <div v-else class="cond-list">
+                    <div v-for="(cond, i) in state.conds" :key="i" class="cond-row">
+                        <span class="cond-text">{{ condText(cond) }}</span>
+                        <button class="cond-x" title="移除该条件" :aria-label="`移除条件 ${condText(cond)}`" @click="removeCond(i)">✕</button>
+                    </div>
                 </div>
                 <p class="panel-title">添加条件</p>
                 <div class="draft-row">
@@ -195,15 +203,15 @@ function toggleSortDir() {
                     <select v-if="draftFieldType === 'single_select' || draftFieldType === 'multi_select'" v-model="draft.value" class="grow">
                         <option value="" disabled>选值</option>
                         <option v-for="c in draftChoices" :key="c" :value="c">
-                            {{ draft.field === "priority" ? PRIORITY_LABEL_OF(Number(c)) : draft.field === "status" ? (Number(c) === 1 ? "已完成" : "进行中") : c }}
+                            {{ draft.field === "priority" ? PRIORITY_LABEL_OF(Number(c)) : draft.field === "status" ? STATUS_LABEL_OF(Number(c)) : c }}
                         </option>
                     </select>
                     <input v-else-if="draftFieldType === 'date'" v-model="draft.value" type="datetime-local" class="grow" />
                     <input v-else v-model="draft.value" type="text" class="grow" :placeholder="draftFieldType === 'number' ? '数字' : '内容'" />
                 </div>
                 <div class="draft-row">
-                    <button class="small" :disabled="!draft.field" @click="addCond">添加条件</button>
-                    <button v-if="state.conds.length > 0" class="small ghost" @click="setConds([])">清空全部</button>
+                    <button class="panel-btn" :disabled="!draft.field" @click="addCond">添加条件</button>
+                    <button v-if="state.conds.length > 0" class="panel-btn" @click="setConds([])">清空全部</button>
                 </div>
             </div>
         </Popover>
@@ -211,7 +219,10 @@ function toggleSortDir() {
         <!-- 排序 -->
         <Popover :open="openPanel === 'sort'" @close="openPanel = null">
             <template #trigger>
-                <button class="small ghost" @click="togglePanel('sort')">排序{{ state.sortField ? (state.sortDesc ? " ↓" : " ↑") : "" }}</button>
+                <button class="panel-btn" :class="{ open: openPanel === 'sort' }" @click="togglePanel('sort')">
+                    排序
+                    <span v-if="state.sortField" class="dir">{{ state.sortDesc ? "↓" : "↑" }}</span>
+                </button>
             </template>
             <div class="panel-body">
                 <p class="panel-title">按字段排序</p>
@@ -219,16 +230,16 @@ function toggleSortDir() {
                     <button
                         v-for="k in sortKeys"
                         :key="k || 'none'"
-                        class="small choice"
-                        :class="{ active: state.sortField === k }"
+                        class="choice"
+                        :class="{ active: state.sortField === k, none: k === '' }"
                         @click="chooseSort(k)"
                     >
                         {{ k === "" ? "默认排序" : fieldLabel(k) }}
                     </button>
                 </div>
                 <div v-if="state.sortField" class="draft-row">
-                    <button class="small" @click="toggleSortDir">{{ state.sortDesc ? "当前降序 → 切升序" : "当前升序 → 切降序" }}</button>
-                    <button class="small ghost" @click="chooseSort('')">清除排序</button>
+                    <button class="panel-btn" @click="toggleSortDir">{{ state.sortDesc ? "当前降序 → 切升序" : "当前升序 → 切降序" }}</button>
+                    <button class="panel-btn" @click="chooseSort('')">清除排序</button>
                 </div>
             </div>
         </Popover>
@@ -236,7 +247,10 @@ function toggleSortDir() {
         <!-- 分组 -->
         <Popover :open="openPanel === 'group'" @close="openPanel = null">
             <template #trigger>
-                <button class="small ghost" @click="togglePanel('group')">分组{{ state.groupBy ? `：${fieldLabel(state.groupBy)}` : "" }}</button>
+                <button class="panel-btn" :class="{ open: openPanel === 'group' }" @click="togglePanel('group')">
+                    分组
+                    <span v-if="state.groupBy" class="dir">{{ fieldLabel(state.groupBy) }}</span>
+                </button>
             </template>
             <div class="panel-body">
                 <p class="panel-title">按字段分组</p>
@@ -244,8 +258,8 @@ function toggleSortDir() {
                     <button
                         v-for="k in groupKeys"
                         :key="k || 'none'"
-                        class="small choice"
-                        :class="{ active: state.groupBy === k }"
+                        class="choice"
+                        :class="{ active: state.groupBy === k, none: k === '' }"
                         @click="setGroupBy(k)"
                     >
                         {{ k === "" ? "平铺" : fieldLabel(k) }}
@@ -257,16 +271,131 @@ function toggleSortDir() {
 </template>
 
 <style scoped>
-.panels { display: flex; gap: 4px; }
-.panel-body { display: flex; flex-direction: column; gap: 6px; }
-.panel-title { margin: 2px 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+/* 工具栏：触发按钮统一玻璃胶囊，带计数徽标；面板内元素精致化 */
+.panels { display: flex; gap: 6px; align-items: center; }
+
+.panel-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--card) 78%, transparent);
+    backdrop-filter: var(--blur);
+    color: var(--text);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: border-color 130ms ease, background 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+.panel-btn:hover { border-color: var(--border-strong); background: var(--hover); }
+.panel-btn:active { transform: scale(0.97); }
+.panel-btn.open {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--primary-soft);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.panel-btn .count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--primary-text);
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+}
+.panel-btn.open .count { background: var(--primary); color: var(--primary-text); }
+.panel-btn .dir { color: var(--primary); font-weight: 700; }
+
+.panel-body { display: flex; flex-direction: column; gap: 8px; }
+.panel-title {
+    margin: 2px 0 0;
+    color: var(--faint);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: none;
+}
 .small-text { font-size: 12px; }
 .muted { color: var(--muted); }
-.check-row { display: flex; align-items: center; gap: 8px; padding: 3px 2px; cursor: pointer; }
-.cond-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0; }
-.cond-text { font-size: 12px; }
+
+/* 列显隐：两列网格 + hover 行底 */
+.check-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 10px; }
+.check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12.5px;
+    transition: background 100ms ease;
+}
+.check-row:hover { background: var(--hover); }
+.check-row input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px; }
+
+/* 筛选条件行 */
+.cond-list { display: flex; flex-direction: column; gap: 4px; }
+.cond-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: var(--hover);
+    transition: background 100ms ease;
+}
+.cond-row:hover { background: color-mix(in srgb, var(--border) 55%, transparent); }
+.cond-text { font-size: 12.5px; }
+.cond-x {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 2px;
+    border-radius: 4px;
+}
+.cond-x:hover { color: var(--danger); background: var(--danger-bg); }
+
+/* 草稿行 */
 .draft-row { display: flex; gap: 6px; align-items: center; }
 .draft-row .grow { flex: 1; min-width: 0; }
-.choice-grid { display: flex; flex-wrap: wrap; gap: 4px; }
-.choice.active { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+.draft-row select, .draft-row input { font-size: 12.5px; padding: 5px 8px; }
+
+/* 排序/分组选项网格 */
+.choice-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.choice {
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.choice:hover { border-color: var(--border-strong); background: var(--hover); }
+.choice.active {
+    background: var(--primary-soft);
+    color: var(--primary);
+    border-color: var(--primary);
+    font-weight: 600;
+}
+.choice.none { grid-column: 1 / -1; }
+
+@media (prefers-reduced-motion: reduce) {
+    .panel-btn { transition: none; }
+    .panel-btn:active { transform: none; }
+}
 </style>

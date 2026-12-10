@@ -5,7 +5,7 @@
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)
 ![UI](https://img.shields.io/badge/UI-Wails%20v3%20%2B%20WebView2-4C8BF5)
-![Version](https://img.shields.io/badge/version-v0.5.0-green)
+![Version](https://img.shields.io/badge/version-v0.6.0-green)
 
 ## 它解决什么问题
 
@@ -34,7 +34,8 @@
 
 ### GUI（Wails v3 + 系统 WebView，Vue 3 web 前端）
 
-- **任务清单**：表格视图，列宽拖拽、行多选批量删除、行内编辑、逾期整行高亮、粘性分组头
+- **任务清单**：表格视图，列宽拖拽、行多选批量删除、行内编辑、逾期整行高亮、粘性分组头；标题列自适应剩余宽度
+- **任务状态三态**（v0.6.0）：待开始 ○ / 进行中 ◐ / 已完成 ✓，行内一键流转；新建任务默认待开始，点开始或 agent 更新后才进入进行中
 - **托盘常驻**：关闭窗口即隐藏到系统托盘（不退出），后台仍与 MCP 读写同一库；托盘左键切换显示/隐藏，右键菜单显示/隐藏/退出
 - **单实例防多开**：重复启动把已运行实例的主窗口唤到前台，自己退出
 - **任务动态**（v0.3.0）：详情抽屉顶部的评论时间线；AI 经 MCP 写入的进度/结论约 2 秒自动出现，可回评，行内「评 N」徽标直达抽屉
@@ -49,17 +50,19 @@
   以及 MCP 接入介绍（可执行文件路径与客户端配置 JSON 一键复制、接入步骤、工具一览）
 - **体验细节**：主题可在设置页选择跟随系统 / 浅色 / 深色、批量与删除操作二次确认、单实例锁 + 托盘常驻
 
-### MCP（22 个工具，服务器名 `todo`）
+### MCP（24 个工具，服务器名 `todo`）
 
 | 分组 | 工具 |
 |---|---|
-| 任务（7） | `create_task` `list_tasks` `update_task` `complete_task` `archive_task` `unarchive_task` `remove_task` |
+| 任务（9） | `create_task` `list_tasks` `update_task` `start_task` `complete_task` `reopen_task` `archive_task` `unarchive_task` `remove_task` |
 | 自定义字段（4） | `create_field` `list_fields` `update_field` `remove_field` |
 | 附件（5） | `attach_image` `remove_image` `attach_file` `attach_file_ref` `remove_file` |
 | 协作（3，v0.3.0） | `add_comment` `list_comments` `get_stats` |
 | 批量（3，v0.5.0） | `batch_create` `batch_update` `batch_complete` |
 
 支持筛选（任意字段条件 AND）、排序、分组、分页；自定义字段值按类型编码（文本=字符串、数字=数值、日期=RFC3339、单选=字符串、多选=字符串数组）。
+
+**任务状态三态（v0.6.0）**：`0=待开始`（新建默认）、`1=进行中`（点开始或 agent 经 `start_task` 认领后）、`2=已完成`（`complete_task`）。`reopen_task` 撤销完成回到待开始。已完成任务不显示删除线。
 
 **AI 协作回路（v0.3.0）**：AI 经 `add_comment` 把进度/结论/阻塞原因写成任务动态，GUI 详情抽屉的时间线约 2 秒内自动出现，人可以在抽屉里回评；`get_stats` 直接拿仪表盘口径的概览（总数/进行中/逾期/今天到期/优先级分布），不必全量拉列表。行内「评 N」徽标打开抽屉——没有附件的任务由此也有入口。
 

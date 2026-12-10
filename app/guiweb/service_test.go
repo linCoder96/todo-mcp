@@ -37,8 +37,9 @@ func jsonObj(t *testing.T, kv map[string]any) json.RawMessage {
 func TestServiceQuerySemantics(t *testing.T) {
 	svc, _ := newTestService(t)
 
-	done := 1
-	inProgress := 0
+	done := 2
+	inProgress := 1
+	pending := 0
 	titles := []string{"alpha 写周报", "beta 修 bug", "gamma 部署"}
 	for i, title := range titles {
 		if _, err := svc.QuickCreate(title); err != nil {
@@ -58,13 +59,22 @@ func TestServiceQuerySemantics(t *testing.T) {
 		t.Fatalf("ToggleDone: %v", err)
 	}
 
-	// Tab「进行中」
-	res, err := svc.QueryTasks(store.ListQuery{Status: &inProgress, Limit: 100})
+	// Tab「待开始」（新建默认落待开始）
+	res, err := svc.QueryTasks(store.ListQuery{Status: &pending, Limit: 100})
+	if err != nil {
+		t.Fatalf("QueryTasks(待开始): %v", err)
+	}
+	if res.Total != 2 {
+		t.Fatalf("待开始 Total = %d, 期望 2", res.Total)
+	}
+
+	// Tab「进行中」（未显式开始的任务为 0）
+	res, err = svc.QueryTasks(store.ListQuery{Status: &inProgress, Limit: 100})
 	if err != nil {
 		t.Fatalf("QueryTasks(进行中): %v", err)
 	}
-	if res.Total != 2 {
-		t.Fatalf("进行中 Total = %d, 期望 2", res.Total)
+	if res.Total != 0 {
+		t.Fatalf("进行中 Total = %d, 期望 0", res.Total)
 	}
 
 	// Tab「已完成」
@@ -216,7 +226,7 @@ func TestServiceBatchOps(t *testing.T) {
 		t.Fatalf("批量完成应只广播一次，实际 %d", changed)
 	}
 
-	res, err := svc.QueryTasks(store.ListQuery{Status: &[]int{1}[0], Limit: 100})
+	res, err := svc.QueryTasks(store.ListQuery{Status: &[]int{2}[0], Limit: 100})
 	if err != nil || res.Total != 2 {
 		t.Fatalf("批量完成后的已完成数 = %d err=%v, 期望 2", res.Total, err)
 	}

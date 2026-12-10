@@ -355,10 +355,14 @@ func valueGroupKey(task *Task, field *Field) (string, string) {
 	if _, kind := builtinColumn(field.Name); kind != "" {
 		switch field.Name {
 		case "status":
-			if task.Status == 1 {
-				return "1", "已完成"
+			switch task.Status {
+			case StatusPending:
+				return "0", "待开始"
+			case StatusInProgress:
+				return "1", "进行中"
+			default:
+				return "2", "已完成"
 			}
-			return "0", "进行中"
 		case "priority":
 			label := []string{"无", "低", "中", "高"}
 			key := fmt.Sprintf("%d", task.Priority)

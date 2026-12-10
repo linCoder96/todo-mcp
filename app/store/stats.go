@@ -34,10 +34,12 @@ func (r *TaskRepo) Stats(now time.Time) (*TaskStats, error) {
 	stats := &TaskStats{Archived: archivedCount, Total: len(tasks)}
 	for _, task := range tasks {
 		stats.ByPriority[clampPriority(task.Priority)]++
-		if task.Status == 1 {
+		if task.Status == StatusDone {
 			stats.Completed++
 			continue
 		}
+		// Active 口径：未完成（待开始 + 进行中），与 dto.go「Active=未完成」注释一致；
+		// 三态下待开始与进行中都算「未完成」，逾期/今天到期的逾期判定也基于它们。
 		stats.Active++
 		switch {
 		case task.DueAt == nil:

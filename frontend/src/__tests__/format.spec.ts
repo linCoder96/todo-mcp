@@ -28,18 +28,21 @@ describe("到期旗标（refresh toView 口径）", () => {
         expect(dueFlags(base(null), BASE)).toEqual({ overdue: false, dueToday: false });
     });
     it("已完成任务不判逾期", () => {
-        expect(dueFlags(base(BASE - 1000, 1), BASE).overdue).toBe(false);
+        expect(dueFlags(base(BASE - 1000, 2), BASE).overdue).toBe(false);
     });
     it("过去时间且进行中 = 逾期", () => {
+        expect(dueFlags(base(BASE - 60_000, 1), BASE).overdue).toBe(true);
+    });
+    it("待开始且过去时间 = 逾期（未完成同样判逾期）", () => {
         expect(dueFlags(base(BASE - 60_000, 0), BASE).overdue).toBe(true);
     });
     it("今天零点后明天零点前 = 今天到期", () => {
         const morning = new Date(2026, 11, 8, 8, 0).getTime();
-        expect(dueFlags(base(morning, 0), BASE).dueToday).toBe(true);
+        expect(dueFlags(base(morning, 1), BASE).dueToday).toBe(true);
     });
     it("明天到期不算今天", () => {
         const tomorrow = new Date(2026, 11, 9, 8, 0).getTime();
-        expect(dueFlags(base(tomorrow, 0), BASE).dueToday).toBe(false);
+        expect(dueFlags(base(tomorrow, 1), BASE).dueToday).toBe(false);
     });
     it("remainingLabel 口径", () => {
         expect(remainingLabel(base(BASE - 1000, 0), BASE)).toBe("已逾期");
@@ -97,11 +100,12 @@ describe("buildListQuery（buildQuery 移植）", () => {
     it("全部 Tab 不带状态过滤", () => {
         expect(buildListQuery(stateOf({})).Status).toBeUndefined();
     });
-    it("四个 Tab 的映射", () => {
-        expect(buildListQuery(stateOf({ tab: "进行中" })).Status).toBe(0);
-        expect(buildListQuery(stateOf({ tab: "已完成" })).Status).toBe(1);
-        expect(buildListQuery(stateOf({ tab: "归档" })).Archived).toBe(true);
-        expect(TABS).toEqual(["全部", "进行中", "已完成", "归档"]);
+    it("五分 Tab 的映射（status 值，待开始/进行中的三态见 tabs.spec）", () => {
+        expect(buildListQuery(stateOf({ tab: "待开始" })).Status).toBe(0);
+        expect(buildListQuery(stateOf({ tab: "进行中" })).Status).toBe(1);
+        expect(buildListQuery(stateOf({ tab: "已完成" })).Status).toBe(2);
+        expect(buildListQuery(stateOf({ tab: "已归档" })).Archived).toBe(true);
+        expect(TABS).toEqual(["待开始", "进行中", "已完成", "全部", "已归档"]);
     });
     it("搜索空白视同无搜索", () => {
         expect(buildListQuery(stateOf({ search: "  " })).Search).toBeUndefined();

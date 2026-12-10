@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func newTestDB(t *testing.T) (*sql.DB, string) {
@@ -258,7 +259,7 @@ func TestCompleteAndReopenIdempotent(t *testing.T) {
 	}
 
 	done, err := repo.Complete(created.ID)
-	if err != nil || done.Status != 1 || done.CompletedAt == nil {
+	if err != nil || done.Status != 2 || done.CompletedAt == nil {
 		t.Fatalf("Complete 失败: %+v err=%v", done, err)
 	}
 	again, err := repo.Complete(created.ID)
@@ -586,3 +587,109 @@ func TestConcurrentWritersNoBusy(t *testing.T) {
 		t.Fatalf("另一连接可见性异常: %d err=%v", len(all), err)
 	}
 }
+
+
+// not_after 操作符（2026-12-10 tab 五分「进行中」）：NULL 或 ≤ 语义——
+// 无开始日期与开始时间不晚于阈值的任务都命中；晚于阈值（未来开始）不命中。
+func TestQueryNotAfterOp(t *testing.T) {
+	db, _ := newTestDB(t)
+	repo := NewTaskRepo(db)
+
+	now := time.Now().UTC().UnixMilli()
+	millis := func(ms int64) json.RawMessage {
+		data, _ := json.Marshal(msToRFC3339(ms))
+		return data
+	}
+	startTask := func(title string, startAt *int64) *Task {
+		created, err := repo.Create(TaskInput{Title: title, StartAt: startAt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created
+	}
+
+	// 无开始日期（进行中）、已开始（过去开始）、待开始（未来开始）
+	startTask("无开始日期", nil)
+	startTask("已开始", int64Ptr(now-24*3600_000))
+	startTask("待开始", int64Ptr(now+24*3600_000))
+
+	// 内置 start_at not_after（阈值=现在）：命中前两条（NULL 或 ≤）。
+	started := []FilterCond{{Field: "start_at", Op: OpNotAfter, Value: millis(now)}}
+	result, err := repo.Query(ListQuery{Status: intPtr(0), Filters: started, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Tasks) != 2 {
+		t.Fatalf("start_at not_after 应命中 2 条（无开始+已开始），实际 %d：%+v", len(result.Tasks), result.Tasks)
+	}
+	for _, tk := range result.Tasks {
+		if tk.Title == "待开始" {
+			t.Fatalf("未来开始的任务不应命中 not_after：%+v", result.Tasks)
+		}
+	}
+
+	// 对照：after 同阈值只命中未来开始那条。
+	notStarted := []FilterCond{{Field: "start_at", Op: OpAfter, Value: millis(now)}}
+	result, err = repo.Query(ListQuery{Status: intPtr(0), Filters: notStarted, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Tasks) != 1 || result.Tasks[0].Title != "待开始" {
+		t.Fatalf("start_at after 应只命中待开始：%+v", result.Tasks)
+	}
+
+	// 自定义日期字段 not_after：无值行（NULL 分支）也算命中。
+	field, err := repo.CreateField(FieldInput{Name: "计划日", Type: FieldTypeDate, Display: DisplayPlain, Position: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := repo.List(TaskFilter{}, RowCeiling, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, tk := range tasks {
+		ids[tk.Title] = tk.ID
+	}
+	setValue := func(taskID string, raw json.RawMessage) {
+		t.Helper()
+		var patch TaskPatch
+		payload := fmt.Sprintf(`{"values":{"%s":%s}}`, field.Name, string(raw))
+		if err := json.Unmarshal([]byte(payload), &patch); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.Update(taskID, patch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setValue(ids["已开始"], millis(now-3600_000))
+	setValue(ids["待开始"], millis(now+8*24*3600_000))
+
+	// 阈值=过去：只有「无值」（NULL 分支）命中；已开始的值(now-1h) > 阈值(now-7d) 不命中。
+	condPast := []FilterCond{{Field: "计划日", Op: OpNotAfter, Value: millis(now - 7*24*3600_000)}}
+	result, err = repo.Query(ListQuery{Filters: condPast, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Tasks) != 1 || result.Tasks[0].Title != "无开始日期" {
+		t.Fatalf("自定义日期 not_after(过去阈值) 应只命中无值任务：%+v", result.Tasks)
+	}
+	// 阈值=未来：无值 + 已开始 命中，待开始 不命中。
+	condFuture := []FilterCond{{Field: "计划日", Op: OpNotAfter, Value: millis(now + 7*24*3600_000)}}
+	result, err = repo.Query(ListQuery{Filters: condFuture, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Tasks) != 2 {
+		t.Fatalf("自定义日期 not_after(未来阈值) 应命中 2 条：%+v", result.Tasks)
+	}
+	for _, tk := range result.Tasks {
+		if tk.Title == "待开始" {
+			t.Fatalf("值晚于阈值的任务不应命中：%+v", result.Tasks)
+		}
+	}
+}
+
+func intPtr(v int) *int { return &v }
+
+func int64Ptr(v int64) *int64 { return &v }

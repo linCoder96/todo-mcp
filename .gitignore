@@ -16,3 +16,6 @@ build/
 .m4_before.png
 hs2.err
 frontend/node_modules/
+
+# Stitch 设计提取产物（本地参考，不入库）
+.stitch/

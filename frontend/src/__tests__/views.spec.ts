@@ -72,10 +72,10 @@ describe("任务上历", () => {
 describe("仪表盘", () => {
     const now = new Date(2026, 11, 8, 21, 0).getTime();
     const tasks = [
-        task({ ID: "1", Status: 0, DueAt: now - 3600_000 }), // 逾期
-        task({ ID: "2", Status: 0, DueAt: now + 3600_000 }), // 今天晚些
-        task({ ID: "3", Status: 0 }), // 无期限
-        task({ ID: "4", Status: 1, DueAt: now - 7200_000 }), // 已完成
+        task({ ID: "1", Status: 1, DueAt: now - 3600_000 }), // 逾期（进行中）
+        task({ ID: "2", Status: 1, DueAt: now + 3600_000 }), // 今天晚些
+        task({ ID: "3", Status: 1 }), // 无期限
+        task({ ID: "4", Status: 2, DueAt: now - 7200_000 }), // 已完成
     ];
     it("四指标", () => {
         const m = computeMetrics(tasks, now);
@@ -87,6 +87,7 @@ describe("仪表盘", () => {
     });
     it("状态维度", () => {
         expect(countByDimension(tasks, "status", [], now)).toEqual([
+            { label: "待开始", count: 0 },
             { label: "进行中", count: 3 },
             { label: "已完成", count: 1 },
         ]);

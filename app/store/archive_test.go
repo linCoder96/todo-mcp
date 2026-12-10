@@ -72,7 +72,7 @@ func TestArchiveLifecycleAndDefaultHiding(t *testing.T) {
 
 	// Unarchive 回到已完成视图
 	unarchived, err := repo.Unarchive(done.ID)
-	if err != nil || unarchived.ArchivedAt != nil || unarchived.Status != 1 || unarchived.CompletedAt == nil {
+	if err != nil || unarchived.ArchivedAt != nil || unarchived.Status != 2 || unarchived.CompletedAt == nil {
 		t.Fatalf("取消归档应保持已完成状态: %+v err=%v", unarchived, err)
 	}
 	// 幂等

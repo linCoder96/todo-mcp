@@ -21,24 +21,32 @@ import { state, setTab } from "../state";
 </template>
 
 <style scoped>
+/* 分段胶囊控件（segmented control）：容器胶囊 + active 段主色填充。
+   apple-design：单一大胆元素，其余安静；transition 只在用户切换时发生。 */
 .tabs {
-    display: flex;
+    display: inline-flex;
     gap: 2px;
-    background: var(--card);
+    background: color-mix(in srgb, var(--card) 82%, transparent);
+    backdrop-filter: var(--blur);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 2px;
+    border-radius: 999px;
+    padding: 3px;
+    box-shadow: var(--shadow-sm);
 }
 .tab {
     border: none;
     background: transparent;
     color: var(--muted);
-    padding: 4px 12px;
-    border-radius: 4px;
+    padding: 4px 14px;
+    border-radius: 999px;
+    font-weight: 500;
+    white-space: nowrap;
 }
 .tab:hover { background: var(--hover); color: var(--text); }
 .tab.active {
     background: var(--primary);
     color: var(--primary-text);
+    font-weight: 600;
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--primary) 45%, transparent);
 }
 </style>

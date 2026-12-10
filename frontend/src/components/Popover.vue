@@ -42,14 +42,24 @@ onBeforeUnmount(() => {
     top: calc(100% + 6px);
     left: 0;
     z-index: 50;
-    min-width: 240px;
+    min-width: 250px;
     max-width: 480px;
     max-height: min(420px, 60vh);
     overflow: auto;
-    background: var(--card);
+    background: color-mix(in srgb, var(--card) 90%, transparent);
+    backdrop-filter: var(--blur);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
-    padding: 12px;
+    border-radius: 12px;
+    box-shadow: var(--shadow-md);
+    padding: 14px;
+    transform-origin: top left;
+    animation: panel-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes panel-in {
+    from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .panel { animation: none; }
 }
 </style>

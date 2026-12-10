@@ -227,6 +227,11 @@ export enum FilterOp {
     OpAfter = "after",
 
     /**
+     * 日期/数字：为空或不晚于（NULL 或 ≤；AND 语义下表达「空或早」）
+     */
+    OpNotAfter = "not_after",
+
+    /**
      * 为空
      */
     OpEmpty = "empty",
@@ -460,7 +465,7 @@ export class Task {
     "StartAt": number | null;
 
     /**
-     * 0=进行中 1=已完成
+     * 0=待开始 1=进行中 2=已完成（见 status.go）
      */
     "Status": number;
     "ArchivedAt": number | null;

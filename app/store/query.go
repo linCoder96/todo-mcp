@@ -23,6 +23,7 @@ const (
 	OpHas      FilterOp = "has"       // 多选：包含某选项
 	OpBefore   FilterOp = "before"    // 日期：早于
 	OpAfter    FilterOp = "after"     // 日期：晚于
+	OpNotAfter FilterOp = "not_after" // 日期/数字：为空或不晚于（NULL 或 ≤；AND 语义下表达「空或早」）
 	OpEmpty    FilterOp = "empty"     // 为空
 	OpNotEmpty FilterOp = "not_empty" // 非空
 )
@@ -158,8 +159,8 @@ func validateFilterOp(field *Field, op FilterOp) error {
 			return fmt.Errorf("文本字段仅支持 eq/contains/empty/not_empty，不支持 %q", op)
 		}
 	case FieldTypeNumber:
-		if !contains(OpEq, OpGt, OpLt, OpEmpty, OpNotEmpty) {
-			return fmt.Errorf("数字字段仅支持 eq/gt/lt/empty/not_empty，不支持 %q", op)
+		if !contains(OpEq, OpGt, OpLt, OpNotAfter, OpEmpty, OpNotEmpty) {
+			return fmt.Errorf("数字字段仅支持 eq/gt/lt/not_after/empty/not_empty，不支持 %q", op)
 		}
 	case FieldTypeSingleSelect:
 		if !contains(OpIs, OpEmpty, OpNotEmpty) {
@@ -170,8 +171,8 @@ func validateFilterOp(field *Field, op FilterOp) error {
 			return fmt.Errorf("多选字段仅支持 has/empty/not_empty，不支持 %q", op)
 		}
 	case FieldTypeDate:
-		if !contains(OpBefore, OpAfter, OpEmpty, OpNotEmpty) {
-			return fmt.Errorf("日期字段仅支持 before/after/empty/not_empty，不支持 %q", op)
+		if !contains(OpBefore, OpAfter, OpNotAfter, OpEmpty, OpNotEmpty) {
+			return fmt.Errorf("日期字段仅支持 before/after/not_after/empty/not_empty，不支持 %q", op)
 		}
 	}
 	return nil
@@ -298,6 +299,11 @@ func customFieldClause(field *Field, cond FilterCond) (string, []any, error) {
 	case OpLt, OpBefore:
 		predicate = column + " < ?"
 		args = append(args, value)
+	case OpNotAfter:
+		// 为空或不晚于：无值行（NULL）或值行 ≤。（EXISTS 判值行，NULL 分支取反。）
+		exists := `EXISTS (SELECT 1 FROM task_field_values v WHERE v.task_id = tasks.id AND v.field_id = ? AND ` + column + ` <= ?)`
+		notExists := `NOT EXISTS (SELECT 1 FROM task_field_values v WHERE v.task_id = tasks.id AND v.field_id = ?)`
+		return "(" + notExists + " OR " + exists + ")", append(args, field.ID, value), nil
 	}
 	clause := `EXISTS (SELECT 1 FROM task_field_values v WHERE v.task_id = tasks.id AND v.field_id = ? AND ` + predicate + `)`
 	return clause, args, nil
@@ -334,6 +340,9 @@ func builtinFieldClause(column string, kind FieldType, cond FilterCond) (string,
 		operator = ">"
 	case OpLt, OpBefore:
 		operator = "<"
+	case OpNotAfter:
+		// 为空或不晚于：NULL 或 ≤（AND 语义下表达「空或早」，如「已开始」）。
+		return "(" + column + " IS NULL OR " + column + " <= ?)", []any{value}, nil
 	case OpHas:
 		return "", nil, fmt.Errorf("内置字段不支持 has")
 	}

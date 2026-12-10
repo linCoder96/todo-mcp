@@ -95,21 +95,7 @@ defineExpose({ taskId: detailTaskId });
             <h3 class="task-title">{{ task.Title }}</h3>
             <p v-if="task.Description" class="task-desc">{{ task.Description }}</p>
 
-            <!-- 任务动态（AI 协作回路） -->
-            <section class="section">
-                <h4 class="section-title">动态 <span class="count">{{ detailComments.length }}</span></h4>
-                <p v-if="detailComments.length === 0" class="muted empty-hint">还没有动态；AI 的进度回报与你的评论都会出现在这里</p>
-                <div v-for="c in detailComments" :key="c.ID" class="comment">
-                    <div class="comment-head">
-                        <span class="author">{{ c.Author }}</span>
-                        <span v-if="c.Source === 'mcp'" class="pill source">MCP</span>
-                        <span class="muted when">{{ fmtDateTime(c.CreatedAt) }}</span>
-                    </div>
-                    <p class="comment-body">{{ c.Body }}</p>
-                </div>
-            </section>
-
-            <!-- 附件区（拖放目标） -->
+            <!-- 附件区（拖放目标）——置于动态之上（2026-12-10 用户指定） -->
             <section id="detail-dropzone" class="section dropzone">
                 <h4 class="section-title">附件</h4>
                 <div class="attachment-tools">
@@ -130,6 +116,20 @@ defineExpose({ taskId: detailTaskId });
                     <a :href="attachmentURL('file', detailTaskId, f.StoredName)" :download="f.FileName">{{ f.FileName }}</a>
                     <span class="muted size">{{ fileSize(f.Size) }}</span>
                     <button class="small ghost danger-text" @click="removeAttachment('file', detailTaskId, f.ID)">删除</button>
+                </div>
+            </section>
+
+            <!-- 任务动态（AI 协作回路） -->
+            <section class="section">
+                <h4 class="section-title">动态 <span class="count">{{ detailComments.length }}</span></h4>
+                <p v-if="detailComments.length === 0" class="muted empty-hint">还没有动态；AI 的进度回报与你的评论都会出现在这里</p>
+                <div v-for="c in detailComments" :key="c.ID" class="comment">
+                    <div class="comment-head">
+                        <span class="author">{{ c.Author }}</span>
+                        <span v-if="c.Source === 'mcp'" class="pill source">MCP</span>
+                        <span class="muted when">{{ fmtDateTime(c.CreatedAt) }}</span>
+                    </div>
+                    <p class="comment-body">{{ c.Body }}</p>
                 </div>
             </section>
         </div>

@@ -142,7 +142,7 @@ CREATE INDEX IF NOT EXISTS idx_task_comments_task ON task_comments (task_id, cre
 `
 
 // 当前最新 schema 版本。
-const latestVersion = 8
+const latestVersion = 9
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -151,6 +151,8 @@ type migrationStep struct {
 	version int
 	schema  string
 	alter   *alterStep
+	// custom 是需要多语句（含数据搬运/重建表）的复杂迁移钩子；schema/alter 均为空时执行。
+	custom func(tx *sql.Tx) error
 }
 
 // alterStep 一条 ADD COLUMN（SQLite 无 ADD COLUMN IF NOT EXISTS）。
@@ -168,6 +170,7 @@ var migrationSteps = []migrationStep{
 	{version: 6, alter: &alterStep{"tasks", "archived_at", "INTEGER"}},
 	{version: 7, alter: &alterStep{"tasks", "start_at", "INTEGER"}},
 	{version: 8, schema: schemaV8},
+	{version: 9, custom: migrateV9TaskStatusThreeState},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个
@@ -221,6 +224,11 @@ func runMigrationStep(db *sql.DB, step migrationStep) error {
 			}
 		}
 	}
+	if step.custom != nil {
+		if err := step.custom(tx); err != nil {
+			return fmt.Errorf("执行 v%d 自定义迁移失败: %w", step.version, err)
+		}
+	}
 	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", step.version)); err != nil {
 		return fmt.Errorf("写入 user_version 失败: %w", err)
 	}
@@ -250,4 +258,54 @@ func columnExists(tx *sql.Tx, table, column string) (bool, error) {
 		}
 	}
 	return false, rows.Err()
+}
+
+// migrateV9TaskStatusThreeState 把任务状态从两态（0=进行中 1=已完成）扩到三态
+// （0=待开始 1=进行中 2=已完成），并放宽 status 的 CHECK 约束。
+//   - SQLite 改列 CHECK 无法 ALTER，须重建 tasks 表：建 new_tasks（新 CHECK
+//     status IN (0,1,2) + completed_at 不变式改 status=2）→ 搬数据 → 改名。
+//   - 存量映射：旧 0(进行中)→1(进行中)，旧 1(已完成)→2(已完成)；新建默认 0(待开始)。
+//     completed_at 不变式同步：旧 status=1 有 completed_at → 新 status=2。
+//   - tasks 的 task_id 引用表（comments/values/images/files）均无外键（v1-v8 口径），
+//     重建表不影响它们；索引 idx_tasks_due_at/status 随表删除，重建后补建。
+func migrateV9TaskStatusThreeState(tx *sql.Tx) error {
+	const createNew = `
+CREATE TABLE tasks_new (
+    id           TEXT    NOT NULL PRIMARY KEY,
+    title        TEXT    NOT NULL,
+    description  TEXT,
+    priority     INTEGER NOT NULL DEFAULT 0
+                 CHECK (priority IN (0, 1, 2, 3)),
+    due_at       INTEGER,
+    start_at     INTEGER,
+    archived_at  INTEGER,
+    status       INTEGER NOT NULL DEFAULT 0
+                 CHECK (status IN (0, 1, 2)),          -- 0=待开始 1=进行中 2=已完成
+    completed_at INTEGER
+                 CHECK (status = 2 OR completed_at IS NULL), -- 行级不变式
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL
+);`
+	const copyData = `
+INSERT INTO tasks_new (id, title, description, priority, due_at, start_at, archived_at,
+                       status, completed_at, created_at, updated_at)
+SELECT id, title, description, priority, due_at, start_at, archived_at,
+       CASE status WHEN 1 THEN 2 ELSE 1 END,  -- 旧 1(完成)→2，旧 0(进行中)→1
+       completed_at, created_at, updated_at
+FROM tasks;`
+	var stmts = []string{
+		createNew,
+		copyData,
+		`DROP TABLE tasks;`,
+		`ALTER TABLE tasks_new RENAME TO tasks;`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_due_at ON tasks (due_at);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);`,
+		`CREATE INDEX IF NOT EXISTS idx_tasks_archived_at ON tasks (archived_at);`,
+	}
+	for _, s := range stmts {
+		if _, err := tx.Exec(s); err != nil {
+			return err
+		}
+	}
+	return nil
 }

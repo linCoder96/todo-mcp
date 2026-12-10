@@ -85,6 +85,12 @@ func (r *TaskRepo) AddFileCopy(taskID, path string) (*TaskFile, error) {
 	return r.addFile(taskID, name, FileCopy, path, data, int64(len(data)))
 }
 
+// AddFileBytes 把内存中的文件字节（剪贴板粘贴等来源）写入应用数据目录（拷贝模式）：
+// 与 AddFileCopy 同一落盘路径与校验，仅来源不同（无源文件路径）。
+func (r *TaskRepo) AddFileBytes(taskID, name string, data []byte) (*TaskFile, error) {
+	return r.addFile(taskID, name, FileCopy, "", data, int64(len(data)))
+}
+
 // AddFileRef 只记录源文件路径（引用模式，不拷贝文件）。
 func (r *TaskRepo) AddFileRef(taskID, path string) (*TaskFile, error) {
 	info, err := os.Stat(path)

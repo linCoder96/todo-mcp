@@ -22,7 +22,7 @@ type Task struct {
 	// StartAt 是任务开始日期（2026-12-04 日历多视图）：UTC epoch 毫秒，输入只到
 	// 本地日期。NULL = 未设置。日历按 [date(start_at), date(due_at)] 区间上历。
 	StartAt     *int64
-	Status      int // 0=进行中 1=已完成
+	Status      int // 0=待开始 1=进行中 2=已完成（见 status.go）
 	ArchivedAt  *int64
 	CompletedAt *int64
 	CreatedAt   int64

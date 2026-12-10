@@ -30,6 +30,15 @@ export function AddComment(taskID: string, body: string): $CancellablePromise<vo
 }
 
 /**
+ * AddFileBytes 文件附件（字节来源：剪贴板粘贴的资源管理器文件等，拷贝模式）。
+ */
+export function AddFileBytes(taskID: string, name: string, data: string): $CancellablePromise<store$0.TaskFile | null> {
+    return $Call.ByID(876444718, taskID, name, data).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
  * AddFileCopy 文件附件（copy 模式：复制进附件目录，src 不受移动/删除影响）。
  */
 export function AddFileCopy(taskID: string, path: string): $CancellablePromise<store$0.TaskFile | null> {
@@ -244,6 +253,15 @@ export function RemoveImage(taskID: string, imageID: string): $CancellablePromis
  */
 export function SavePrefs(p: store$0.ViewPrefs | null): $CancellablePromise<void> {
     return $Call.ByID(3218137887, p);
+}
+
+/**
+ * StartTask 把待开始任务标记为进行中（三态 status=1）；GUI 行内「开始」按钮入口。
+ */
+export function StartTask(id: string): $CancellablePromise<store$0.Task | null> {
+    return $Call.ByID(1941073139, id).then(($result: any) => {
+        return $$createType5($result);
+    });
 }
 
 /**

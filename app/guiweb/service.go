@@ -127,6 +127,16 @@ func (s *TaskService) ToggleDone(id string, done bool) (*store.Task, error) {
 	return task, nil
 }
 
+// StartTask 把待开始任务标记为进行中（三态 status=1）；GUI 行内「开始」按钮入口。
+func (s *TaskService) StartTask(id string) (*store.Task, error) {
+	task, err := s.repo.StartTask(id)
+	if err != nil {
+		return nil, err
+	}
+	s.changed()
+	return task, nil
+}
+
 // Archive / Unarchive 归档与取消（归档 Tab 的进出，幂等）。
 func (s *TaskService) Archive(id string) (*store.Task, error) {
 	task, err := s.repo.Archive(id)
@@ -317,6 +327,16 @@ func (s *TaskService) AddFileCopy(taskID, path string) (*store.TaskFile, error) 
 // AddFileRef 文件附件（ref 模式：只存引用不复制，src 移走后不可读）。
 func (s *TaskService) AddFileRef(taskID, path string) (*store.TaskFile, error) {
 	f, err := s.repo.AddFileRef(taskID, path)
+	if err != nil {
+		return nil, err
+	}
+	s.changed()
+	return f, nil
+}
+
+// AddFileBytes 文件附件（字节来源：剪贴板粘贴的资源管理器文件等，拷贝模式）。
+func (s *TaskService) AddFileBytes(taskID, name string, data []byte) (*store.TaskFile, error) {
+	f, err := s.repo.AddFileBytes(taskID, name, data)
 	if err != nil {
 		return nil, err
 	}

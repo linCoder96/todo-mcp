@@ -7,7 +7,7 @@
 // 最终文字经 nlCreate 提交（听写口径与手输一致，时间/优先级同路解析）。
 // spike 实测依据：memory voice-input-webview-speech-spike（WebView2 zh-CN 端到端通过）。
 import { computed, ref } from "vue";
-import { nlCreate, toast, state } from "../state";
+import { nlCreate, toast, state, stagedAttachments, removeStagedAttachment, clearStagedAttachments, attachToTask } from "../state";
 import { pickRecognitionCtor, extractTranscript, composeDictation, type SREventLike } from "../voice";
 
 const title = ref("");
@@ -82,8 +82,15 @@ function toggleDictation() {
 async function submit() {
     const text = title.value.trim();
     if (!text) return;
-    if (await nlCreate(text)) {
+    const id = await nlCreate(text);
+    if (id) {
         title.value = "";
+        // 粘贴暂存的 chips 随新任务一并入库（旧 GUI quick-add staging 口径）。
+        if (stagedAttachments.value.length > 0) {
+            const items = [...stagedAttachments.value];
+            clearStagedAttachments();
+            await attachToTask(id, items);
+        }
     }
 }
 
@@ -97,29 +104,115 @@ const placeholder = computed(() => {
 </script>
 
 <template>
-    <div class="quickadd">
-        <input
-            v-model="title"
-            type="text"
-            :placeholder="placeholder"
-            @keydown.enter.prevent="submit"
-        />
-        <button v-if="voiceAvailable" class="mic" :class="{ active: listening }" :title="listening ? '结束听写' : '语音输入'" @click="toggleDictation">🎤</button>
-        <button class="primary" @click="submit">新建</button>
+    <div class="quickadd-wrap">
+        <!-- 粘贴暂存 chips（截图 / 资源管理器复制文件；回车随任务入库） -->
+        <div v-if="stagedAttachments.length > 0" class="staged">
+            <span v-for="(item, i) in stagedAttachments" :key="i" class="chip" :title="item.name">
+                {{ item.kind === "image" ? "🖼" : "📎" }} {{ item.name.length > 24 ? item.name.slice(0, 24) + "…" : item.name }}
+                <button class="chip-x" :aria-label="`移除 ${item.name}`" @click="removeStagedAttachment(i)">×</button>
+            </span>
+            <span class="staged-hint">回车随任务入库</span>
+        </div>
+        <div class="quickadd">
+            <input
+                v-model="title"
+                type="text"
+                :placeholder="placeholder"
+                @keydown.enter.prevent="submit"
+            />
+            <button v-if="voiceAvailable" class="mic" :class="{ active: listening }" :title="listening ? '结束听写' : '语音输入'" @click="toggleDictation">🎤</button>
+            <button class="primary" @click="submit">新建</button>
+        </div>
     </div>
 </template>
 
 <style scoped>
+.quickadd-wrap {
+    padding: 12px 16px 0;
+}
+.staged {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+    align-items: center;
+}
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--primary-soft);
+    border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 12px;
+    color: var(--primary);
+}
+.chip-x {
+    border: none;
+    background: transparent;
+    color: var(--primary);
+    cursor: pointer;
+    padding: 0 2px;
+    font-size: 13px;
+    opacity: 0.7;
+}
+.chip-x:hover { opacity: 1; color: var(--danger, #d33); }
+.staged-hint { color: var(--faint); font-size: 12px; }
 .quickadd {
     display: flex;
     gap: 8px;
-    padding: 8px 16px 0;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px;
+    box-shadow: var(--shadow-sm);
+    transition: box-shadow 150ms ease, border-color 150ms ease;
 }
-.quickadd input { flex: 1; }
-.quickadd .mic { flex: none; }
+.quickadd:focus-within {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--primary-soft), var(--shadow-md);
+}
+.quickadd input {
+    flex: 1;
+    border: none;
+    background: transparent;
+    padding: 6px 8px;
+    font-size: 13px;
+}
+.quickadd input:focus-visible { outline: none; }
+.quickadd .mic {
+    flex: none;
+    border: 1px solid var(--border);
+    background: var(--hover);
+    border-radius: 8px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.quickadd .mic:hover { border-color: var(--border-strong); }
 .quickadd .mic.active {
-    /* 听写中：与主题色一致的醒目态（沿用 primary 的强调观感） */
-    border-color: var(--accent, #4c8bf5);
-    color: var(--accent, #4c8bf5);
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--primary-soft);
+    animation: mic-pulse 1.4s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 var(--primary-soft); }
+    50% { box-shadow: 0 0 0 5px var(--primary-soft); }
+}
+.quickadd .primary {
+    border: none;
+    background: linear-gradient(180deg, var(--primary), var(--primary-strong));
+    border-radius: 8px;
+    padding: 6px 16px;
+    font-weight: 600;
+}
+@media (prefers-reduced-motion: reduce) {
+    .quickadd .mic.active { animation: none; }
 }
 </style>

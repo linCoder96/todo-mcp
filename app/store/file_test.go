@@ -200,3 +200,43 @@ func TestRemoveTaskCascadesFiles(t *testing.T) {
 		t.Fatalf("删除任务不应动 ref 源文件: %v", err)
 	}
 }
+
+// AddFileBytes（2026-12-10 粘贴）：字节来源走拷贝模式，与 AddFileCopy 同落盘校验。
+func TestAddFileBytes(t *testing.T) {
+	db, path := newTestDB(t)
+	repo := NewTaskRepo(db)
+	task, err := repo.Create(input("粘贴任务"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := repo.AddFileBytes(task.ID, "粘贴文件.txt", []byte("hello paste"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Kind != FileCopy {
+		t.Fatalf("应落拷贝模式：%+v", f)
+	}
+	if f.FileName != "粘贴文件.txt" || f.Size != int64(len("hello paste")) {
+		t.Fatalf("元数据错误：%+v", f)
+	}
+	if f.SrcPath != "" {
+		t.Fatalf("字节来源不应带源路径：%q", f.SrcPath)
+	}
+	// 落盘文件内容一致
+	stored := filepath.Join(FilesDirFor(path), task.ID, f.StoredName)
+	data, err := os.ReadFile(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "hello paste" {
+		t.Fatalf("落盘内容不符：%q", data)
+	}
+	// 空字节应被拒
+	if _, err := repo.AddFileBytes(task.ID, "空.txt", nil); err == nil {
+		t.Fatal("空文件应被拒绝")
+	}
+	// 任务不存在应被拒
+	if _, err := repo.AddFileBytes("nope", "x.txt", []byte("x")); err == nil {
+		t.Fatal("任务不存在应被拒绝")
+	}
+}

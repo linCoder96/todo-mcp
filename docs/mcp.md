@@ -148,7 +148,7 @@ ZCode 配置的几个硬规则:
 
 ### 3.1 看工具列表
 
-任一客户端里让 AI 调用 `list_tasks`,或直接看客户端的 MCP 工具面板,应看到 **22 个工具**(见第 4 节清单)。
+任一客户端里让 AI 调用 `list_tasks`,或直接看客户端的 MCP 工具面板,应看到 **24 个工具**(见第 4 节清单)。
 
 ### 3.2 MCP Inspector 预检(不依赖任何客户端)
 
@@ -156,7 +156,7 @@ ZCode 配置的几个硬规则:
 npx @modelcontextprotocol/inspector
 ```
 
-浏览器打开 Inspector 后:Transport 选 **STDIO**,Command 填 exe 完整路径,Arguments 填 `--mcp`,点 Connect。`tools/list` 应返回 22 个工具;随便 `tools/call` 一条 `create_task` 即可验证写入(注意:默认连的是真实库,测完删掉测试任务)。
+浏览器打开 Inspector 后:Transport 选 **STDIO**,Command 填 exe 完整路径,Arguments 填 `--mcp`,点 Connect。`tools/list` 应返回 24 个工具;随便 `tools/call` 一条 `create_task` 即可验证写入(注意:默认连的是真实库,测完删掉测试任务)。
 
 ### 3.3 命令行冒烟测试(零依赖)
 
@@ -183,19 +183,24 @@ npx @modelcontextprotocol/inspector
 
 ---
 
-## 4. 工具清单(22 个)
+## 4. 工具清单(24 个)
 
-### 任务(7 个)
+### 任务(9 个)
 
 | 工具 | 用途 |
 |---|---|
-| `create_task` | 创建任务:`title` 必填;`description`、`priority`(0 无 / 1 低 / 2 中 / 3 高)、`due_at`(RFC3339)、自定义字段 `values` 可选 |
+| `create_task` | 创建任务:`title` 必填;`description`、`priority`(0 无 / 1 低 / 2 中 / 3 高)、`due_at`(RFC3339)、自定义字段 `values` 可选。**新建默认状态为待开始(0)** |
 | `list_tasks` | 查询:状态/归档筛选、`filter`(任意字段条件,≤10 条 AND)、`sort`(≤3 键)、`group_by`(分组);分页 `limit`(≤200)/`offset` |
 | `update_task` | 部分更新:只改出现的字段;`description`/`due_at` 传 `null` 表示清空 |
-| `complete_task` | 标记完成(记 `completed_at`) |
+| `start_task` | 把待开始任务标记为进行中(status=1);agent 认领/开始处理时调用。已完成的任务不能直接开始 |
+| `complete_task` | 标记完成(status=2,记 `completed_at`) |
+| `reopen_task` | 撤销完成:回到待开始(status=0),`completed_at` 置空;已归档任务一并退出归档(幂等) |
 | `archive_task` | 归档一条**已完成**的任务(进已归档视图;幂等) |
 | `unarchive_task` | 取消归档 |
 | `remove_task` | 物理删除,不可恢复 |
+
+> 任务状态三态:`0=待开始`(新建默认)、`1=进行中`(点开始或 agent 更新后)、`2=已完成`。
+> `list_tasks` 的 `status` 参数按此取值;`filter` 里 `status` 字段同理。
 
 ### 自定义字段(4 个)
 

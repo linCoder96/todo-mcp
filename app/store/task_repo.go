@@ -392,7 +392,7 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 	return task, nil
 }
 
-// Complete 标记完成：status=1 + completed_at；幂等——已完成任务重复调用
+// Complete 标记完成：status=2（已完成）+ completed_at；幂等——已完成任务重复调用
 // 直接返回当前对象，不报错也不重写时间戳（design.md §4.4）。
 func (r *TaskRepo) Complete(id string) (*Task, error) {
 	tx, err := r.db.BeginTx(context.Background(), nil)
@@ -408,7 +408,7 @@ func (r *TaskRepo) Complete(id string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if task.Status == 1 {
+	if task.Status == StatusDone {
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
@@ -420,12 +420,12 @@ func (r *TaskRepo) Complete(id string) (*Task, error) {
 
 	now := time.Now().UnixMilli()
 	if _, err := tx.Exec(
-		`UPDATE tasks SET status = 1, completed_at = ?, updated_at = ? WHERE id = ?`,
-		now, now, id,
+		`UPDATE tasks SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?`,
+		StatusDone, now, now, id,
 	); err != nil {
 		return nil, fmt.Errorf("完成任务失败: %w", err)
 	}
-	task.Status = 1
+	task.Status = StatusDone
 	task.CompletedAt = &now
 	task.UpdatedAt = now
 	if err := tx.Commit(); err != nil {
@@ -437,8 +437,7 @@ func (r *TaskRepo) Complete(id string) (*Task, error) {
 	return task, nil
 }
 
-// Reopen 撤销完成（design-viva.md §7.1：GUI 取消勾选独有行为）：
-// status=0 + completed_at 置空；对进行中任务同样幂等。
+// Reopen 撤销完成：回到「待开始」(status=0) + completed_at 置空；对非完成任务幂等。
 // 已归档任务一并退出归档（维持「归档必已完成」不变式）：archived_at 置空。
 func (r *TaskRepo) Reopen(id string) (*Task, error) {
 	tx, err := r.db.BeginTx(context.Background(), nil)
@@ -454,7 +453,7 @@ func (r *TaskRepo) Reopen(id string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if task.Status == 0 && task.ArchivedAt == nil {
+	if task.Status != StatusDone && task.ArchivedAt == nil {
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
@@ -466,14 +465,62 @@ func (r *TaskRepo) Reopen(id string) (*Task, error) {
 
 	now := time.Now().UnixMilli()
 	if _, err := tx.Exec(
-		`UPDATE tasks SET status = 0, completed_at = NULL, archived_at = NULL, updated_at = ? WHERE id = ?`,
-		now, id,
+		`UPDATE tasks SET status = ?, completed_at = NULL, archived_at = NULL, updated_at = ? WHERE id = ?`,
+		StatusPending, now, id,
 	); err != nil {
 		return nil, fmt.Errorf("撤销完成失败: %w", err)
 	}
-	task.Status = 0
+	task.Status = StatusPending
 	task.CompletedAt = nil
 	task.ArchivedAt = nil
+	task.UpdatedAt = now
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if err := r.loadDetailsFor(r.db, []*Task{task}); err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
+// StartTask 把待开始任务标记为进行中（status=1）；幂等——进行中任务重复调用直接返回。
+// GUI「点开始」与 MCP start_task 共用此入口（agent 更新也走这里标记已开始）。
+// 已完成任务不可直接开始（须先 Reopen）；归档任务须先退出归档。
+func (r *TaskRepo) StartTask(id string) (*Task, error) {
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	task, err := scanTask(tx.QueryRow(`SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id))
+	if errors.Is(err, ErrNotFound) {
+		return nil, notFound(id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if task.Status == StatusInProgress {
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		if err := r.loadDetailsFor(r.db, []*Task{task}); err != nil {
+			return nil, err
+		}
+		return task, nil
+	}
+	if task.Status == StatusDone {
+		return nil, fmt.Errorf("已完成的任务不能开始；如需重新处理请先重开")
+	}
+
+	now := time.Now().UnixMilli()
+	if _, err := tx.Exec(
+		`UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?`,
+		StatusInProgress, now, id,
+	); err != nil {
+		return nil, fmt.Errorf("开始任务失败: %w", err)
+	}
+	task.Status = StatusInProgress
 	task.UpdatedAt = now
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -567,7 +614,7 @@ func (r *TaskRepo) Archive(id string) (*Task, error) {
 		}
 		return task, nil
 	}
-	if task.Status != 1 {
+	if task.Status != StatusDone {
 		return nil, fmt.Errorf("只有已完成的任务才能归档")
 	}
 

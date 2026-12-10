@@ -25,7 +25,8 @@ export function computeMetrics(tasks: Task[], now = Date.now()): Metrics {
     todayEnd.setHours(24, 0, 0, 0);
     let active = 0, done = 0, overdue = 0, dueToday = 0;
     for (const t of tasks) {
-        if (t.Status === 1) { done++; continue; }
+        if (t.Status === 2) { done++; continue; }
+        // 未完成（待开始 + 进行中）计入 active 卡（描述=未完成的任务数），逾期/今天基数同源。
         active++;
         if (t.DueAt === null) continue;
         if (t.DueAt < now) overdue++;
@@ -63,9 +64,14 @@ export function countByDimension(tasks: Task[], dim: DashDimension, fields: Fiel
     todayEnd.setHours(24, 0, 0, 0);
 
     if (dim === "status") {
-        const active = tasks.filter((t) => t.Status === 0).length;
-        const done = tasks.filter((t) => t.Status === 1).length;
-        return [{ label: "进行中", count: active }, { label: "已完成", count: done }];
+        const pending = tasks.filter((t) => t.Status === 0).length;
+        const active = tasks.filter((t) => t.Status === 1).length;
+        const done = tasks.filter((t) => t.Status === 2).length;
+        return [
+            { label: "待开始", count: pending },
+            { label: "进行中", count: active },
+            { label: "已完成", count: done },
+        ];
     }
     if (dim === "priority") {
         const counts = [0, 0, 0, 0];
@@ -75,7 +81,7 @@ export function countByDimension(tasks: Task[], dim: DashDimension, fields: Fiel
     if (dim === "due") {
         const counts = [0, 0, 0, 0, 0]; // 无期限 / 已逾期 / 今天到期 / 未来 / 已完成
         for (const t of tasks) {
-            if (t.Status === 1) counts[4]++;
+            if (t.Status === 2) counts[4]++;
             else if (t.DueAt === null) counts[0]++;
             else if (t.DueAt < now) counts[1]++;
             else if (t.DueAt < todayEnd.getTime()) counts[2]++;

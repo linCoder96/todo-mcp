@@ -76,14 +76,16 @@ export function fmtDate(ms: number | null | undefined): string {
 }
 
 // dueToday/overdue 判定（refresh() 的 toView 口径）：以本地日历日为界。
+// 三态下「未完成」= 待开始(0) 或 进行中(1)，即 Status !== 2（已完成）。
 export function dueFlags(task: Pick<Task, "DueAt" | "Status">, now = Date.now()): { overdue: boolean; dueToday: boolean } {
     if (!task.DueAt) return { overdue: false, dueToday: false };
-    const overdue = task.Status === 0 && task.DueAt < now;
+    const unfinished = task.Status !== 2;
+    const overdue = unfinished && task.DueAt < now;
     // 「今天」界从 now 派生（调用方传 Date.now() 时与运行时一致；可测确定性）。
     const lo = new Date(now);
     lo.setHours(0, 0, 0, 0);
     const hi = lo.getTime() + 24 * 3600 * 1000;
-    const dueToday = task.Status === 0 && task.DueAt >= lo.getTime() && task.DueAt < hi;
+    const dueToday = unfinished && task.DueAt >= lo.getTime() && task.DueAt < hi;
     return { overdue, dueToday };
 }
 

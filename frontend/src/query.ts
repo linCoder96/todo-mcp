@@ -26,8 +26,9 @@ export interface ListQuery {
     Offset?: number;
 }
 
-// TABS 状态页签（filterTabs 文案顺序与 store 过滤映射一致）。
-export const TABS = ["全部", "进行中", "已完成", "归档"] as const;
+// TABS 状态页签（2026-12-10 五分口径：待开始=未完成且开始日期在未来；
+// 进行中=未完成且已开始（无开始日期或开始≤今天）；已完成；全部；已归档）。
+export const TABS = ["待开始", "进行中", "已完成", "全部", "已归档"] as const;
 export type Tab = (typeof TABS)[number];
 
 // MAX_CONDS 协议上限（MaxFilterCondCount），超限截断与旧 GUI 一致。
@@ -66,24 +67,42 @@ export interface QueryState {
     search: string;
 }
 
+// localEndOfDayRFC3339 当天 23:59:59.999 的本地时区 RFC3339（喂给 store 日期比较；
+// store 的 rfc3339ToMs 接受任意偏移，归一化 UTC 毫秒）。
+export function localEndOfDayRFC3339(now: number): string {
+    const e = new Date(now);
+    e.setHours(23, 59, 59, 999);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const off = -e.getTimezoneOffset();
+    const sign = off >= 0 ? "+" : "-";
+    const abs = Math.abs(off);
+    return `${e.getFullYear()}-${pad(e.getMonth() + 1)}-${pad(e.getDate())}T${pad(e.getHours())}:${pad(e.getMinutes())}:${pad(e.getSeconds())}.${String(e.getMilliseconds()).padStart(3, "0")}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
 // buildListQuery 状态 → store.ListQuery。
-export function buildListQuery(state: QueryState): ListQuery {
+// now 参数保留签名（调用方与测试仍传），三态页签改为纯 status 值后不再使用。
+export function buildListQuery(state: QueryState, _now: number = Date.now()): ListQuery {
     const q: ListQuery = { Limit: QUERY_LIMIT };
+    // 页签语义全部下推 store。状态模型见 store/dto.go：Status 0=待开始 1=进行中 2=已完成。
+    const tabCond: FilterCond[] = [];
     switch (state.tab) {
-        case "进行中":
+        case "待开始":
             q.Status = 0;
             break;
-        case "已完成":
+        case "进行中":
             q.Status = 1;
             break;
-        case "归档":
+        case "已完成":
+            q.Status = 2;
+            break;
+        case "已归档":
             q.Archived = true;
             break;
         default:
-            break; // 全部：不过滤
+            break; // 全部：不过滤（store 默认口径=未归档）
     }
-    if (state.conds.length > 0) {
-        q.Filters = state.conds.slice(0, MAX_CONDS);
+    if (tabCond.length > 0 || state.conds.length > 0) {
+        q.Filters = [...tabCond, ...state.conds].slice(0, MAX_CONDS);
     }
     const text = state.search.trim();
     if (text) {
@@ -120,12 +139,14 @@ export const OPS_BY_TYPE: Record<string, { op: string; label: string }[]> = {
         { op: "eq", label: "等于" },
         { op: "gt", label: "大于" },
         { op: "lt", label: "小于" },
+        { op: "not_after", label: "为空或不晚于" },
         { op: "empty", label: "为空" },
         { op: "not_empty", label: "非空" },
     ],
     date: [
         { op: "before", label: "早于" },
         { op: "after", label: "晚于" },
+        { op: "not_after", label: "为空或不晚于" },
         { op: "empty", label: "为空" },
         { op: "not_empty", label: "非空" },
     ],
@@ -138,10 +159,11 @@ export const PRIORITY_CHOICES = [
     { value: 3, label: "高" },
 ];
 
-// STATUS_CHOICES 状态筛选值。
+// STATUS_CHOICES 状态筛选值（三态：待开始/进行中/已完成）。
 export const STATUS_CHOICES = [
-    { value: 0, label: "进行中" },
-    { value: 1, label: "已完成" },
+    { value: 0, label: "待开始" },
+    { value: 1, label: "进行中" },
+    { value: 2, label: "已完成" },
 ];
 
 // condNeedsValue 空值类操作符不需要填值。
