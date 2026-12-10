@@ -8,8 +8,6 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"todo-mcp/app/store"
 )
 
@@ -58,8 +56,8 @@ type removeImageOut struct {
 }
 
 // registerImageTools 注册两个图片工具。
-func registerImageTools(server *mcp.Server, repo *store.TaskRepo) {
-	addTypedTool(server, "attach_image", "给任务添加一张图片附件（文件拷贝进应用数据目录，与源文件解耦）",
+func registerImageTools(reg *toolRegistry, repo *store.TaskRepo) {
+	addTypedTool(reg, "attach_image", "给任务添加一张图片附件（文件拷贝进应用数据目录，与源文件解耦）",
 		attachImageSchema, attachImageSchema,
 		func(in attachImageInput) error {
 			if in.ID == "" {
@@ -85,7 +83,7 @@ func registerImageTools(server *mcp.Server, repo *store.TaskRepo) {
 			return attachImageOut{Task: newTaskOut(task), Image: newImageOuts([]store.TaskImage{*image})[0]}, nil
 		})
 
-	addTypedTool(server, "remove_image", "删除任务的一张图片附件（元数据与文件一并删除）",
+	addTypedTool(reg, "remove_image", "删除任务的一张图片附件（元数据与文件一并删除）",
 		removeImageSchema, removeImageSchema,
 		func(in removeImageInput) error {
 			if in.ID == "" {

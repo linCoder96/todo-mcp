@@ -7,8 +7,6 @@ package mcp
 import (
 	"context"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"todo-mcp/app/store"
 )
 
@@ -61,8 +59,8 @@ func fieldBusinessError(action string, err error) error {
 }
 
 // registerFieldTools 注册四个字段管理工具。
-func registerFieldTools(server *mcp.Server, repo *store.TaskRepo) {
-	addTypedTool(server, "create_field", "创建自定义字段（类型创建后不可变）",
+func registerFieldTools(reg *toolRegistry, repo *store.TaskRepo) {
+	addTypedTool(reg, "create_field", "创建自定义字段（类型创建后不可变）",
 		createFieldSchema, createFieldSchema,
 		func(in createFieldInput) error {
 			if blankTitle(in.Name) {
@@ -119,7 +117,7 @@ func registerFieldTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newFieldOut(field, false), nil
 		})
 
-	addTypedTool(server, "list_fields", "列出全部字段（内置 + 自定义；内置字段标记 builtin=true 不可删改）",
+	addTypedTool(reg, "list_fields", "列出全部字段（内置 + 自定义；内置字段标记 builtin=true 不可删改）",
 		listFieldsSchema, listFieldsSchema,
 		nil,
 		func(_ context.Context, _ struct{}) (listFieldsOut, error) {
@@ -130,7 +128,7 @@ func registerFieldTools(server *mcp.Server, repo *store.TaskRepo) {
 			return listFieldsOut{Fields: newFieldOuts(fields)}, nil
 		})
 
-	addTypedTool(server, "update_field", "部分更新字段：只修改出现的字段（name/display/options/position），类型不可变",
+	addTypedTool(reg, "update_field", "部分更新字段：只修改出现的字段（name/display/options/position），类型不可变",
 		updateFieldSchema, updateFieldSchema,
 		func(in updateFieldInput) error {
 			if in.Name != nil && blankTitle(*in.Name) {
@@ -176,7 +174,7 @@ func registerFieldTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newFieldOut(field, false), nil
 		})
 
-	addTypedTool(server, "remove_field", "删除自定义字段（级联删除全部字段值，内置字段不可删）",
+	addTypedTool(reg, "remove_field", "删除自定义字段（级联删除全部字段值，内置字段不可删）",
 		fieldIDInputSchema, fieldIDInputSchema,
 		nil,
 		func(_ context.Context, in idInput) (fieldOut, error) {

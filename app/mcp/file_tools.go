@@ -12,8 +12,6 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"todo-mcp/app/store"
 )
 
@@ -85,8 +83,8 @@ type removeFileOut struct {
 }
 
 // registerFileTools 注册三个文件附件工具。
-func registerFileTools(server *mcp.Server, repo *store.TaskRepo) {
-	addTypedTool(server, "attach_file", "给任务添加一个文件附件（文件拷贝进应用数据目录，与源文件解耦）",
+func registerFileTools(reg *toolRegistry, repo *store.TaskRepo) {
+	addTypedTool(reg, "attach_file", "给任务添加一个文件附件（文件拷贝进应用数据目录，与源文件解耦）",
 		attachFileSchema, attachFileSchema,
 		validateAttachPath,
 		func(_ context.Context, in attachFileInput) (attachFileOut, error) {
@@ -101,7 +99,7 @@ func registerFileTools(server *mcp.Server, repo *store.TaskRepo) {
 			return attachFileOut{Task: newTaskOut(task), File: newFileOuts([]store.TaskFile{*file})[0]}, nil
 		})
 
-	addTypedTool(server, "attach_file_ref", "给任务添加一个文件引用（只记录源文件路径，不拷贝文件；源文件须存在）",
+	addTypedTool(reg, "attach_file_ref", "给任务添加一个文件引用（只记录源文件路径，不拷贝文件；源文件须存在）",
 		attachFileRefSchema, attachFileRefSchema,
 		validateAttachPath,
 		func(_ context.Context, in attachFileInput) (attachFileOut, error) {
@@ -116,7 +114,7 @@ func registerFileTools(server *mcp.Server, repo *store.TaskRepo) {
 			return attachFileOut{Task: newTaskOut(task), File: newFileOuts([]store.TaskFile{*file})[0]}, nil
 		})
 
-	addTypedTool(server, "remove_file", "删除任务的一个文件附件（copy 模式连文件一并删除；ref 模式不碰源文件）",
+	addTypedTool(reg, "remove_file", "删除任务的一个文件附件（copy 模式连文件一并删除；ref 模式不碰源文件）",
 		removeFileSchema, removeFileSchema,
 		func(in removeFileInput) error {
 			if in.ID == "" {

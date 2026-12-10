@@ -113,63 +113,100 @@ func resolveSchema(raw string) *jsonschema.Resolved {
 	return resolved
 }
 
+// toolRegistry 是工具定义的有序集合：stdio 注册与 GUI 内 AI 引擎（app/ai）
+// 消费同一份定义，保证「MCP 自洽」的语义一致。
+type toolRegistry struct {
+	defs []*ToolDef
+}
+
+func (r *toolRegistry) add(def *ToolDef) {
+	r.defs = append(r.defs, def)
+}
+
+// ToolDef 是与传输层解耦的工具定义：对外（schema/描述）给 MCP client 看，
+// 对内（invoke）供进程内直调。
+type ToolDef struct {
+	Name        string
+	Description string
+	// InputSchema 是 advertise 给 MCP client 的 JSON Schema 原文（与
+	// design.md §4 逐字一致；数值边界作为给 agent 的文档提示保留）。
+	InputSchema string
+	// invoke 是擦除类型后的执行入口，内部走与 stdio 完全相同的「校验 →
+	// 解码 → 业务执行 → 打包」管道。错误分两类：
+	//   - *jsonrpc.Error（-32602）：参数错误，stdio 下作为协议错误返回，
+	//     进程内调用方把它当作「模型传参不对」回喂给模型；
+	//   - 其余 error：业务失败，stdio 下变成 isError=true 的工具结果。
+	invoke func(ctx context.Context, args json.RawMessage) (json.RawMessage, error)
+}
+
+// BuildToolDefs 构建全部工具定义（顺序 = 注册顺序，即对外文档顺序）。
+// GUI 内 AI 引擎与 stdio server 共享这一份，是「MCP 自洽」的唯一真源。
+func BuildToolDefs(repo *store.TaskRepo) []*ToolDef {
+	reg := &toolRegistry{}
+	buildToolRegistry(repo, reg)
+	return reg.defs
+}
+
+// InvokeTool 按名执行工具（进程内直调入口，stdio 之外的唯一执行路径）。
+// 未知名按协议错误处理，与 MCP「工具不存在」口径一致。
+func InvokeTool(ctx context.Context, defs []*ToolDef, name string, args json.RawMessage) (json.RawMessage, error) {
+	for _, def := range defs {
+		if def.Name == name {
+			return def.invoke(ctx, args)
+		}
+	}
+	return nil, invalidParams("未知工具: %s", name)
+}
+
 // addTypedTool 在本项目内复刻官方泛型 handler 的“校验 → 解码 → 调用 →
 // 打包 structuredContent”流程，只把参数错误的出口换成协议错误。
 // validation 与 schema 分离：design.md §4.2 要求 limit>200 由代码钳制并回显
 // （不报错），因此 advertise 的 schema 保留 maximum/minimum 作为给 agent 的
 // 文档提示，协议校验副本则去掉数值边界，钳制交给 handler。
 func addTypedTool[In, Out any](
-	server *mcp.Server,
+	reg *toolRegistry,
 	name, description, schema, validation string,
 	validate func(In) error,
 	run func(context.Context, In) (Out, error),
 ) {
 	resolved := resolveSchema(validation)
-	server.AddTool(&mcp.Tool{
+	reg.add(&ToolDef{
 		Name:        name,
 		Description: description,
-		InputSchema: json.RawMessage(schema),
-	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var raw json.RawMessage
-		if req.Params != nil {
-			raw = req.Params.Arguments
-		}
-		var decoded any = map[string]any{}
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &decoded); err != nil {
-				return nil, invalidParams("参数不是合法 JSON: %v", err)
+		InputSchema: schema,
+		invoke: func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+			var decoded any = map[string]any{}
+			if len(raw) > 0 {
+				if err := json.Unmarshal(raw, &decoded); err != nil {
+					return nil, invalidParams("参数不是合法 JSON: %v", err)
+				}
 			}
-		}
-		if err := resolved.Validate(decoded); err != nil {
-			return nil, invalidParams("参数校验失败: %v", err)
-		}
+			if err := resolved.Validate(decoded); err != nil {
+				return nil, invalidParams("参数校验失败: %v", err)
+			}
 
-		var in In
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &in); err != nil {
-				return nil, invalidParams("参数解码失败: %v", err)
+			var in In
+			if len(raw) > 0 {
+				if err := json.Unmarshal(raw, &in); err != nil {
+					return nil, invalidParams("参数解码失败: %v", err)
+				}
 			}
-		}
-		if validate != nil {
-			if err := validate(in); err != nil {
+			if validate != nil {
+				if err := validate(in); err != nil {
+					return nil, err
+				}
+			}
+
+			out, err := run(ctx, in)
+			if err != nil {
 				return nil, err
 			}
-		}
-
-		out, err := run(ctx, in)
-		if err != nil {
-			result := &mcp.CallToolResult{}
-			result.SetError(err)
-			return result, nil
-		}
-		data, err := json.Marshal(out)
-		if err != nil {
-			return nil, fmt.Errorf("序列化工具出参失败: %w", err)
-		}
-		return &mcp.CallToolResult{
-			Content:           []mcp.Content{&mcp.TextContent{Text: string(data)}},
-			StructuredContent: json.RawMessage(data),
-		}, nil
+			data, err := json.Marshal(out)
+			if err != nil {
+				return nil, fmt.Errorf("序列化工具出参失败: %w", err)
+			}
+			return data, nil
+		},
 	})
 }
 
@@ -202,10 +239,47 @@ func businessError(action string, err error) error {
 	return fmt.Errorf("%s: %w", action, err)
 }
 
-// registerTools 注册全部工具：design.md §4 的五个 + 2026-11-26 归档两个
-// （archive_task / unarchive_task），其后是字段/文件/图片工具。
+// registerTools 把全部工具定义挂到 stdio server：定义构建（buildToolRegistry）
+// 与协议外壳（registerDef）分离，GUI 内 AI 引擎复用同一份定义。
 func registerTools(server *mcp.Server, repo *store.TaskRepo) {
-	addTypedTool(server, "create_task", "创建一条待办任务", createTaskSchema, createTaskSchema,
+	for _, def := range BuildToolDefs(repo) {
+		registerDef(server, def)
+	}
+}
+
+// registerDef 把一个定义挂到 server 上：-32602 协议错误与业务错误
+// （isError=true）在此分流，成功结果以 Content + StructuredContent 双载。
+func registerDef(server *mcp.Server, def *ToolDef) {
+	server.AddTool(&mcp.Tool{
+		Name:        def.Name,
+		Description: def.Description,
+		InputSchema: json.RawMessage(def.InputSchema),
+	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var raw json.RawMessage
+		if req.Params != nil {
+			raw = req.Params.Arguments
+		}
+		data, err := def.invoke(ctx, raw)
+		if err != nil {
+			var protoErr *jsonrpc.Error
+			if errors.As(err, &protoErr) {
+				return nil, protoErr
+			}
+			result := &mcp.CallToolResult{}
+			result.SetError(err)
+			return result, nil
+		}
+		return &mcp.CallToolResult{
+			Content:           []mcp.Content{&mcp.TextContent{Text: string(data)}},
+			StructuredContent: json.RawMessage(data),
+		}, nil
+	})
+}
+
+// buildToolRegistry 构建注册表：design.md §4 的五个 + 2026-11-26 归档两个
+// （archive_task / unarchive_task），其后是字段/文件/图片/动态/批量工具。
+func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
+	addTypedTool(reg, "create_task", "创建一条待办任务", createTaskSchema, createTaskSchema,
 		func(in createInput) error {
 			if blankTitle(in.Title) {
 				return invalidParams("任务标题不能为空白")
@@ -258,7 +332,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(server, "list_tasks",
+	addTypedTool(reg, "list_tasks",
 		"查询任务列表：支持状态/优先级筛选、任意字段筛选（filter）、按字段排序（sort）、按字段分组（group_by）。无 filter/sort/group_by 时行为与固定排序一致（未完成在前、到期升序无到期排后、优先级降序）",
 		listTasksSchema,
 		listValidationSchema(),
@@ -271,7 +345,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			}
 			return resultToOut(result, query), nil
 		})
-	addTypedTool(server, "update_task", "部分更新任务：只修改出现的字段，未出现的字段保持原值", updateTaskSchema, updateTaskSchema,
+	addTypedTool(reg, "update_task", "部分更新任务：只修改出现的字段，未出现的字段保持原值", updateTaskSchema, updateTaskSchema,
 		func(in updateInput) error {
 			patch := in.Patch
 			if patch.Title != nil {
@@ -317,7 +391,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(server, "complete_task", "将任务标记为已完成（status=2，记录 completed_at）",
+	addTypedTool(reg, "complete_task", "将任务标记为已完成（status=2，记录 completed_at）",
 		idSchema,
 		idSchema,
 		nil,
@@ -329,7 +403,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(server, "start_task",
+	addTypedTool(reg, "start_task",
 		"将待开始任务标记为进行中（status=1）。新建任务默认待开始(0)，点开始或 agent 认领后进入进行中；已完成的任务不能直接开始",
 		idSchema,
 		idSchema,
@@ -342,7 +416,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(server, "reopen_task",
+	addTypedTool(reg, "reopen_task",
 		"撤销完成：任务回到待开始(status=0)，completed_at 置空；已归档任务一并退出归档（幂等）",
 		idSchema,
 		idSchema,
@@ -355,7 +429,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(server, "archive_task",
+	addTypedTool(reg, "archive_task",
 		"归档一条已完成的任务（归档后从常规列表隐去，进入已归档视图；幂等，重复调用不重写时间戳）",
 		idSchema,
 		idSchema,
@@ -371,7 +445,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(server, "unarchive_task",
+	addTypedTool(reg, "unarchive_task",
 		"取消归档：任务回到已完成列表（幂等）",
 		idSchema,
 		idSchema,
@@ -387,7 +461,7 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(server, "remove_task", "删除任务（物理删除，不可恢复）",
+	addTypedTool(reg, "remove_task", "删除任务（物理删除，不可恢复）",
 		idSchema,
 		idSchema,
 		nil,
@@ -400,9 +474,9 @@ func registerTools(server *mcp.Server, repo *store.TaskRepo) {
 		},
 	)
 
-	registerFieldTools(server, repo)
-	registerFileTools(server, repo)
-	registerImageTools(server, repo)
-	registerCollabTools(server, repo)
-	registerBatchTools(server, repo)
+	registerFieldTools(reg, repo)
+	registerFileTools(reg, repo)
+	registerImageTools(reg, repo)
+	registerCollabTools(reg, repo)
+	registerBatchTools(reg, repo)
 }

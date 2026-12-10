@@ -7,8 +7,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"todo-mcp/app/store"
 )
 
@@ -35,9 +33,9 @@ const getStatsSchema = `{
   "additionalProperties": false
 }`
 
-// registerCollabTools 注册任务动态与统计工具（任务 19 个工具的最后三个）。
-func registerCollabTools(server *mcp.Server, repo *store.TaskRepo) {
-	addTypedTool(server, "add_comment",
+// registerCollabTools 注册任务动态与统计工具（动态与统计工具）。
+func registerCollabTools(reg *toolRegistry, repo *store.TaskRepo) {
+	addTypedTool(reg, "add_comment",
 		"为任务追加一条动态（评论）：进度、结论、阻塞原因等；GUI 详情抽屉时间线可见",
 		addCommentSchema, addCommentSchema,
 		func(in addCommentInput) error {
@@ -64,7 +62,7 @@ func registerCollabTools(server *mcp.Server, repo *store.TaskRepo) {
 			return newCommentOut(comment), nil
 		})
 
-	addTypedTool(server, "list_comments",
+	addTypedTool(reg, "list_comments",
 		"按创建先后返回任务的全部动态（AI 进度回报与人的评论，升序）",
 		listCommentsSchema, listCommentsSchema,
 		nil,
@@ -81,7 +79,7 @@ func registerCollabTools(server *mcp.Server, repo *store.TaskRepo) {
 			return listCommentsOut{Comments: newCommentOuts(comments)}, nil
 		})
 
-	addTypedTool(server, "get_stats",
+	addTypedTool(reg, "get_stats",
 		"任务概览统计：总数/进行中/已完成/逾期/今天到期/已归档/优先级分布（未归档为总口径，与 GUI 仪表盘一致）",
 		getStatsSchema, getStatsSchema,
 		nil,

@@ -3,8 +3,6 @@ package mcp
 import (
 	"context"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"todo-mcp/app/store"
 )
 
@@ -64,8 +62,8 @@ const (
 
 // registerBatchTools 注册三个批量工具。批量语义在 MCP 层编排：不引入新 store
 // 调用形态，单条失败降级为该条 error，不打断整批（与逐条调用的净效果一致）。
-func registerBatchTools(server *mcp.Server, repo *store.TaskRepo) {
-	addTypedTool(server, "batch_create", "一次创建多条任务（1~100 条）：每条独立成败，单条失败不影响其余",
+func registerBatchTools(reg *toolRegistry, repo *store.TaskRepo) {
+	addTypedTool(reg, "batch_create", "一次创建多条任务（1~100 条）：每条独立成败，单条失败不影响其余",
 		batchCreateSchema, batchCreateSchema,
 		func(in batchCreateInput) error {
 			if len(in.Tasks) == 0 {
@@ -144,7 +142,7 @@ func registerBatchTools(server *mcp.Server, repo *store.TaskRepo) {
 			return out, nil
 		})
 
-	addTypedTool(server, "batch_update", "把同一份更新应用到多个任务（1~200 个）：每条独立成败，单条失败不影响其余",
+	addTypedTool(reg, "batch_update", "把同一份更新应用到多个任务（1~200 个）：每条独立成败，单条失败不影响其余",
 		batchUpdateSchema, batchUpdateSchema,
 		func(in batchUpdateInput) error {
 			if len(in.IDs) == 0 {
@@ -210,7 +208,7 @@ func registerBatchTools(server *mcp.Server, repo *store.TaskRepo) {
 			return out, nil
 		})
 
-	addTypedTool(server, "batch_complete", "把多个任务标记为已完成（1~200 个）：每条独立成败",
+	addTypedTool(reg, "batch_complete", "把多个任务标记为已完成（1~200 个）：每条独立成败",
 		batchIDsSchema, batchIDsSchema,
 		nil,
 		func(_ context.Context, in batchIDsInput) (batchOut, error) {
