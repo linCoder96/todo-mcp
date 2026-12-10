@@ -62,6 +62,55 @@ type idInput struct {
 	ID string `json:"id"`
 }
 
+// batchCreateInput 对应 batch_create 入参：一次建多条任务（2026-12-09 批量）。
+type batchCreateInput struct {
+	Tasks []createInput `json:"tasks"`
+}
+
+// batchUpdateInput 对应 batch_update 入参：把同一份 patch 应用到多个 id
+// （省去 AI 逐条 update_task 的往返）。patch 三态语义与 update_task 一致。
+type batchUpdateInput struct {
+	IDs   []string       `json:"ids"`
+	Patch store.TaskPatch
+}
+
+func (in *batchUpdateInput) UnmarshalJSON(data []byte) error {
+	var envelope struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return err
+	}
+	var patch store.TaskPatch
+	if err := json.Unmarshal(data, &patch); err != nil {
+		return err
+	}
+	in.IDs = envelope.IDs
+	in.Patch = patch
+	return nil
+}
+
+// batchIDsInput 对应 batch_complete / batch_remove 入参：多个 id。
+type batchIDsInput struct {
+	IDs []string `json:"ids"`
+}
+
+// batchItemOut 是批量操作里单条的结果：每条独立成败，互不影响。
+type batchItemOut struct {
+	OK    bool    `json:"ok"`
+	ID    string  `json:"id,omitempty"`
+	Task  *taskOut `json:"task,omitempty"`
+	Error string  `json:"error,omitempty"`
+}
+
+// batchOut 对应批量工具出参：succeeded/failed 计数 + 每条明细（保持入参顺序）。
+type batchOut struct {
+	Total      int            `json:"total"`
+	Succeeded  int            `json:"succeeded"`
+	Failed     int            `json:"failed"`
+	Results    []batchItemOut `json:"results"`
+}
+
 // addCommentInput 对应 add_comment 入参（2026-12-08 任务动态）；
 // author 缺省 AI，显示在 GUI 动态时间线里。
 type addCommentInput struct {

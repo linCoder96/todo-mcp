@@ -5,7 +5,7 @@
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)
 ![UI](https://img.shields.io/badge/UI-Wails%20v3%20%2B%20WebView2-4C8BF5)
-![Version](https://img.shields.io/badge/version-v0.3.0-green)
+![Version](https://img.shields.io/badge/version-v0.5.0-green)
 
 ## 它解决什么问题
 
@@ -35,7 +35,10 @@
 ### GUI（Wails v3 + 系统 WebView，Vue 3 web 前端）
 
 - **任务清单**：表格视图，列宽拖拽、行多选批量删除、行内编辑、逾期整行高亮、粘性分组头
+- **托盘常驻**：关闭窗口即隐藏到系统托盘（不退出），后台仍与 MCP 读写同一库；托盘左键切换显示/隐藏，右键菜单显示/隐藏/退出
+- **单实例防多开**：重复启动把已运行实例的主窗口唤到前台，自己退出
 - **任务动态**（v0.3.0）：详情抽屉顶部的评论时间线；AI 经 MCP 写入的进度/结论约 2 秒自动出现，可回评，行内「评 N」徽标直达抽屉
+- **到期提醒**（v0.5.0）：托盘常驻时后台定时扫进行中任务，即将到期（60 分钟内）/ 新近逾期（24 小时内）以应用内通知提醒，同一任务的同一到期时间只提醒一次
 - **即时搜索**（v0.3.0）：工具栏搜索框，随输入即过滤标题/备注，与筛选条件叠加
 - **自定义字段**：文本 / 单选 / 多选 / 数字 / 百分数 / 货币 / 进度 / 日期 8 类，弹窗内下拉选择类型；列的显示、排序（拖拽把手上移下移）、重命名、删除（二次确认）都在列设置面板完成
 - **筛选 / 排序 / 分组**：多条件 AND 筛选（≤10 条）、多键排序、按任意字段分组，偏好落库重启不丢
@@ -46,7 +49,7 @@
   以及 MCP 接入介绍（可执行文件路径与客户端配置 JSON 一键复制、接入步骤、工具一览）
 - **体验细节**：主题可在设置页选择跟随系统 / 浅色 / 深色、批量与删除操作二次确认、单实例锁 + 托盘常驻
 
-### MCP（19 个工具，服务器名 `todo`）
+### MCP（22 个工具，服务器名 `todo`）
 
 | 分组 | 工具 |
 |---|---|
@@ -54,6 +57,7 @@
 | 自定义字段（4） | `create_field` `list_fields` `update_field` `remove_field` |
 | 附件（5） | `attach_image` `remove_image` `attach_file` `attach_file_ref` `remove_file` |
 | 协作（3，v0.3.0） | `add_comment` `list_comments` `get_stats` |
+| 批量（3，v0.5.0） | `batch_create` `batch_update` `batch_complete` |
 
 支持筛选（任意字段条件 AND）、排序、分组、分页；自定义字段值按类型编码（文本=字符串、数字=数值、日期=RFC3339、单选=字符串、多选=字符串数组）。
 
@@ -111,7 +115,7 @@ go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o to
 }
 ```
 
-重启客户端后即可让 AI 调用 `todo` 的 19 个工具。**ZCode / Cursor / Windsurf / MCP Inspector 的完整配置、部署后验证（含零依赖命令行冒烟测试）见 [docs/mcp.md](docs/mcp.md)**。
+重启客户端后即可让 AI 调用 `todo` 的 22 个工具。**ZCode / Cursor / Windsurf / MCP Inspector 的完整配置、部署后验证（含零依赖命令行冒烟测试）见 [docs/mcp.md](docs/mcp.md)**。
 
 > 小技巧：给 MCP 配 `"env"` 重定向数据目录可让它操作隔离的测试库，与 GUI 的真实库互不干扰：Windows 用 `{"APPDATA": "D:\\tmp\\todo-test"}`，Linux 用 `{"XDG_CONFIG_HOME": "/tmp/todo-test"}`，macOS 用 `{"HOME": "/tmp/todo-test"}`。
 
@@ -133,7 +137,7 @@ go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o to
 ├── main.go          # 进程入口：按 --mcp 参数分发到 MCP 或 GUI（web）模式
 ├── app/
 │   ├── guiweb/      # Wails v3 壳 + store 绑定 + /attachment 路由 + 2 秒外部写同步
-│   ├── mcp/         # MCP 服务器（stdio JSON-RPC，19 个工具的 schema 与分发）
+│   ├── mcp/         # MCP 服务器（stdio JSON-RPC，22 个工具的 schema 与分发）
 │   └── store/       # SQLite 仓储层（GUI 与 MCP 共用同一套语义）
 ├── frontend/        # Vue 3 + Vite + TS web 前端（src/wailsjs 为生成的 bindings）
 │   └── src/         # App.vue / 组件 / format/query/calendar/dashboard 纯逻辑 + 单测
@@ -144,7 +148,6 @@ go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o to
 ## 说明
 
 - 三端分发，全平台 amd64+arm64 双架构：Windows（Win10+，需系统 WebView2）、macOS（12+，未签名，首启右键「打开」，需 WKWebView）、Linux（需 WebKitGTK）。
-- 托盘常驻与单实例防多开尚未移植到 web 版（roadmap），当前关闭窗口即退出。
 - 发布：推 `v*` tag 由 GitHub Actions 自动出全平台包并挂 Release（`.github/workflows/release.yml`）。
 - MCP 通信协议为 stdio 换行分隔 JSON-RPC；参数校验失败返回 `-32602`，业务失败返回 `isError=true` 的中文原因。
 - 仓库暂未附加开源许可证，默认保留所有权利。

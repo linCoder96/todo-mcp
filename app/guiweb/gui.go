@@ -1,5 +1,5 @@
 // GUI 模式装配入口：Wails v3 壳——窗口 + store 绑定 + 2 秒外部写入探测 +
-// 附件流式路由 + 原生文件拖放转发。单实例、托盘在后续里程碑补齐。
+// 附件流式路由 + 原生文件拖放转发 + 单实例防多开 + 托盘常驻。
 package guiweb
 
 import (
@@ -7,8 +7,10 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"todo-mcp/app/store"
@@ -26,6 +28,15 @@ var bootAt = time.Now()
 
 func bootLog(name string) {
 	log.Printf("BOOT %s at %dms", name, time.Since(bootAt).Milliseconds())
+}
+
+// activeWindow 返回当前主窗口（单实例二次启动唤起用）。app.Window 为 nil 安全。
+// 用原子指针避免数据竞争：Run 在 app.Run() 前写、OnSecondInstanceLaunch 回调在
+// 事件循环线程读。
+var mainWin atomic.Pointer[application.WebviewWindow]
+
+func activeWindow() *application.WebviewWindow {
+	return mainWin.Load()
 }
 
 // attachmentRouter 在静态资源前拦截 /attachment/<kind>/<taskID>/<storedName>，
@@ -86,6 +97,8 @@ func Run() {
 	repo := store.NewTaskRepo(db)
 	svc := NewTaskService(repo, bootAt)
 
+	// 单实例防多开：GUI 分支第一步。二次启动的进程把命令行交给首实例后即退出，
+	// 首实例收到通知把主窗口唤到前台（与旧 GUI 的 viva/app/singleinstance 语义同构）。
 	app := application.New(application.Options{
 		Name: "待办",
 		Icon: assets.IconPNG,
@@ -98,7 +111,16 @@ func Run() {
 				next: application.BundledAssetFileServer(embeddedAssets),
 			},
 		},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "com.todomcp.app",
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				if win := activeWindow(); win != nil {
+					win.Show()
+				}
+			},
+		},
 	})
+
 	// 写入广播：事件循环启动后由服务调用。
 	svc.notify = func() { app.Event.Emit("tasks:changed") }
 
@@ -125,7 +147,26 @@ func Run() {
 		URL:       "/",
 		// 原生文件拖放（系统路径；HTML5 drop 在 WebView2 里拿不到 path）。
 		EnableFileDrop: true,
+		// 语音输入：显式授权麦克风（不弹系统提示，webview 内 getUserMedia 直通）。
+		// 2026-12-10 spike 实测：WebView2 下 wails.localhost 是安全上下文，授权后
+		// getUserMedia 拿到真实麦克风流、webkitSpeechRecognition 可转写中文
+		//（详见 memory 语音 spike）。Linux WebKitGTK 无 SpeechRecognition，前端
+		// 按特性探测降级（无按钮），macOS WKWebView/Safari 14.1+ 支持。
+		Permissions: map[application.PermissionType]application.Permission{
+			application.PermissionMicrophone: application.PermissionAllow,
+		},
 	})
+	mainWin.Store(win)
+
+	// 关闭窗口 = 隐藏到托盘（design-viva.md §7.1）：在 WindowClosing 上挂一个
+	// hook——hook 先于内部默认关闭监听器执行，Cancel() 后默认监听器不跑，窗口
+	// 不真正关闭。仅托盘菜单「退出」调 app.Quit 真正结束进程。仅托盘常驻开启时生效。
+	if trayEnabled() {
+		win.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+			event.Cancel()
+			win.Hide()
+		})
+	}
 
 	// 拖放转发：落点 DOM 归属 + 文件路径一并广播给前端（详情抽屉的附件区
 	// 以 data-dropzone 标记目标，与旧 GUI 的 FileDrop 语义同构）。
@@ -144,8 +185,50 @@ func Run() {
 		})
 	})
 
+	// 托盘常驻：左键切换显示/隐藏，右键原生菜单三项（显示/隐藏/退出）。
+	// 关窗即隐藏到托盘，后台仍与 MCP 读写同一库——这是常驻场景的地基。
+	if trayEnabled() {
+		setupTray(app, win)
+
+		// 到期提醒（方向C1）：托盘常驻模式下后台 ticker 扫进行中任务的到期时间，
+		// 即将到期/新逾期经 app.Event.Emit 推给前端 toast 展示（web 版无平台系统
+		// 通知 API，故走应用内事件，零平台耦合）。关窗即隐藏时进程仍活，提醒照常。
+		go remindLoop(repo, remindInterval, stop, func(r reminder) {
+			app.Event.Emit("due:reminder", map[string]string{"title": r.Title, "body": r.Body})
+		})
+	}
+
 	bootLog("pre-run")
 	if err := app.Run(); err != nil {
 		log.Printf("应用退出: %v", err)
 	}
+	bootLog("run-returned")
+}
+
+// trayEnabled 决定是否开启「关窗隐藏 + 托盘常驻」。默认开（正式构建、正常双击）；
+// 设 TODOMCP_NOTRAY=1 关掉——供无头 CDP 核对与自动化测试用（关窗即退出，进程可收尾），
+// 正式构建不会设置该变量。
+func trayEnabled() bool {
+	return os.Getenv("TODOMCP_NOTRAY") == ""
+}
+
+// setupTray 建系统托盘图标 + 菜单。左键切换显隐；菜单显示/隐藏/退出。
+func setupTray(app *application.App, win *application.WebviewWindow) {
+	tray := app.SystemTray.New()
+	tray.SetIcon(assets.IconPNG)
+	tray.SetTooltip("待办")
+	tray.OnClick(func() {
+		if win.IsVisible() {
+			win.Hide()
+		} else {
+			win.Show()
+		}
+	})
+
+	menu := application.NewMenu()
+	menu.Add("显示主窗口").OnClick(func(*application.Context) { win.Show() })
+	menu.Add("隐藏主窗口").OnClick(func(*application.Context) { win.Hide() })
+	menu.AddSeparator()
+	menu.Add("退出").OnClick(func(*application.Context) { app.Quit() })
+	tray.SetMenu(menu)
 }

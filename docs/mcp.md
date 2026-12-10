@@ -148,7 +148,7 @@ ZCode 配置的几个硬规则:
 
 ### 3.1 看工具列表
 
-任一客户端里让 AI 调用 `list_tasks`,或直接看客户端的 MCP 工具面板,应看到 **19 个工具**(见第 4 节清单)。
+任一客户端里让 AI 调用 `list_tasks`,或直接看客户端的 MCP 工具面板,应看到 **22 个工具**(见第 4 节清单)。
 
 ### 3.2 MCP Inspector 预检(不依赖任何客户端)
 
@@ -156,7 +156,7 @@ ZCode 配置的几个硬规则:
 npx @modelcontextprotocol/inspector
 ```
 
-浏览器打开 Inspector 后:Transport 选 **STDIO**,Command 填 exe 完整路径,Arguments 填 `--mcp`,点 Connect。`tools/list` 应返回 19 个工具;随便 `tools/call` 一条 `create_task` 即可验证写入(注意:默认连的是真实库,测完删掉测试任务)。
+浏览器打开 Inspector 后:Transport 选 **STDIO**,Command 填 exe 完整路径,Arguments 填 `--mcp`,点 Connect。`tools/list` 应返回 22 个工具;随便 `tools/call` 一条 `create_task` 即可验证写入(注意:默认连的是真实库,测完删掉测试任务)。
 
 ### 3.3 命令行冒烟测试(零依赖)
 
@@ -183,7 +183,7 @@ npx @modelcontextprotocol/inspector
 
 ---
 
-## 4. 工具清单(19 个)
+## 4. 工具清单(22 个)
 
 ### 任务(7 个)
 
@@ -229,6 +229,16 @@ npx @modelcontextprotocol/inspector
 | `get_stats` | 任务概览统计(无参数):`total`/`active`/`completed`/`overdue`/`due_today`/`archived`/`by_priority`(none/low/medium/high);未归档为总口径,与 GUI 仪表盘一致 |
 
 典型回路:worker 领到任务后干一段就 `add_comment` 汇报一次进度,卡住时写明原因(人会在抽屉时间线里看到);收尾前 `get_stats` 看逾期/今天到期,决定下一步先做哪条。
+
+### 批量(3 个,v0.5.0)
+
+| 工具 | 用途 |
+|---|---|
+| `batch_create` | 一次创建多条任务(1~100 条):`tasks` 数组,每项同 `create_task` 入参。**每条独立成败**,结果按入参顺序逐条回显 `ok`/`id`/`task` 或 `error` |
+| `batch_update` | 把同一份更新应用到多个任务(1~200 个):`ids` 数组 + 同 `update_task` 的字段。每条独立成败 |
+| `batch_complete` | 把多个任务标记为已完成(1~200 个):`ids` 数组。每条独立成败 |
+
+批量工具省去 AI 逐条调用的往返。批量**语义在 MCP 层编排**(循环调用既有 store 方法),不新增 store 行为;单条失败降级为该条 `error`、不打断整批。批量建任务时,物理顺序与 `tasks` 数组顺序一致。
 
 ---
 
