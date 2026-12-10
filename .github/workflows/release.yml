@@ -89,7 +89,50 @@ jobs:
             tar -czf "dist/todo-mcp-${VERSION}-${{ matrix.target }}-${{ matrix.arch }}.tar.gz" -C dist "${BIN}" README.md docs/mcp.md 2>/dev/null || \
             tar -czf "dist/todo-mcp-${VERSION}-${{ matrix.target }}-${{ matrix.arch }}.tar.gz" -C dist "${BIN}"
           fi
-          rm -f "dist/${BIN}"
+          # 安装器步骤需要可执行文件留在 dist 里，打完再删。
+          if [ "${{ matrix.target }}" = "windows" ]; then
+            mv "dist/${BIN}" "todo-mcp.exe"
+          else
+            mv "dist/${BIN}" "todo-mcp"
+          fi
+
+      # Windows 安装器：NSIS（ubuntu 上装 nsis 包即可打，产物是 setup.exe）。
+      - name: 打包 Windows 安装器（NSIS）
+        continue-on-error: true
+        if: matrix.target == 'windows'
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y nsis
+          makensis -DVERSION="${VERSION}" -DARCH="${{ matrix.arch }}" \
+            -DSOURCE="todo-mcp.exe" installer/todo-mcp.nsi
+          mv "todo-mcp-${VERSION}-windows-${{ matrix.arch }}-setup.exe" dist/
+          rm -f todo-mcp.exe
+
+      # Linux 安装包：dpkg-deb 打 .deb。
+      - name: 打包 Linux 安装包（deb）
+        continue-on-error: true
+        if: matrix.target == 'linux'
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          chmod +x installer/build-deb.sh
+          ./installer/build-deb.sh "${VERSION}" "${{ matrix.arch }}" todo-mcp
+          rm -f todo-mcp
+
+      # macOS 安装包：手工 .app bundle + hdiutil 打 .dmg。
+      - name: 打包 macOS 安装包（dmg）
+        continue-on-error: true
+        if: matrix.target == 'darwin'
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          chmod +x installer/build-dmg.sh
+          ./installer/build-dmg.sh "${VERSION}" "${{ matrix.arch }}" todo-mcp
+          rm -f todo-mcp
 
       - name: 收集产物
         uses: actions/upload-artifact@v4
@@ -98,6 +141,9 @@ jobs:
           path: |
             dist/*.zip
             dist/*.tar.gz
+            dist/*.exe
+            dist/*.deb
+            dist/*.dmg
           if-no-files-found: error
 
   release:
@@ -115,6 +161,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # 补发（重推同一 tag）时 Release 已存在：先删旧 Release 及其资产，
+          # 再用本次产物重建。tag 本身保留（gh release delete 默认不动 tag）。
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} 已存在，删除后重建"
+            gh release delete "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --yes
+          fi
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "todo-mcp ${GITHUB_REF_NAME}" \
