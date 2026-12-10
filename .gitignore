@@ -19,3 +19,7 @@ frontend/node_modules/
 
 # Stitch 设计提取产物（本地参考，不入库）
 .stitch/
+
+# 本地技能与历史设计文档（不入库）
+.claude/skills/building-with-viva/
+.docs/
