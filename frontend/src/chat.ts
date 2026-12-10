@@ -1,0 +1,216 @@
+// AI 聊天状态（detail.ts 同款模块级单例）：会话列表、当前会话、消息、
+// 流式缓冲与发送动作。流式增量来自 Go 侧 ai:delta 事件（initChat 注册监听，
+// main.ts 在 wails 环境调用一次）。
+import { ref } from "vue";
+import { Events } from "@wailsio/runtime";
+import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
+import { toast } from "./state";
+import { appendDelta, deriveTitle, mergeWireMessages } from "./chat-logic";
+import type { ChatMessage, ChatSession } from "./chat-logic";
+
+export const chatOpen = ref(false);
+export const chatSessions = ref<ChatSession[]>([]);
+export const chatSessionId = ref("");
+export const chatMessages = ref<ChatMessage[]>([]); // 当前会话持久化消息
+export const chatLoading = ref(false); // 消息/会话加载中
+export const chatSending = ref(false); // 发送请求在途
+export const chatStreaming = ref(false); // 有生成回合在进行（全局）
+export const chatStreamingSession = ref(""); // 正在生成的会话 id
+export const chatStreamingText = ref(""); // 当前会话的流式缓冲（跨会话切换时各自独立渲染）
+export const chatReady = ref<boolean | null>(null); // 模型配置是否齐备（null=未知）
+
+// 各会话独立的流式缓冲：切换会话时保留另一会话的进行中文本。
+const streamBuffers = new Map<string, string>();
+
+// 视图消息 = 持久化消息 + 当前会话的流式占位。
+export function chatViewMessages(): ChatMessage[] {
+    return mergeWireMessages(chatMessages.value, streamBuffers.get(chatSessionId.value) ?? "");
+}
+
+export function isStreamingHere(): boolean {
+    return chatStreaming.value && chatStreamingSession.value === chatSessionId.value;
+}
+
+let inited = false;
+
+// initChat 注册流式事件监听（仅 wails 环境调用一次）。
+export function initChat() {
+    if (inited) return;
+    inited = true;
+    Events.On("ai:delta", (ev: { data?: { sessionId?: string; text?: string } }) => {
+        const data = ev?.data;
+        const sid = String(data?.sessionId ?? "");
+        if (!sid) return;
+        streamBuffers.set(sid, appendDelta(streamBuffers.get(sid) ?? "", String(data?.text ?? "")));
+        if (sid === chatSessionId.value) chatStreamingText.value = streamBuffers.get(sid)!;
+    });
+    Events.On("ai:done", (ev: { data?: { sessionId?: string; cancelled?: boolean; message?: ChatMessage } }) => {
+        const sid = String(ev?.data?.sessionId ?? "");
+        streamBuffers.delete(sid);
+        if (sid === chatSessionId.value) chatStreamingText.value = "";
+        chatStreaming.value = false;
+        chatStreamingSession.value = "";
+        if (ev?.data?.cancelled) return; // 取消：不落 assistant 消息，无需刷新
+        void reloadMessages(sid);
+        void refreshSessionOrder();
+    });
+    Events.On("ai:error", (ev: { data?: { sessionId?: string; error?: string } }) => {
+        const sid = String(ev?.data?.sessionId ?? "");
+        streamBuffers.delete(sid);
+        if (sid === chatSessionId.value) chatStreamingText.value = "";
+        chatStreaming.value = false;
+        chatStreamingSession.value = "";
+        toast(`AI 回复出错：${ev?.data?.error ?? "未知错误"}`, "error");
+    });
+}
+
+// reloadMessages 重新拉取会话消息（ai:done 后对齐持久化真相）。
+async function reloadMessages(sessionID: string) {
+    if (sessionID !== chatSessionId.value) return;
+    chatLoading.value = true;
+    try {
+        const list = await api.AIMessages(sessionID);
+        if (sessionID !== chatSessionId.value) return; // 期间切走了会话
+        chatMessages.value = (list ?? []) as unknown as ChatMessage[];
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        chatLoading.value = false;
+    }
+}
+
+// refreshSessionOrder 重拉会话列表（生成完的会话按 updated_at 顶到最前）。
+async function refreshSessionOrder() {
+    try {
+        const list = await api.AISessions();
+        chatSessions.value = (list ?? []) as unknown as ChatSession[];
+    } catch {
+        // 列表刷新失败不打扰（下次操作会再拉）
+    }
+}
+
+async function loadConfig() {
+    try {
+        const cfg = await api.AIConfig();
+        chatReady.value = !!cfg && !!cfg.Protocol && !!cfg.Model && (cfg.Protocol === "openai" || !!cfg.APIKey);
+    } catch {
+        chatReady.value = false;
+    }
+}
+
+// openChat 打开面板：拉会话列表与配置；无任何会话时建一个「新会话」。
+export async function openChat() {
+    chatOpen.value = true;
+    void loadConfig();
+    try {
+        const list = await api.AISessions();
+        chatSessions.value = (list ?? []) as unknown as ChatSession[];
+        if (chatSessions.value.length === 0) {
+            await newSession();
+        } else if (!chatSessions.value.some((s) => s.ID === chatSessionId.value)) {
+            await selectSession(chatSessions.value[0].ID);
+        }
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
+export function closeChat() {
+    chatOpen.value = false;
+}
+
+// selectSession 切换会话：拉消息、把流式缓冲指到该会话。
+export async function selectSession(id: string) {
+    if (id === chatSessionId.value) return;
+    chatSessionId.value = id;
+    chatMessages.value = [];
+    chatStreamingText.value = streamBuffers.get(id) ?? "";
+    await reloadMessages(id);
+}
+
+// newSession 新建并切入（当前会话为空且无流式时复用，避免堆积空会话）。
+export async function newSession() {
+    const current = chatMessages.value;
+    if (!chatStreaming.value && chatSessionId.value && current.length === 0) {
+        return; // 已在空会话里，不再新建
+    }
+    try {
+        const created = await api.AINewSession("");
+        const s = created as unknown as ChatSession | null;
+        if (!s) return;
+        chatSessions.value = [s, ...chatSessions.value];
+        await selectSession(s.ID);
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
+// send 发送一条消息：落库 + 启动生成（流式回包走事件）。
+export async function send(text: string): Promise<boolean> {
+    const content = text.trim();
+    if (!content || chatSending.value) return false;
+    if (!chatSessionId.value) {
+        await newSession();
+        if (!chatSessionId.value) return false;
+    }
+    chatSending.value = true;
+    try {
+        const msg = await api.AISend(chatSessionId.value, content);
+        chatMessages.value = [...chatMessages.value, msg as unknown as ChatMessage];
+        chatStreaming.value = true;
+        chatStreamingSession.value = chatSessionId.value;
+        chatStreamingText.value = "";
+        // 首条消息自动命名（「新会话」且只有这一条时）
+        const session = chatSessions.value.find((s) => s.ID === chatSessionId.value);
+        if (session && session.Title === "新会话" && chatMessages.value.length === 1) {
+            const title = deriveTitle(content);
+            session.Title = title;
+            void api.AIRenameSession(session.ID, title).catch(() => { /* 命名失败不打扰 */ });
+        }
+        return true;
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+        return false;
+    } finally {
+        chatSending.value = false;
+    }
+}
+
+// cancel 取消当前生成。
+export function cancelChat() {
+    void api.AICancel().catch(() => { /* 引擎侧事件负责收尾 */ });
+}
+
+// renameSession 重命名（列表与当前选中同步）。
+export async function renameSession(id: string, title: string) {
+    const clean = title.trim();
+    if (!clean) return;
+    try {
+        await api.AIRenameSession(id, clean);
+        const session = chatSessions.value.find((s) => s.ID === id);
+        if (session) session.Title = clean;
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
+// deleteSession 删除会话（确认框由组件层发起）；删的是当前会话时切走。
+export async function deleteSession(id: string) {
+    try {
+        await api.AIDeleteSession(id);
+        streamBuffers.delete(id);
+        chatSessions.value = chatSessions.value.filter((s) => s.ID !== id);
+        if (chatSessionId.value === id) {
+            chatSessionId.value = "";
+            chatMessages.value = [];
+            chatStreamingText.value = "";
+            if (chatSessions.value.length > 0) {
+                await selectSession(chatSessions.value[0].ID);
+            } else {
+                await newSession();
+            }
+        }
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}

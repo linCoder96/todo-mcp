@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 设置页：主题（跟随系统/浅色/深色，写 ViewPrefs.ThemeMode 持久化）+
-// MCP 接入介绍（19 工具、--mcp stdio 双模式、AI 协作回路）。
+// AI 模型接入（协议/base_url/key/model/人设，写 ai_config 单行表）+
+// 移动端扫码 + MCP 接入介绍（24 工具、--mcp stdio 双模式、AI 协作回路）。
 // 主题以 data-theme 覆盖 CSS 变量；"system" 移除覆盖、由 prefers-color-scheme 决定。
 import { computed, onMounted, ref } from "vue";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
@@ -54,7 +55,98 @@ onMounted(async () => {
     } catch {
         // 服务未启动等异常：卡片显示不可用提示
     }
+    // AI 模型配置回显（未配置保持表单默认）
+    await loadAIConfig();
 });
+
+// ---------- AI 模型接入卡片（ai_config 单行表；wire 字段名 = Go 字段名）----------
+
+type AIProtocol = "openai" | "anthropic" | "gemini";
+const AI_PROTOCOLS: { value: AIProtocol; label: string; hint: string; placeholder: string }[] = [
+    {
+        value: "openai", label: "OpenAI 兼容", hint: "DeepSeek / 通义 / Kimi / OpenAI，以及 Ollama、LM Studio 等本地推理（key 可空）",
+        placeholder: "留空用 https://api.openai.com/v1；DeepSeek 填 https://api.deepseek.com；本地 Ollama 填 http://localhost:11434/v1",
+    },
+    {
+        value: "anthropic", label: "Anthropic", hint: "Claude 系列（api.anthropic.com）",
+        placeholder: "留空用 https://api.anthropic.com",
+    },
+    {
+        value: "gemini", label: "Gemini", hint: "Google AI（generativelanguage.googleapis.com）",
+        placeholder: "留空用 https://generativelanguage.googleapis.com",
+    },
+];
+const aiProtocolMeta = computed(() => AI_PROTOCOLS.find((p) => p.value === aiForm.value.protocol) ?? AI_PROTOCOLS[0]);
+
+const aiForm = ref({ protocol: "openai" as AIProtocol, base_url: "", api_key: "", model: "", persona: "" });
+const aiSaving = ref(false);
+const aiTesting = ref(false);
+const aiKeyVisible = ref(false);
+const aiTestReply = ref("");
+
+// aiWire 表单 → Go store.AIConfig wire 形状（PascalCase，无 json tag）。
+function aiWire() {
+    return {
+        Protocol: aiForm.value.protocol,
+        BaseURL: aiForm.value.base_url.trim(),
+        APIKey: aiForm.value.api_key.trim(),
+        Model: aiForm.value.model.trim(),
+        Persona: aiForm.value.persona,
+        ParamsJSON: "{}",
+    };
+}
+
+async function loadAIConfig() {
+    try {
+        const cfg = await api.AIConfig();
+        if (!cfg) return;
+        aiForm.value = {
+            protocol: (cfg.Protocol as AIProtocol) || "openai",
+            base_url: cfg.BaseURL ?? "",
+            api_key: cfg.APIKey ?? "",
+            model: cfg.Model ?? "",
+            persona: cfg.Persona ?? "",
+        };
+    } catch {
+        // 读不到按未配置处理（首次使用是常态）
+    }
+}
+
+async function saveAI(): Promise<boolean> {
+    if (!aiForm.value.model.trim()) {
+        toast("请填写模型名（如 deepseek-chat / claude-sonnet-4-5 / gemini-2.0-flash）", "error");
+        return false;
+    }
+    aiSaving.value = true;
+    try {
+        await api.AISaveConfig(aiWire() as never);
+        toast("AI 模型配置已保存", "ok");
+        return true;
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+        return false;
+    } finally {
+        aiSaving.value = false;
+    }
+}
+
+// 测试连接：用当前表单（含未保存的草稿）发一次最小请求。
+async function testAI() {
+    if (!aiForm.value.model.trim()) {
+        toast("请先填写模型名", "error");
+        return;
+    }
+    aiTesting.value = true;
+    aiTestReply.value = "";
+    try {
+        const reply = await api.AITestConfig(aiWire() as never);
+        aiTestReply.value = reply || "（无内容）";
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        aiTesting.value = false;
+    }
+}
 
 // ---------- 移动端扫码访问卡片 ----------
 const mobileUrl = ref("");
@@ -153,6 +245,61 @@ async function copyConfig() {
                     <span class="theme-name">{{ m.label }}</span>
                     <span class="theme-hint">{{ m.hint }}</span>
                 </button>
+            </div>
+        </section>
+
+        <section class="card">
+            <h3 class="section-title">AI 模型</h3>
+            <p class="section-hint">配置后可在左侧「✦ AI 助手」面板直接对话操作待办；密钥只保存在本机数据库。</p>
+
+            <div class="theme-seg ai-seg" role="radiogroup" aria-label="AI 协议">
+                <button
+                    v-for="p in AI_PROTOCOLS"
+                    :key="p.value"
+                    class="theme-seg-item ai-seg-item"
+                    :class="{ active: aiForm.protocol === p.value }"
+                    role="radio"
+                    :aria-checked="aiForm.protocol === p.value"
+                    :title="p.hint"
+                    @click="aiForm.protocol = p.value"
+                >{{ p.label }}</button>
+            </div>
+            <p class="section-hint ai-proto-hint">{{ aiProtocolMeta.hint }}</p>
+
+            <div class="ai-form">
+                <label class="ai-field">
+                    <span class="ai-label">端点地址</span>
+                    <input v-model="aiForm.base_url" type="text" :placeholder="aiProtocolMeta.placeholder" spellcheck="false" />
+                </label>
+                <label class="ai-field">
+                    <span class="ai-label">API Key</span>
+                    <span class="ai-key-row">
+                        <input
+                            v-model="aiForm.api_key"
+                            :type="aiKeyVisible ? 'text' : 'password'"
+                            placeholder="sk-…（本地推理可留空）"
+                            spellcheck="false"
+                            autocomplete="off"
+                        />
+                        <button class="small ghost ai-key-toggle" type="button" @click="aiKeyVisible = !aiKeyVisible">
+                            {{ aiKeyVisible ? "隐藏" : "显示" }}
+                        </button>
+                    </span>
+                </label>
+                <label class="ai-field">
+                    <span class="ai-label">模型名</span>
+                    <input v-model="aiForm.model" type="text" placeholder="如 deepseek-chat / claude-sonnet-4-5 / gemini-2.0-flash" spellcheck="false" />
+                </label>
+                <label class="ai-field">
+                    <span class="ai-label">助手人设（可选）</span>
+                    <textarea v-model="aiForm.persona" rows="4" placeholder="留空用内置助手。写你希望它扮演的角色与风格，例如：你是我的项目协调员，说话直接，汇报只给结论和风险。"></textarea>
+                </label>
+            </div>
+
+            <div class="ai-actions">
+                <button class="primary small" :disabled="aiSaving" @click="saveAI">{{ aiSaving ? "保存中…" : "保存" }}</button>
+                <button class="small" :disabled="aiTesting" @click="testAI">{{ aiTesting ? "连接中…" : "测试连接" }}</button>
+                <span v-if="aiTestReply" class="ai-test-reply">模型回复：{{ aiTestReply }}</span>
             </div>
         </section>
 
@@ -388,6 +535,23 @@ async function copyConfig() {
 .mobile-regen .copy-btn { flex-shrink: 0; }
 .mobile-regen .copy-btn:disabled { opacity: 0.5; cursor: default; }
 .mobile-regen-hint { flex: 1; font-size: 11.5px; color: var(--faint); margin: 2px 0 0; line-height: 1.55; }
+
+/* AI 模型卡片：协议分段（复用 theme-seg）+ 紧凑表单 + 动作行 */
+.ai-seg { margin-bottom: 8px; }
+.ai-seg-item { min-width: 108px; padding: 6px 12px; font-size: 12.5px; font-weight: 600; }
+.ai-proto-hint { margin-top: -2px; }
+.ai-form { display: flex; flex-direction: column; gap: 9px; margin-top: 4px; }
+.ai-field { display: flex; flex-direction: column; gap: 4px; }
+.ai-label { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.ai-field input, .ai-field textarea {
+    width: 100%;
+    font-size: 12.5px;
+}
+.ai-key-row { display: flex; gap: 6px; align-items: stretch; }
+.ai-key-row input { flex: 1; min-width: 0; }
+.ai-key-toggle { flex-shrink: 0; align-self: stretch; }
+.ai-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.ai-test-reply { font-size: 12px; color: var(--ok); word-break: break-all; }
 
 @media (prefers-reduced-motion: reduce) {
     .theme-seg-item { transition: none; }

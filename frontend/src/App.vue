@@ -13,8 +13,10 @@ import DashboardView from "./components/DashboardView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import EditDialog from "./components/EditDialog.vue";
 import DetailDrawer from "./components/DetailDrawer.vue";
+import ChatPanel from "./components/ChatPanel.vue";
 import { loading, result, state, flatTasks, setSearch, clearSelection, selection, stageAttachments, attachToTask, toast, type StagedAttach } from "./state";
 import { detailTaskId } from "./detail";
+import { chatOpen, openChat, closeChat } from "./chat";
 import { confirmState } from "./confirm";
 import { classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "./clipboard";
 
@@ -22,9 +24,14 @@ import { classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "./clipboard";
 const sections = ["任务清单", "日历", "仪表盘", "设置"] as const;
 const activeSection = ref<(typeof sections)[number]>("任务清单");
 
-// Esc：确认框开着时归它自己管；否则取消行选择（批量条提示的口径）。
+// Esc：确认框开着时归它自己管；AI 面板开着先关面板；否则取消行选择。
 function onKeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" && !confirmState.value) clearSelection();
+    if (e.key !== "Escape" || confirmState.value) return;
+    if (chatOpen.value) {
+        closeChat();
+        return;
+    }
+    clearSelection();
 }
 
 // ---------- 全局粘贴（2026-12-10 图片/文件，旧 GUI paste.go 的 web 版三入口） ----------
@@ -106,6 +113,9 @@ const footerText = computed(() => {
                 :class="{ active: activeSection === sec }"
                 @click="activeSection = sec"
             >{{ sec }}</button>
+            <button class="nav-btn ai-btn" :class="{ active: chatOpen }" title="AI 助手（对话操作待办）" @click="chatOpen ? closeChat() : openChat()">
+                ✦ AI 助手
+            </button>
         </nav>
         <div v-if="activeSection === '任务清单'" class="main-panel">
         <header class="topbar">
@@ -148,6 +158,7 @@ const footerText = computed(() => {
         <DashboardView v-else-if="activeSection === '仪表盘'" class="main-panel" />
         <SettingsView v-else class="main-panel" />
         <DetailDrawer />
+        <ChatPanel />
         <EditDialog />
         <Toasts />
         <ConfirmModal />
@@ -316,6 +327,18 @@ body {
     border-radius: 999px;
     background: var(--primary);
 }
+/* AI 助手入口：与导航同列但视觉上稍微跳出来（主色描边，激活时填充） */
+.nav-btn.ai-btn {
+    margin-top: auto;
+    border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+    color: var(--primary);
+    font-weight: 600;
+}
+.nav-btn.ai-btn.active {
+    background: var(--primary);
+    color: var(--primary-text);
+}
+.nav-btn.ai-btn.active::before { display: none; }
 .main-panel { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 button {
     font: inherit;

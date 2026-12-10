@@ -2,6 +2,7 @@ import { createApp } from "vue";
 import App from "./App.vue";
 import { init, toast } from "./state";
 import { detailTaskId, attachImagePaths, attachFilePaths } from "./detail";
+import { initChat } from "./chat";
 import { Events } from "@wailsio/runtime";
 
 // 前端异常全量上报到 Go 侧 stderr（TaskService.Log），web 壳排障通道。
@@ -15,6 +16,7 @@ window.addEventListener("unhandledrejection", (e) => api.Log(`rejection: ${Strin
 const inWails = location.hostname === "wails.localhost";
 if (inWails) {
     init().catch((err) => toast(`启动失败: ${err}`));
+    initChat(); // AI 流式事件回路（ai:delta / ai:done / ai:error）
 
     // 原生文件拖放：Go 侧 WindowFilesDropped → DOM 落点识别 → 附加到当前任务。
     // 图片/文件按扩展名分流；落点不在详情抽屉时忽略（不误挂到别的任务）。
