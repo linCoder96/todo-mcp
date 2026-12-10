@@ -1,16 +1,19 @@
 <script setup lang="ts">
-// AI 聊天侧板（M2 纯对话链路）：右侧抽屉（非模态，边看任务边对话），
-// 会话切换/新建/重命名/删除、流式渲染（ai:delta 事件缓冲 + 打字光标）、
-// Markdown 回复（marked + DOMPurify 消毒）。M3 将叠加工具调用卡片。
+// AI 聊天侧板（M2 对话 + M3 工具调用卡片）：右侧抽屉（非模态，边看任务边
+// 对话），会话切换/新建/重命名/删除、流式打字光标、Markdown 回复（marked +
+// DOMPurify 消毒）、工具调用卡片（持久化消息可展开，ai:tool 事件的 live 卡
+// 只负责「执行中」即时反馈）。
 import { computed, nextTick, ref, watch } from "vue";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import {
-    chatOpen, chatSessions, chatSessionId, chatLoading, chatSending,
-    chatStreaming, chatStreamingText, chatReady, chatViewMessages,
+    chatOpen, chatSessions, chatSessionId, chatMessages, chatLoading, chatSending,
+    chatStreaming, chatStreamingText, chatReady, chatViewMessages, chatToolRuns,
     isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
     renameSession, deleteSession,
 } from "../chat";
+import { STREAMING_ID, toolCallNames } from "../chat-logic";
+import type { ChatMessage } from "../chat-logic";
 import { confirmAction } from "../confirm";
 
 // Markdown 渲染：marked 解析 + DOMPurify 消毒（模型输出不可信），链接统一
@@ -29,11 +32,29 @@ function renderMD(text: string): string {
 const view = computed(() => chatViewMessages());
 const currentSession = computed(() => chatSessions.value.find((s) => s.ID === chatSessionId.value) ?? null);
 
+// live 工具卡片：ai:tool 事件里还没落库成消息的那部分（避免与持久化卡片重复）。
+const liveTools = computed(() =>
+    Object.values(chatToolRuns.value).filter((r) => !chatMessages.value.some((m) => m.ToolCallID === r.callId)),
+);
+
+// 工具结果展开集合（默认收起；点卡片切换）。
+const expandedTools = ref(new Set<string>());
+function toggleTool(id: string | undefined) {
+    if (!id) return;
+    const next = new Set(expandedTools.value);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    expandedTools.value = next;
+}
+function isToolFailed(m: ChatMessage): boolean {
+    return !!m.Content && m.Content.startsWith("工具执行失败");
+}
+
 // 自动滚动到底部：新消息或流式增量时（用户手动上滚时不打扰——简化处理：
 // 仅当本来就贴近底部时跟随）。
 const bodyEl = ref<HTMLElement | null>(null);
 watch(
-    () => [view.value.length, chatStreamingText.value],
+    () => [view.value.length, chatStreamingText.value, Object.keys(chatToolRuns.value).length],
     () => {
         void nextTick(() => {
             const el = bodyEl.value;
@@ -123,11 +144,26 @@ function onSessionChange(e: Event) {
             <div v-for="m in view" :key="m.ID" class="msg" :class="m.Role">
                 <div v-if="m.Role === 'user'" class="bubble user-bubble">{{ m.Content }}</div>
                 <div v-else-if="m.Role === 'assistant'" class="bubble assistant-bubble">
-                    <div class="md" v-html="renderMD(m.Content)"></div>
-                    <span v-if="m.ID === '__streaming__'" class="cursor">▌</span>
+                    <div v-if="toolCallNames(m.ToolCallsJSON).length" class="tool-announce">
+                        ⚙ 调用 {{ toolCallNames(m.ToolCallsJSON).join("、") }}
+                    </div>
+                    <div v-if="m.Content" class="md" v-html="renderMD(m.Content)"></div>
+                    <span v-if="m.ID === STREAMING_ID" class="cursor">▌</span>
                 </div>
-                <!-- tool 消息（M3 工具卡片）暂以低调样式占位 -->
-                <div v-else class="tool-line">⚙ {{ m.ToolName }} 执行完成</div>
+                <div v-else class="tool-block">
+                    <button class="tool-card" :class="{ failed: isToolFailed(m) }" @click="toggleTool(m.ToolCallID)">
+                        <span>⚙ {{ m.ToolName }} · {{ isToolFailed(m) ? "失败" : "完成" }}</span>
+                        <span class="chev">{{ expandedTools.has(m.ToolCallID ?? "") ? "▾" : "▸" }}</span>
+                    </button>
+                    <pre v-if="m.ToolCallID && expandedTools.has(m.ToolCallID)" class="tool-detail">{{ m.Content }}</pre>
+                </div>
+            </div>
+            <!-- 进行中的工具调用（ai:tool 事件；落库后转持久化卡片） -->
+            <div v-for="run in liveTools" :key="run.callId" class="msg assistant">
+                <div class="tool-card live" :class="{ failed: run.phase === 'end' && !run.ok }">
+                    <span>⚙ {{ run.name }} · {{ run.phase === "start" ? "执行中…" : run.ok ? "完成" : "失败" }}</span>
+                    <span v-if="run.elapsedMs != null" class="tool-ms">{{ run.elapsedMs }}ms</span>
+                </div>
             </div>
             <p v-if="chatLoading && view.length === 0" class="chat-empty">加载中…</p>
         </div>
@@ -185,6 +221,31 @@ function onSessionChange(e: Event) {
 @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
 
 .tool-line { font-size: 11px; color: var(--muted); background: var(--hover); border: 1px dashed var(--border); border-radius: 8px; padding: 4px 8px; }
+
+/* 工具调用卡片（M3）：收起的 pill，点开看结果原文；失败红色调 */
+.tool-block { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 92%; }
+.tool-card {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 11.5px; color: var(--muted);
+    background: var(--hover); border: 1px solid var(--border);
+    border-radius: 999px; padding: 3px 10px;
+    cursor: pointer; text-align: left;
+}
+.tool-card:hover { color: var(--text); border-color: color-mix(in srgb, var(--primary) 35%, transparent); }
+.tool-card.failed { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.tool-card.live { cursor: default; color: var(--primary); border-color: color-mix(in srgb, var(--primary) 35%, transparent); }
+.chev { font-size: 10px; }
+.tool-ms { font-variant-numeric: tabular-nums; font-size: 10.5px; }
+.tool-detail {
+    width: 100%; max-height: 220px; overflow: auto;
+    margin: 0; padding: 8px 10px;
+    background: color-mix(in srgb, var(--card) 70%, transparent);
+    border: 1px solid var(--border); border-radius: 8px;
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+    color: var(--muted);
+}
+.tool-announce { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
 
 /* Markdown 内容排版（助手回复） */
 .md :first-child { margin-top: 0; }

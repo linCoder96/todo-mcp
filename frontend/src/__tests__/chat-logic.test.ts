@@ -1,6 +1,6 @@
 // chat-logic 纯函数测试（nlparse.test.ts 同款纪律：零 IO、确定性）。
 import { describe, expect, it } from "vitest";
-import { appendDelta, deriveTitle, mergeWireMessages, STREAMING_ID } from "../chat-logic";
+import { appendDelta, deriveTitle, mergeWireMessages, STREAMING_ID, toolCallNames } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
 
 describe("appendDelta", () => {
@@ -28,6 +28,22 @@ describe("deriveTitle", () => {
     it("空白回落新会话", () => {
         expect(deriveTitle("   ")).toBe("新会话");
         expect(deriveTitle("")).toBe("新会话");
+    });
+});
+
+describe("toolCallNames", () => {
+    it("解出调用名单", () => {
+        const json = JSON.stringify([
+            { id: "c1", name: "list_tasks", arguments: "{}" },
+            { id: "c2", name: "complete_task", arguments: '{"id":"t1"}' },
+        ]);
+        expect(toolCallNames(json)).toEqual(["list_tasks", "complete_task"]);
+    });
+    it("空/非法输入返回空数组", () => {
+        expect(toolCallNames("")).toEqual([]);
+        expect(toolCallNames(undefined)).toEqual([]);
+        expect(toolCallNames("{bad")).toEqual([]);
+        expect(toolCallNames('{"not":"array"}')).toEqual([]);
     });
 });
 

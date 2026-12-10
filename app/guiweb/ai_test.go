@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"todo-mcp/app/ai"
 	"todo-mcp/app/store"
 )
 
@@ -253,7 +254,7 @@ func TestAIDeleteSessionCancelsGeneration(t *testing.T) {
 }
 
 // 序列化形状自检：事件 payload 的 assistant 消息字段名与 bindings wire 一致
-//（wire = Go 字段名，无 json tag——与 store.Task 直绑同口径）。
+// （wire = Go 字段名，无 json tag——与 store.Task 直绑同口径）。
 func TestAIMessageWireShape(t *testing.T) {
 	m := &store.AIMessage{ID: "1", SessionID: "s", Role: "assistant", Content: "hi", CreatedAt: 1}
 	data, err := json.Marshal(m)
@@ -264,5 +265,266 @@ func TestAIMessageWireShape(t *testing.T) {
 		if !strings.Contains(string(data), key) {
 			t.Fatalf("wire 缺字段 %s: %s", key, data)
 		}
+	}
+}
+
+// ---------- M3 agent 工具循环 ----------
+
+func TestAIFormatContext(t *testing.T) {
+	stats := &store.TaskStats{
+		Total: 32, Active: 18, Completed: 14,
+		Overdue: 3, DueToday: 5, ByPriority: [4]int{2, 6, 7, 3},
+	}
+	out := aiFormatContext(stats, nil)
+	for _, want := range []string{"32", "18", "今日到期 5", "已逾期 3", "高优先级 3", "已完成 14"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("概览缺 %q: %s", want, out)
+		}
+	}
+
+	fields := []*store.Field{{Name: "紧急度", Type: "number"}}
+	out2 := aiFormatContext(stats, fields)
+	if !strings.Contains(out2, "紧急度(number)") {
+		t.Fatalf("字段清单格式不对: %s", out2)
+	}
+	if aiFormatContext(nil, nil) != "" {
+		t.Fatalf("nil stats 应返回空串")
+	}
+}
+
+func TestAITrimMessages(t *testing.T) {
+	mk := func(role string) ai.Message { return ai.Message{Role: role, Content: "x"} }
+	// 预算内原样返回
+	small := []ai.Message{mk(ai.RoleUser), mk(ai.RoleAssistant)}
+	if got := aiTrimMessages(small); len(got) != 2 {
+		t.Fatalf("预算内不应裁剪: %d", len(got))
+	}
+
+	// 超预算：保留最近 N 条
+	var long []ai.Message
+	for i := 0; i < aiContextMaxMessages+10; i++ {
+		role := ai.RoleUser
+		if i%2 == 1 {
+			role = ai.RoleAssistant
+		}
+		long = append(long, mk(role))
+	}
+	got := aiTrimMessages(long)
+	if len(got) != aiContextMaxMessages {
+		t.Fatalf("裁剪后应为 %d 条: %d", aiContextMaxMessages, len(got))
+	}
+	if got[0].Content != long[10].Content {
+		t.Fatalf("应从最旧开始丢（首条应原第 11 条）")
+	}
+
+	// 裁完首条恰是孤儿 tool：继续丢到非 tool 开头
+	var orphaned []ai.Message
+	for i := 0; i < aiContextMaxMessages; i++ {
+		orphaned = append(orphaned, mk(ai.RoleUser))
+	}
+	orphaned = append(orphaned, mk(ai.RoleAssistant), mk(ai.RoleTool))
+	got2 := aiTrimMessages(orphaned)
+	if got2[0].Role == ai.RoleTool {
+		t.Fatalf("首条不能是孤儿 tool: %+v", got2[0])
+	}
+	if len(got2) != aiContextMaxMessages {
+		t.Fatalf("丢掉孤儿 tool 后长度应仍为预算: %d", len(got2))
+	}
+}
+
+// scriptedOpenAI 按轮次回放：responders[i] 收到第 i 次请求体（map），返回
+// 该轮的 SSE 负载。轮数超出则报测试错误。
+func scriptedOpenAI(t *testing.T, responders []func(body map[string]any) []string) *httptest.Server {
+	t.Helper()
+	round := 0
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if round >= len(responders) {
+			t.Errorf("请求轮数超出脚本（第 %d 次）", round+1)
+			return
+		}
+		for _, line := range responders[round](body) {
+			fmt.Fprintf(w, "data: %s\n\n", line)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+		round++
+	}))
+}
+
+// toolCallChunk 构造一个 OpenAI 工具调用增量（单分片全量参数）。
+func toolCallChunk(id, name, args string) string {
+	return fmt.Sprintf(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"%s","function":{"name":"%s","arguments":"%s"}}]}}],"finish_reason":null}`,
+		id, name, strings.ReplaceAll(args, `"`, `\"`))
+}
+
+func textChunk(text string) string {
+	return fmt.Sprintf(`{"choices":[{"delta":{"content":%q}}]}`, text)
+}
+
+func TestAIAgentToolLoop(t *testing.T) {
+	var bodies []map[string]any
+	srv := scriptedOpenAI(t, []func(body map[string]any) []string{
+		func(body map[string]any) []string { // 第 1 轮：模型要工具
+			bodies = append(bodies, body)
+			return []string{toolCallChunk("call_1", "create_task", `{"title":"写周报","priority":3}`)}
+		},
+		func(body map[string]any) []string { // 第 2 轮：拿到结果后回答
+			bodies = append(bodies, body)
+			return []string{textChunk("已创建任务「写周报」")}
+		},
+	})
+	defer srv.Close()
+
+	svc, repo := newTestService(t)
+	var mu sync.Mutex
+	notifyCount := 0
+	svc.notify = func() { mu.Lock(); notifyCount++; mu.Unlock() }
+	_, done, failed := aiCaptureEvents(t)
+
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	if _, err := svc.AISend(sess.ID, "帮我建个任务：写周报"); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+	select {
+	case payload := <-done:
+		if payload["cancelled"] == true {
+			t.Fatalf("不应被取消: %+v", payload)
+		}
+	case p := <-failed:
+		t.Fatalf("生成报错: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待 ai:done 超时")
+	}
+
+	// 消息序列：user → assistant(tool_calls) → tool → assistant(final)
+	msgs, err := repo.ListMessages(sess.ID)
+	if err != nil || len(msgs) != 4 {
+		t.Fatalf("应有 4 条消息: %v %+v", err, msgs)
+	}
+	if msgs[1].Role != store.AIRoleAssistant || msgs[1].ToolCallsJSON == "" {
+		t.Fatalf("第 2 条应为带调用的 assistant: %+v", msgs[1])
+	}
+	if !strings.Contains(msgs[1].ToolCallsJSON, "create_task") {
+		t.Fatalf("调用数组应含 create_task: %s", msgs[1].ToolCallsJSON)
+	}
+	if msgs[2].Role != store.AIRoleTool || msgs[2].ToolName != "create_task" || msgs[2].ToolCallID != "call_1" {
+		t.Fatalf("tool 消息关联不对: %+v", msgs[2])
+	}
+	if !strings.Contains(msgs[2].Content, `"title":"写周报"`) {
+		t.Fatalf("工具结果应含新任务: %s", msgs[2].Content)
+	}
+	if msgs[3].Content != "已创建任务「写周报」" {
+		t.Fatalf("最终回答不对: %+v", msgs[3])
+	}
+
+	// 第 2 轮请求应包含完整回放：assistant(tool_calls) + tool 结果
+	if len(bodies) != 2 {
+		t.Fatalf("应恰好两轮请求: %d", len(bodies))
+	}
+	msgs2 := bodies[1]["messages"].([]any)
+	roles := []string{}
+	for _, m := range msgs2 {
+		roles = append(roles, m.(map[string]any)["role"].(string))
+	}
+	want := "system,user,assistant,tool" // system 提示 + 工具指令在最前
+	if strings.Join(roles, ",") != want {
+		t.Fatalf("第 2 轮回放序列应为 %s，实际 %v", want, roles)
+	}
+
+	// 任务真的建进了 store（不是只回话）
+	tasks, err := repo.List(store.TaskFilter{}, 10, 0)
+	if err != nil || len(tasks) != 1 || tasks[0].Title != "写周报" {
+		t.Fatalf("工具应真实建任务: %v %+v", err, tasks)
+	}
+
+	// tasks:changed 广播（工具执行后）与 ai:tool 事件
+	mu.Lock()
+	defer mu.Unlock()
+	if notifyCount == 0 {
+		t.Fatalf("工具执行后应广播 tasks:changed")
+	}
+}
+
+func TestAIAgentToolErrorFeedsBack(t *testing.T) {
+	srv := scriptedOpenAI(t, []func(map[string]any) []string{
+		func(map[string]any) []string { // 模型传了非法参数
+			return []string{toolCallChunk("call_1", "complete_task", `{"id":"不存在的任务"}`)}
+		},
+		func(map[string]any) []string {
+			return []string{textChunk("那个任务没找到，可能已删除")}
+		},
+	})
+	defer srv.Close()
+
+	svc, repo := newTestService(t)
+	_, done, failed := aiCaptureEvents(t)
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISend(sess.ID, "完成任务 xyz"); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+	select {
+	case <-done:
+	case p := <-failed:
+		t.Fatalf("工具失败不应中断回合: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("超时")
+	}
+	msgs, _ := repo.ListMessages(sess.ID)
+	if len(msgs) != 4 || msgs[2].Role != store.AIRoleTool {
+		t.Fatalf("消息序列不对: %+v", msgs)
+	}
+	if !strings.Contains(msgs[2].Content, "工具执行失败") || !strings.Contains(msgs[2].Content, "未找到任务") {
+		t.Fatalf("失败信息应回喂给模型: %s", msgs[2].Content)
+	}
+}
+
+func TestAIAgentMaxSteps(t *testing.T) {
+	alwaysCall := scriptedOpenAI(t, []func(map[string]any) []string{
+		func(map[string]any) []string { return []string{toolCallChunk("call_1", "get_stats", `{}`)} },
+		func(map[string]any) []string { return []string{toolCallChunk("call_2", "get_stats", `{}`)} },
+	})
+	defer alwaysCall.Close()
+
+	prev := aiMaxAgentSteps
+	aiMaxAgentSteps = 2
+	t.Cleanup(func() { aiMaxAgentSteps = prev })
+
+	svc, repo := newTestService(t)
+	_, done, failed := aiCaptureEvents(t)
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: alwaysCall.URL, Model: "m",
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISend(sess.ID, "统计一下"); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+	select {
+	case p := <-failed:
+		if !strings.Contains(fmt.Sprint(p["error"]), "轮") {
+			t.Fatalf("应报轮数耗尽: %+v", p)
+		}
+	case payload := <-done:
+		t.Fatalf("不该正常结束: %+v", payload)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("超时")
+	}
+	// 每轮的 assistant+tool 都已落库：user + (assistant,tool)×2 = 5
+	msgs, _ := repo.ListMessages(sess.ID)
+	if len(msgs) != 5 {
+		t.Fatalf("2 轮调用应落 5 条消息: %d", len(msgs))
 	}
 }

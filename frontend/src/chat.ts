@@ -19,6 +19,19 @@ export const chatStreamingSession = ref(""); // 正在生成的会话 id
 export const chatStreamingText = ref(""); // 当前会话的流式缓冲（跨会话切换时各自独立渲染）
 export const chatReady = ref<boolean | null>(null); // 模型配置是否齐备（null=未知）
 
+// ToolRun 是一次工具调用的实时状态（ai:tool 事件；持久化后的卡片以消息
+// 为准，live 卡片只负责「执行中」的即时反馈）。
+export interface ToolRun {
+    callId: string;
+    name: string;
+    args: string;
+    phase: "start" | "end";
+    ok?: boolean;
+    result?: string;
+    elapsedMs?: number;
+}
+export const chatToolRuns = ref<Record<string, ToolRun>>({});
+
 // 各会话独立的流式缓冲：切换会话时保留另一会话的进行中文本。
 const streamBuffers = new Map<string, string>();
 
@@ -44,10 +57,36 @@ export function initChat() {
         streamBuffers.set(sid, appendDelta(streamBuffers.get(sid) ?? "", String(data?.text ?? "")));
         if (sid === chatSessionId.value) chatStreamingText.value = streamBuffers.get(sid)!;
     });
+    Events.On("ai:tool", (ev: { data?: { sessionId?: string; callId?: string; name?: string; args?: string; phase?: "start" | "end"; ok?: boolean; result?: string; elapsedMs?: number } }) => {
+        const d = ev?.data;
+        const sid = String(d?.sessionId ?? "");
+        if (!d?.callId || !sid) return;
+        if (d.phase === "start") {
+            // 新一轮开始：清掉上一轮的流式文本并重拉消息——上一轮 assistant
+            //（含调用数组）此刻已落库，避免缓冲与持久化文本重复显示。
+            streamBuffers.delete(sid);
+            if (sid === chatSessionId.value) {
+                chatStreamingText.value = "";
+                void reloadMessages(sid);
+            }
+        }
+        if (sid !== chatSessionId.value) return;
+        chatToolRuns.value = {
+            ...chatToolRuns.value,
+            [d.callId]: {
+                callId: d.callId, name: String(d.name ?? ""), args: String(d.args ?? ""),
+                phase: d.phase === "end" ? "end" : "start",
+                ok: d.ok, result: d.result, elapsedMs: d.elapsedMs,
+            },
+        };
+    });
     Events.On("ai:done", (ev: { data?: { sessionId?: string; cancelled?: boolean; message?: ChatMessage } }) => {
         const sid = String(ev?.data?.sessionId ?? "");
         streamBuffers.delete(sid);
-        if (sid === chatSessionId.value) chatStreamingText.value = "";
+        if (sid === chatSessionId.value) {
+            chatStreamingText.value = "";
+            chatToolRuns.value = {}; // 持久化卡片已可见，live 卡片退场
+        }
         chatStreaming.value = false;
         chatStreamingSession.value = "";
         if (ev?.data?.cancelled) return; // 取消：不落 assistant 消息，无需刷新
@@ -57,7 +96,10 @@ export function initChat() {
     Events.On("ai:error", (ev: { data?: { sessionId?: string; error?: string } }) => {
         const sid = String(ev?.data?.sessionId ?? "");
         streamBuffers.delete(sid);
-        if (sid === chatSessionId.value) chatStreamingText.value = "";
+        if (sid === chatSessionId.value) {
+            chatStreamingText.value = "";
+            chatToolRuns.value = {};
+        }
         chatStreaming.value = false;
         chatStreamingSession.value = "";
         toast(`AI 回复出错：${ev?.data?.error ?? "未知错误"}`, "error");
@@ -119,12 +161,14 @@ export function closeChat() {
     chatOpen.value = false;
 }
 
-// selectSession 切换会话：拉消息、把流式缓冲指到该会话。
+// selectSession 切换会话：拉消息、把流式缓冲指到该会话（live 工具卡片随
+// 会话走，切走即清）。
 export async function selectSession(id: string) {
     if (id === chatSessionId.value) return;
     chatSessionId.value = id;
     chatMessages.value = [];
     chatStreamingText.value = streamBuffers.get(id) ?? "";
+    chatToolRuns.value = {};
     await reloadMessages(id);
 }
 
@@ -204,6 +248,7 @@ export async function deleteSession(id: string) {
             chatSessionId.value = "";
             chatMessages.value = [];
             chatStreamingText.value = "";
+            chatToolRuns.value = {};
             if (chatSessions.value.length > 0) {
                 await selectSession(chatSessions.value[0].ID);
             } else {

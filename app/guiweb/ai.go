@@ -1,7 +1,8 @@
-// GUI 内置 AI 的装配层（2026-12-10，M2 纯对话链路）：TaskService 暴露
-// AI bindings，引擎在 goroutine 里流式生成并经 app.Event.Emit 推增量
-//（ai:delta / ai:done / ai:error），前端 Events.On 渲染。工具调用（M3）
-// 将在此文件扩展为多轮 agent 循环。
+// GUI 内置 AI 的装配层（2026-12-10，M2 对话链路 + M3 agent 工具循环）：
+// TaskService 暴露 AI bindings，引擎在 goroutine 里跑多轮 function calling
+// （进程内直调 mcp.BuildToolDefs 的同一份 24 工具定义 = 「MCP 自洽」），
+// 增量与工具事件经 app.Event.Emit 推送（ai:delta / ai:tool / ai:done /
+// ai:error），前端 Events.On 渲染。
 //
 // 与 mobile.go 同一套模式：包级状态只在 Run() 装配后有意义，MCP 模式不进
 // 本分支；emit 由 gui.Run 注入（events 包变量），测试里可直接替换。
@@ -9,6 +10,7 @@ package guiweb
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"todo-mcp/app/ai"
+	"todo-mcp/app/mcp"
 	"todo-mcp/app/store"
 )
 
@@ -25,6 +28,19 @@ const aiDefaultPersona = "你是桌面待办应用「待办」的内置 AI 助�
 // aiTestTimeout 测试连接的最长等待（非流式小请求，30 秒足够宽裕）。
 const aiTestTimeout = 30 * time.Second
 
+// aiMaxAgentSteps 单回合工具调用轮数上限（防模型死循环；var 供测试调小）。
+var aiMaxAgentSteps = 12
+
+// aiToolResultMax 工具结果回喂/落库前的截断上限（字符）。list_tasks 全量
+// JSON 可能很大，超出截断并标注——模型拿摘要足够决策，上下文也不爆。
+const aiToolResultMax = 16000
+
+// aiToolDirective 注入 system 的工具使用说明（M3 agent 循环的台词）。
+const aiToolDirective = "\n\n你可以调用提供的工具直接读写待办数据（查询/新建/更新/完成/动态/统计等）。需要数据时先查再答，不要凭空编造任务状态；工具会返回 JSON 结果，多步调用直到能给出最终回答；回答用简体中文、简洁、面向行动。"
+
+// aiContextMaxMessages 回放历史的条数预算（超出从最旧开始丢，见 aiTrimMessages）。
+const aiContextMaxMessages = 60
+
 // aiEvents 是生成事件的出口（gui.Run 注入 app.Event.Emit 包装；nil 安全）。
 var aiEvents func(event string, payload map[string]any)
 
@@ -32,7 +48,7 @@ var aiEvents func(event string, payload map[string]any)
 // 用户应用的简化并发模型，避免同一会话事件交错）。
 var aiGen struct {
 	mu      sync.Mutex
-	session string            // 正在生成的会话 id（空 = 空闲）
+	session string             // 正在生成的会话 id（空 = 空闲）
 	cancel  context.CancelFunc // 非 nil 可取消当前生成
 }
 
@@ -136,7 +152,7 @@ func (s *TaskService) AISend(sessionID, text string) (*store.AIMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := aiBegin(sessionID, s.repo, cfg); err != nil {
+	if err := aiBegin(sessionID, s.repo, cfg, s.changed); err != nil {
 		return nil, err
 	}
 	return userMsg, nil
@@ -150,7 +166,7 @@ func (s *TaskService) AICancel() {
 // --- 引擎内部 ---
 
 // aiBegin 记录并启动一次生成回合；已有生成时返回冲突错误。
-func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig) error {
+func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterTool func()) error {
 	aiGen.mu.Lock()
 	if aiGen.cancel != nil {
 		aiGen.mu.Unlock()
@@ -162,7 +178,7 @@ func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig) error 
 
 	go func() {
 		defer aiEnd()
-		aiGenerate(ctx, repo, cfg, sessionID)
+		aiGenerate(ctx, repo, cfg, sessionID, afterTool)
 	}()
 	return nil
 }
@@ -175,7 +191,7 @@ func aiEnd() {
 }
 
 // aiCancelSession 取消当前生成；sessionID 非空时仅当生成属于该会话才取消
-//（删会话场景），空串表示无条件取消（停止按钮）。
+// （删会话场景），空串表示无条件取消（停止按钮）。
 func aiCancelSession(sessionID string) {
 	aiGen.mu.Lock()
 	defer aiGen.mu.Unlock()
@@ -189,55 +205,160 @@ func aiCancelSession(sessionID string) {
 	aiGen.cancel, aiGen.session = nil, ""
 }
 
-// aiGenerate 一次完整的生成回合：读历史 → 流式请求（增量逐条 ai:delta）→
-// 落库 assistant 消息 → ai:done。取消/出错不落 assistant 消息（会话历史
-// 保持成对的 user/assistant 轮次结构，下次发送重新完整回答）。
-func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, sessionID string) {
+// aiGenerate 一次完整的 agent 回合（M3 function calling 循环）：
+//
+//	读历史 → [流式请求 → 落库 assistant（含工具调用数组）→ 无调用则结束；
+//	有调用则逐个执行（ai:tool 事件 + 结果落库 + 广播 tasks:changed）→ 回喂
+//	模型进入下一轮]× aiMaxAgentSteps。
+//
+// 每轮的 assistant / tool 消息即时落库：中途取消或出错，已发生的工具调用
+// 与结果都保留在会话里（可追溯）；下一轮发送时作为历史完整回放。
+func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, sessionID string, afterTool func()) {
 	provider, err := ai.NewProvider(aiProviderConfig(cfg))
 	if err != nil {
 		aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
 		return
 	}
+	// MCP 自洽：与 stdio server 消费同一份 24 工具定义（BuildToolDefs），
+	// schema/校验/语义零偏差。每个生成回合重建一次（绑定当前 repo）。
+	toolDefs := mcp.BuildToolDefs(repo)
+	tools := make([]ai.Tool, 0, len(toolDefs))
+	for _, def := range toolDefs {
+		tools = append(tools, ai.Tool{Name: def.Name, Description: def.Description, InputSchema: json.RawMessage(def.InputSchema)})
+	}
+
 	history, err := repo.ListMessages(sessionID)
 	if err != nil {
 		aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
 		return
 	}
-
-	req := ai.ChatRequest{
-		System:   aiSystemPrompt(cfg),
-		Messages: aiConvertMessages(history),
+	system := aiSystemPrompt(cfg) + aiToolDirective
+	if snap := aiContextSnapshot(repo); snap != "" {
+		system += "\n\n" + snap
 	}
-	msg, _, err := provider.StreamChat(ctx, req, func(d ai.StreamDelta) error {
-		if d.Text == "" {
+	messages := aiTrimMessages(aiConvertMessages(history))
+
+	for step := 0; step < aiMaxAgentSteps; step++ {
+		req := ai.ChatRequest{System: system, Messages: messages, Tools: tools}
+		msg, _, err := provider.StreamChat(ctx, req, func(d ai.StreamDelta) error {
+			if d.Text == "" {
+				return nil
+			}
+			aiEmit("ai:delta", map[string]any{"sessionId": sessionID, "text": d.Text})
 			return nil
-		}
-		aiEmit("ai:delta", map[string]any{"sessionId": sessionID, "text": d.Text})
-		return nil
-	})
-	if err != nil {
-		if ctx.Err() != nil {
-			log.Printf("AI 生成被取消 session=%s", sessionID)
-			aiEmit("ai:done", map[string]any{"sessionId": sessionID, "cancelled": true})
+		})
+		if err != nil {
+			aiGenerateFail(ctx, sessionID, err)
 			return
 		}
-		log.Printf("AI 生成失败 session=%s: %v", sessionID, err)
-		aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
-		return
+
+		// assistant 消息（文本 + 工具调用数组）先落库再决定走向
+		callsJSON := marshalToolCalls(msg.ToolCalls)
+		saved, err := repo.AppendMessage(sessionID, store.AIMessageInput{
+			Role: store.AIRoleAssistant, Content: msg.Content, ToolCallsJSON: callsJSON,
+		})
+		if err != nil {
+			aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
+			return
+		}
+		messages = append(messages, msg)
+
+		if len(msg.ToolCalls) == 0 {
+			aiEmit("ai:done", map[string]any{"sessionId": sessionID, "message": saved})
+			return
+		}
+
+		// 逐个执行工具调用：结果作为 tool 消息落库并回喂（失败也回喂，
+		// 模型可自行修正参数重试，不中断回合）
+		for _, call := range msg.ToolCalls {
+			resultText, _ := aiInvokeTool(ctx, toolDefs, call, sessionID, afterTool)
+			if _, err := repo.AppendMessage(sessionID, store.AIMessageInput{
+				Role: store.AIRoleTool, Content: resultText,
+				ToolCallID: call.ID, ToolName: call.Name,
+			}); err != nil {
+				aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
+				return
+			}
+			messages = append(messages, ai.Message{
+				Role: ai.RoleTool, Content: resultText,
+				ToolCallID: call.ID, ToolName: call.Name,
+			})
+		}
 	}
 
-	saved, err := repo.AppendMessage(sessionID, store.AIMessageInput{
-		Role: store.AIRoleAssistant, Content: msg.Content,
+	// 轮数耗尽仍未给出最终回答
+	log.Printf("AI 工具调用轮数耗尽 session=%s steps=%d", sessionID, aiMaxAgentSteps)
+	aiEmit("ai:error", map[string]any{
+		"sessionId": sessionID,
+		"error":     fmt.Sprintf("工具调用超过 %d 轮仍未完成，已停止；可换个问法或拆小任务重试", aiMaxAgentSteps),
 	})
-	if err != nil {
-		aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
-		return
-	}
-	aiEmit("ai:done", map[string]any{"sessionId": sessionID, "message": saved})
 }
 
-// aiSystemPrompt 组装 system 提示：用户人设优先，空则内置默认（M4 在此
-// 叠加任务上下文快照与工具清单）。
+// aiGenerateFail 统一的回合失败出口：取消 → ai:done(cancelled)；其余 → ai:error。
+func aiGenerateFail(ctx context.Context, sessionID string, err error) {
+	if ctx.Err() != nil {
+		log.Printf("AI 生成被取消 session=%s", sessionID)
+		aiEmit("ai:done", map[string]any{"sessionId": sessionID, "cancelled": true})
+		return
+	}
+	log.Printf("AI 生成失败 session=%s: %v", sessionID, err)
+	aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
+}
+
+// aiInvokeTool 执行一次工具调用：ai:tool start 事件 → 进程内直调 → 结果
+// 截断 → ai:tool end 事件 → 广播 tasks:changed（模型改了任务，列表要联动）。
+// 返回（回喂文本, 是否成功）。参数错误与业务失败都以失败文本回喂，模型
+// 可据此修正重试——不中断回合。
+func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, sessionID string, afterTool func()) (string, bool) {
+	start := time.Now()
+	aiEmit("ai:tool", map[string]any{
+		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
+		"args": call.Arguments, "phase": "start",
+	})
+	out, err := mcp.InvokeTool(ctx, defs, call.Name, json.RawMessage(call.Arguments))
+	elapsed := time.Since(start).Milliseconds()
+
+	text := ""
+	ok := err == nil
+	if err != nil {
+		text = fmt.Sprintf("工具执行失败: %v", err)
+	} else {
+		text = truncateToolResult(string(out), aiToolResultMax)
+	}
+	aiEmit("ai:tool", map[string]any{
+		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
+		"phase": "end", "ok": ok, "result": truncateToolResult(text, 300), "elapsedMs": elapsed,
+	})
+	if afterTool != nil {
+		afterTool() // 与 TaskService 写路径同源：前端列表按 tasks:changed 刷新
+	}
+	return text, ok
+}
+
+// marshalToolCalls assistant 的工具调用数组 → wire JSON（空数组返回空串，
+// 落库时存 NULL）。
+func marshalToolCalls(calls []ai.ToolCall) string {
+	if len(calls) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(calls)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// truncateToolResult 超长结果截断并标注（保住上下文预算；list_tasks 全量
+// 200 条的 JSON 足有几十 KB）。
+func truncateToolResult(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + fmt.Sprintf("\n…（已截断，原文 %d 字符）", len(s))
+}
+
+// aiSystemPrompt 组装 system 提示：用户人设优先，空则内置默认；工具使用
+// 说明与任务上下文快照由 aiGenerate 追加。
 func aiSystemPrompt(cfg *store.AIConfig) string {
 	if persona := strings.TrimSpace(cfg.Persona); persona != "" {
 		return persona
@@ -245,8 +366,58 @@ func aiSystemPrompt(cfg *store.AIConfig) string {
 	return aiDefaultPersona
 }
 
-// aiConvertMessages 持久化历史 → 统一消息（M2 只回放 user/assistant 的
-// 文本部分；tool 消息与工具调用数组的回放在 M3 agent 循环实现）。
+// aiContextSnapshot 任务上下文快照（M4）：模型不查库就知道体量与字段清单。
+// 统计失败返回空串——对话不被统计故障阻塞。
+func aiContextSnapshot(repo *store.TaskRepo) string {
+	stats, err := repo.Stats(time.Now())
+	if err != nil {
+		return ""
+	}
+	fields, _ := repo.ListFields()
+	return aiFormatContext(stats, fields)
+}
+
+// aiFormatContext 纯格式化（测试点）：概览一行 + 字段清单一行。
+func aiFormatContext(stats *store.TaskStats, fields []*store.Field) string {
+	if stats == nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "当前待办概览：未归档 %d 条、未完成 %d 条（今日到期 %d、已逾期 %d、高优先级 %d），已完成 %d 条。",
+		stats.Total, stats.Active, stats.DueToday, stats.Overdue, stats.ByPriority[3], stats.Completed)
+	if len(fields) > 0 {
+		b.WriteString("\n自定义字段：")
+		for i, f := range fields {
+			if i > 0 {
+				b.WriteString("；")
+			}
+			b.WriteString(f.Name)
+			b.WriteString("(" + string(f.Type))
+			if choices := f.Choices(); len(choices) > 0 {
+				b.WriteString(": " + strings.Join(choices, "|"))
+			}
+			b.WriteString(")")
+		}
+		b.WriteString("。任务工具的 values 参数以字段名为键。")
+	}
+	return b.String()
+}
+
+// aiTrimMessages 上下文裁剪（M4）：历史超过预算时从最旧开始丢；丢完的首条
+// 不能是孤儿 tool 消息（工具结果必须紧跟其 assistant 调用，各家协议都会拒）。
+func aiTrimMessages(msgs []ai.Message) []ai.Message {
+	if len(msgs) <= aiContextMaxMessages {
+		return msgs
+	}
+	trimmed := msgs[len(msgs)-aiContextMaxMessages:]
+	for len(trimmed) > 0 && trimmed[0].Role == ai.RoleTool {
+		trimmed = trimmed[1:]
+	}
+	return trimmed
+}
+
+// aiConvertMessages 持久化历史 → 统一消息（完整回放：user 文本、assistant
+// 文本与工具调用数组、tool 结果——多轮 agent 的历史正确性靠它）。
 func aiConvertMessages(history []*store.AIMessage) []ai.Message {
 	out := make([]ai.Message, 0, len(history))
 	for _, m := range history {
@@ -254,9 +425,21 @@ func aiConvertMessages(history []*store.AIMessage) []ai.Message {
 		case store.AIRoleUser:
 			out = append(out, ai.Message{Role: ai.RoleUser, Content: m.Content})
 		case store.AIRoleAssistant:
-			if m.Content != "" {
-				out = append(out, ai.Message{Role: ai.RoleAssistant, Content: m.Content})
+			msg := ai.Message{Role: ai.RoleAssistant, Content: m.Content}
+			if m.ToolCallsJSON != "" {
+				var calls []ai.ToolCall
+				if err := json.Unmarshal([]byte(m.ToolCallsJSON), &calls); err == nil {
+					msg.ToolCalls = calls
+				}
 			}
+			if msg.Content != "" || len(msg.ToolCalls) > 0 {
+				out = append(out, msg)
+			}
+		case store.AIRoleTool:
+			out = append(out, ai.Message{
+				Role: ai.RoleTool, Content: m.Content,
+				ToolCallID: m.ToolCallID, ToolName: m.ToolName,
+			})
 		}
 	}
 	return out
