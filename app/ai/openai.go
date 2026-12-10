@@ -140,6 +140,9 @@ type openaiChunkWire struct {
 
 // StreamChat 实现 Provider。
 func (p *openaiProvider) StreamChat(ctx context.Context, req ChatRequest, onDelta func(StreamDelta) error) (Message, string, error) {
+	if onDelta == nil {
+		onDelta = func(StreamDelta) error { return nil }
+	}
 	resp, err := postSSE(ctx, p.base+"/chat/completions", p.headers(), toOpenAIRequest(req, p))
 	if err != nil {
 		return Message{}, "", err

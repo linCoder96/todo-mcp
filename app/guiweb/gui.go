@@ -129,11 +129,16 @@ func Run() {
 	// 写入广播：事件循环启动后由服务调用。
 	svc.notify = func() { app.Event.Emit("tasks:changed") }
 
+	// AI 生成事件出口：与 notify 同一套「goroutine 里 Emit」形态
+	//（ai:delta / ai:done / ai:error，见 ai.go）。
+	aiEvents = func(event string, payload map[string]any) { app.Event.Emit(event, payload) }
+
 	// 外部写入同步：与旧 GUI 同一套 2 秒 data_version 探测（app/gui/sync.go），
 	// MCP 进程写入后窗口无需焦点即重查。Emit 线程安全（examples/events 同款
 	// 「goroutine 里 Emit」形态）。
 	stop := make(chan struct{})
 	defer close(stop)
+	defer aiCancelAll() // 先于 db.Close 收掉生成 goroutine（LIFO）
 	go watchExternalWrites(repo, syncInterval, stop, func() {
 		log.Printf("SYNC external write detected")
 		app.Event.Emit("tasks:changed")

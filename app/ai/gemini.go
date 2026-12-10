@@ -157,6 +157,9 @@ type geminiChunkWire struct {
 
 // StreamChat 实现 Provider。
 func (p *geminiProvider) StreamChat(ctx context.Context, req ChatRequest, onDelta func(StreamDelta) error) (Message, string, error) {
+	if onDelta == nil {
+		onDelta = func(StreamDelta) error { return nil }
+	}
 	contents, err := toGeminiContents(req)
 	if err != nil {
 		return Message{}, "", err

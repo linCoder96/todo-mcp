@@ -23,6 +23,91 @@ import * as store$0 from "../store/models.js";
 import * as $models from "./models.js";
 
 /**
+ * AICancel 取消当前生成（无生成时空操作）。
+ */
+export function AICancel(): $CancellablePromise<void> {
+    return $Call.ByID(213980334);
+}
+
+/**
+ * AIConfig 读取模型接入配置（设置页回显；未配置返回 nil）。
+ */
+export function AIConfig(): $CancellablePromise<store$0.AIConfig | null> {
+    return $Call.ByID(2491466778).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * AIDeleteSession 删除会话（级联删消息）；若正对该会话生成，先取消。
+ */
+export function AIDeleteSession(id: string): $CancellablePromise<void> {
+    return $Call.ByID(3150047441, id);
+}
+
+/**
+ * AIMessages 会话内全部消息（时间正序）。
+ */
+export function AIMessages(sessionID: string): $CancellablePromise<(store$0.AIMessage | null)[]> {
+    return $Call.ByID(2598207592, sessionID).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
+ * AINewSession 新建会话（标题可空，默认「新会话」）。
+ */
+export function AINewSession(title: string): $CancellablePromise<store$0.AISession | null> {
+    return $Call.ByID(2195707278, title).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
+/**
+ * AIRenameSession 重命名会话。
+ */
+export function AIRenameSession(id: string, title: string): $CancellablePromise<void> {
+    return $Call.ByID(3334140770, id, title);
+}
+
+/**
+ * AISaveConfig 全量覆盖保存模型接入配置，返回保存后的值（含 UpdatedAt）。
+ */
+export function AISaveConfig($in: store$0.AIConfig): $CancellablePromise<store$0.AIConfig | null> {
+    return $Call.ByID(984540571, $in).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
+ * AISend 追加用户消息并立刻启动一次流式生成（异步：本方法返回即表示消息
+ * 已落库、生成已在后台开始，增量经 ai:delta 事件推送）。全局同时只允许
+ * 一个生成，冲突报错由前端提示。
+ */
+export function AISend(sessionID: string, text: string): $CancellablePromise<store$0.AIMessage | null> {
+    return $Call.ByID(1670696786, sessionID, text).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
+/**
+ * AISessions 全部会话，最近活跃在前。
+ */
+export function AISessions(): $CancellablePromise<(store$0.AISession | null)[]> {
+    return $Call.ByID(2210134433).then(($result: any) => {
+        return $$createType7($result);
+    });
+}
+
+/**
+ * AITestConfig 用给定配置（可以是尚未保存的草稿）发一次最小请求验证连通，
+ * 返回模型回复文本；错误带出端点的可读信息（HTTP 状态/error.message）。
+ */
+export function AITestConfig($in: store$0.AIConfig): $CancellablePromise<string> {
+    return $Call.ByID(2119573510, $in);
+}
+
+/**
  * AddComment GUI 侧发动态（来源 gui、作者「我」；空白校验在 store 层）。
  */
 export function AddComment(taskID: string, body: string): $CancellablePromise<void> {
@@ -34,7 +119,7 @@ export function AddComment(taskID: string, body: string): $CancellablePromise<vo
  */
 export function AddFileBytes(taskID: string, name: string, data: string): $CancellablePromise<store$0.TaskFile | null> {
     return $Call.ByID(876444718, taskID, name, data).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType9($result);
     });
 }
 
@@ -43,7 +128,7 @@ export function AddFileBytes(taskID: string, name: string, data: string): $Cance
  */
 export function AddFileCopy(taskID: string, path: string): $CancellablePromise<store$0.TaskFile | null> {
     return $Call.ByID(2690328194, taskID, path).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType9($result);
     });
 }
 
@@ -52,7 +137,7 @@ export function AddFileCopy(taskID: string, path: string): $CancellablePromise<s
  */
 export function AddFileRef(taskID: string, path: string): $CancellablePromise<store$0.TaskFile | null> {
     return $Call.ByID(1196212484, taskID, path).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType9($result);
     });
 }
 
@@ -61,7 +146,7 @@ export function AddFileRef(taskID: string, path: string): $CancellablePromise<st
  */
 export function AddImageBytes(taskID: string, name: string, data: string): $CancellablePromise<store$0.TaskImage | null> {
     return $Call.ByID(1983564769, taskID, name, data).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType11($result);
     });
 }
 
@@ -70,7 +155,7 @@ export function AddImageBytes(taskID: string, name: string, data: string): $Canc
  */
 export function AddImageFile(taskID: string, path: string): $CancellablePromise<store$0.TaskImage | null> {
     return $Call.ByID(2790251780, taskID, path).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType11($result);
     });
 }
 
@@ -79,7 +164,7 @@ export function AddImageFile(taskID: string, path: string): $CancellablePromise<
  */
 export function Archive(id: string): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(2576902076, id).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType13($result);
     });
 }
 
@@ -121,7 +206,7 @@ export function BatchUnarchive(ids: string[]): $CancellablePromise<void> {
  */
 export function CalendarRange(fromMs: number, toMs: number): $CancellablePromise<(store$0.Task | null)[]> {
     return $Call.ByID(725558069, fromMs, toMs).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType14($result);
     });
 }
 
@@ -130,7 +215,7 @@ export function CalendarRange(fromMs: number, toMs: number): $CancellablePromise
  */
 export function Comments(taskID: string): $CancellablePromise<(store$0.TaskComment | null)[]> {
     return $Call.ByID(872022144, taskID).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType17($result);
     });
 }
 
@@ -139,7 +224,7 @@ export function Comments(taskID: string): $CancellablePromise<(store$0.TaskComme
  */
 export function CreateField($in: store$0.FieldInput): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(4079904878, $in).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType19($result);
     });
 }
 
@@ -148,7 +233,7 @@ export function CreateField($in: store$0.FieldInput): $CancellablePromise<$model
  */
 export function CreateTask($in: store$0.TaskInput): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(1761610839, $in).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType13($result);
     });
 }
 
@@ -157,7 +242,7 @@ export function CreateTask($in: store$0.TaskInput): $CancellablePromise<store$0.
  */
 export function GetTask(id: string): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(3009539687, id).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType13($result);
     });
 }
 
@@ -167,7 +252,7 @@ export function GetTask(id: string): $CancellablePromise<store$0.Task | null> {
  */
 export function ListAllTasks(): $CancellablePromise<(store$0.Task | null)[]> {
     return $Call.ByID(591444521).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType14($result);
     });
 }
 
@@ -176,7 +261,7 @@ export function ListAllTasks(): $CancellablePromise<(store$0.Task | null)[]> {
  */
 export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
     return $Call.ByID(1977936567).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType20($result);
     });
 }
 
@@ -185,7 +270,7 @@ export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
  */
 export function LoadPrefs(): $CancellablePromise<store$0.ViewPrefs | null> {
     return $Call.ByID(2287485520).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType22($result);
     });
 }
 
@@ -203,7 +288,7 @@ export function Log(line: string): $CancellablePromise<void> {
  */
 export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(2964619052).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType24($result);
     });
 }
 
@@ -214,7 +299,7 @@ export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> 
  */
 export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(1698338566).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType24($result);
     });
 }
 
@@ -224,7 +309,7 @@ export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | 
  */
 export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.ListResult | null> {
     return $Call.ByID(792409300, q).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType26($result);
     });
 }
 
@@ -233,7 +318,7 @@ export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.Li
  */
 export function QuickCreate(title: string): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(3004000545, title).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType13($result);
     });
 }
 
@@ -249,7 +334,7 @@ export function Remove(id: string): $CancellablePromise<void> {
  */
 export function RemoveField(id: string): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(1939078382, id).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType19($result);
     });
 }
 
@@ -281,7 +366,7 @@ export function SavePrefs(p: store$0.ViewPrefs | null): $CancellablePromise<void
  */
 export function StartTask(id: string): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(1941073139, id).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType13($result);
     });
 }
 
@@ -290,7 +375,7 @@ export function StartTask(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
     return $Call.ByID(2148665317).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType28($result);
     });
 }
 
@@ -299,13 +384,13 @@ export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
  */
 export function ToggleDone(id: string, done: boolean): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(3949632430, id, done).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType13($result);
     });
 }
 
 export function Unarchive(id: string): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(2541961533, id).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType13($result);
     });
 }
 
@@ -314,7 +399,7 @@ export function Unarchive(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function UpdateField(id: string, patch: store$0.FieldPatch): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(2541969817, id, patch).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType19($result);
     });
 }
 
@@ -323,29 +408,37 @@ export function UpdateField(id: string, patch: store$0.FieldPatch): $Cancellable
  */
 export function UpdateTask(id: string, patch: store$0.TaskPatch): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(2939131534, id, patch).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType13($result);
     });
 }
 
 // Private type creation functions
-const $$createType0 = store$0.TaskFile.createFrom;
+const $$createType0 = store$0.AIConfig.createFrom;
 const $$createType1 = $Create.Nullable($$createType0);
-const $$createType2 = store$0.TaskImage.createFrom;
+const $$createType2 = store$0.AIMessage.createFrom;
 const $$createType3 = $Create.Nullable($$createType2);
-const $$createType4 = store$0.Task.createFrom;
-const $$createType5 = $Create.Nullable($$createType4);
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = store$0.TaskComment.createFrom;
-const $$createType8 = $Create.Nullable($$createType7);
-const $$createType9 = $Create.Array($$createType8);
-const $$createType10 = $models.FieldDTO.createFrom;
+const $$createType4 = $Create.Array($$createType3);
+const $$createType5 = store$0.AISession.createFrom;
+const $$createType6 = $Create.Nullable($$createType5);
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = store$0.TaskFile.createFrom;
+const $$createType9 = $Create.Nullable($$createType8);
+const $$createType10 = store$0.TaskImage.createFrom;
 const $$createType11 = $Create.Nullable($$createType10);
-const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = store$0.ViewPrefs.createFrom;
-const $$createType14 = $Create.Nullable($$createType13);
-const $$createType15 = $models.MobileInfoDTO.createFrom;
+const $$createType12 = store$0.Task.createFrom;
+const $$createType13 = $Create.Nullable($$createType12);
+const $$createType14 = $Create.Array($$createType13);
+const $$createType15 = store$0.TaskComment.createFrom;
 const $$createType16 = $Create.Nullable($$createType15);
-const $$createType17 = store$0.ListResult.createFrom;
-const $$createType18 = $Create.Nullable($$createType17);
-const $$createType19 = store$0.TaskStats.createFrom;
-const $$createType20 = $Create.Nullable($$createType19);
+const $$createType17 = $Create.Array($$createType16);
+const $$createType18 = $models.FieldDTO.createFrom;
+const $$createType19 = $Create.Nullable($$createType18);
+const $$createType20 = $Create.Array($$createType19);
+const $$createType21 = store$0.ViewPrefs.createFrom;
+const $$createType22 = $Create.Nullable($$createType21);
+const $$createType23 = $models.MobileInfoDTO.createFrom;
+const $$createType24 = $Create.Nullable($$createType23);
+const $$createType25 = store$0.ListResult.createFrom;
+const $$createType26 = $Create.Nullable($$createType25);
+const $$createType27 = store$0.TaskStats.createFrom;
+const $$createType28 = $Create.Nullable($$createType27);

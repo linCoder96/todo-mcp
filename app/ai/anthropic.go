@@ -146,6 +146,9 @@ type anthropicEventWire struct {
 
 // StreamChat 实现 Provider。
 func (p *anthropicProvider) StreamChat(ctx context.Context, req ChatRequest, onDelta func(StreamDelta) error) (Message, string, error) {
+	if onDelta == nil {
+		onDelta = func(StreamDelta) error { return nil }
+	}
 	maxTokens := p.params.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = anthropicMaxTokensCap

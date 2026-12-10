@@ -10,6 +10,173 @@ import { Create as $Create } from "@wailsio/runtime";
 import * as json$0 from "../../../encoding/json/models.js";
 
 /**
+ * AIConfig 是模型接入配置。允许部分字段为空（设置页可分步保存）；是否
+ * 「配置完整可用」由调用方判断（Protocol/Model/APIKey 齐备，见 Ready）。
+ */
+export class AIConfig {
+    "Protocol": string;
+
+    /**
+     * 空 = 用协议默认端点
+     */
+    "BaseURL": string;
+    "APIKey": string;
+    "Model": string;
+
+    /**
+     * 个性化 agent 人设（空 = 用内置默认）
+     */
+    "Persona": string;
+
+    /**
+     * 预留扩展参数（temperature 等），恒为合法 JSON（空补 {}）
+     */
+    "ParamsJSON": string;
+
+    /**
+     * 由 store 写入（UnixMilli），调用方无需设置
+     */
+    "UpdatedAt": number;
+
+    /** Creates a new AIConfig instance. */
+    constructor($$source: Partial<AIConfig> = {}) {
+        if (!("Protocol" in $$source)) {
+            this["Protocol"] = "";
+        }
+        if (!("BaseURL" in $$source)) {
+            this["BaseURL"] = "";
+        }
+        if (!("APIKey" in $$source)) {
+            this["APIKey"] = "";
+        }
+        if (!("Model" in $$source)) {
+            this["Model"] = "";
+        }
+        if (!("Persona" in $$source)) {
+            this["Persona"] = "";
+        }
+        if (!("ParamsJSON" in $$source)) {
+            this["ParamsJSON"] = "";
+        }
+        if (!("UpdatedAt" in $$source)) {
+            this["UpdatedAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AIConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AIConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AIConfig($$parsedSource as Partial<AIConfig>);
+    }
+}
+
+/**
+ * AIMessage 是会话里的一条消息。ToolCallsJSON / ToolCallID / ToolName 按
+ * 角色各取所需：assistant 只可能带 ToolCallsJSON，tool 只带后两者。
+ */
+export class AIMessage {
+    "ID": string;
+    "SessionID": string;
+    "Role": string;
+    "Content": string;
+
+    /**
+     * assistant：发起的工具调用 JSON 数组（可空）
+     */
+    "ToolCallsJSON": string;
+
+    /**
+     * tool：对应的调用 id
+     */
+    "ToolCallID": string;
+
+    /**
+     * tool：被调用的工具名
+     */
+    "ToolName": string;
+    "CreatedAt": number;
+
+    /** Creates a new AIMessage instance. */
+    constructor($$source: Partial<AIMessage> = {}) {
+        if (!("ID" in $$source)) {
+            this["ID"] = "";
+        }
+        if (!("SessionID" in $$source)) {
+            this["SessionID"] = "";
+        }
+        if (!("Role" in $$source)) {
+            this["Role"] = "";
+        }
+        if (!("Content" in $$source)) {
+            this["Content"] = "";
+        }
+        if (!("ToolCallsJSON" in $$source)) {
+            this["ToolCallsJSON"] = "";
+        }
+        if (!("ToolCallID" in $$source)) {
+            this["ToolCallID"] = "";
+        }
+        if (!("ToolName" in $$source)) {
+            this["ToolName"] = "";
+        }
+        if (!("CreatedAt" in $$source)) {
+            this["CreatedAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AIMessage instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AIMessage {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AIMessage($$parsedSource as Partial<AIMessage>);
+    }
+}
+
+/**
+ * AISession 是一个多轮对话会话。UpdatedAt 是最后一次追加消息的时间，
+ * 会话列表按它倒序（最近活跃在前）；重命名不刷新它。
+ */
+export class AISession {
+    "ID": string;
+    "Title": string;
+    "CreatedAt": number;
+    "UpdatedAt": number;
+
+    /** Creates a new AISession instance. */
+    constructor($$source: Partial<AISession> = {}) {
+        if (!("ID" in $$source)) {
+            this["ID"] = "";
+        }
+        if (!("Title" in $$source)) {
+            this["Title"] = "";
+        }
+        if (!("CreatedAt" in $$source)) {
+            this["CreatedAt"] = 0;
+        }
+        if (!("UpdatedAt" in $$source)) {
+            this["UpdatedAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AISession instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AISession {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AISession($$parsedSource as Partial<AISession>);
+    }
+}
+
+/**
  * FieldDisplay 是 number 字段的显示样式，仅影响渲染不影响存储。
  */
 export enum FieldDisplay {
