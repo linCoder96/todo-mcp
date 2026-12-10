@@ -105,10 +105,17 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           sudo apt-get update && sudo apt-get install -y nsis
-          makensis -DVERSION="${VERSION}" -DARCH="${{ matrix.arch }}" \
-            -DSOURCE="todo-mcp.exe" installer/todo-mcp.nsi
-          mv "todo-mcp-${VERSION}-windows-${{ matrix.arch }}-setup.exe" dist/
-          rm -f todo-mcp.exe
+          # makensis 的 File 相对路径基准在 Linux/Windows 上不一致（CI 上脚本在
+          # installer/ 而文件在仓库根，报 File: "todo-mcp.exe" -> no files found）。
+          # 把三个文件拷到脚本同级目录再从该目录跑，cwd 与脚本目录重合，两种基准都命中。
+          cp todo-mcp.exe README.md docs/mcp.md installer/
+          (cd installer && makensis \
+            -DVERSION="${VERSION}" -DARCH="${{ matrix.arch }}" \
+            -DSOURCE="todo-mcp.exe" -DREADME="README.md" -DDOCS="mcp.md" \
+            todo-mcp.nsi)
+          mv "installer/todo-mcp-${VERSION}-windows-${{ matrix.arch }}-setup.exe" dist/
+          rm -f todo-mcp.exe installer/todo-mcp.exe installer/README.md installer/mcp.md
+          echo "NSIS 产出：$(ls -la dist/*setup.exe)"
 
       # Linux 安装包：dpkg-deb 打 .deb。
       - name: 打包 Linux 安装包（deb）

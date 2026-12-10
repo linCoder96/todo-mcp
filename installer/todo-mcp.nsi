@@ -1,5 +1,7 @@
-; todo-mcp Windows 安装器（NSIS）。由 release.yml 的 installer 任务调用：
-;   makensis -DVERSION=v0.6.0 -DARCH=amd64 -DSOURCE=dist/todo-mcp.exe todo-mcp.nsi
+﻿; todo-mcp Windows 安装器（NSIS）。由 release.yml 的 installer 任务调用：
+;   makensis -DVERSION=v0.6.0 -DARCH=amd64 \
+;            -DSOURCE="$PWD/todo-mcp.exe" -DREADME="$PWD/README.md" -DDOCS="$PWD/docs/mcp.md" \
+;            installer/todo-mcp.nsi
 ; 未签名：SmartScreen 可能提示「未知发布者」，点「更多信息 → 仍要运行」。
 
 !ifndef VERSION
@@ -10,6 +12,12 @@
 !endif
 !ifndef SOURCE
   !define SOURCE "todo-mcp.exe"
+!endif
+!ifndef README
+  !define README "README.md"
+!endif
+!ifndef DOCS
+  !define DOCS "docs/mcp.md"
 !endif
 
 !define APPNAME "todo-mcp"
@@ -47,9 +55,11 @@ SetCompressor /SOLID lzma
 Section "主程序" SEC_MAIN
   SectionIn RO
   SetOutPath "$INSTDIR"
+  ; 三个文件路径都由 release.yml 传绝对路径（makensis 的 File 相对路径基准目录
+  ; 与脚本所在目录/工作目录相关，CI 上传相对路径找不到文件会 abort）。
   File "${SOURCE}"
-  File "README.md"
-  File "docs/mcp.md"
+  File "${README}"
+  File "${DOCS}"
 
   ; 开始菜单快捷方式
   CreateDirectory "$SMPROGRAMS\${PRODUCT}"
