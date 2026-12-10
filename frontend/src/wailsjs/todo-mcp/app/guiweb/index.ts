@@ -7,5 +7,6 @@ export {
 };
 
 export {
-    FieldDTO
+    FieldDTO,
+    MobileInfoDTO
 } from "./models.js";

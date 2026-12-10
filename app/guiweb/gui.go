@@ -97,6 +97,11 @@ func Run() {
 	repo := store.NewTaskRepo(db)
 	svc := NewTaskService(repo, bootAt)
 
+	// 移动端扫码访问：局域网服务（自动端口），注入移动端静态处理器。
+	// 与托盘常驻同生命周期（关窗隐藏时进程仍活，扫码继续可用）。
+	startMobileServer(repo)
+	defer closeMobileServer()
+
 	// 单实例防多开：GUI 分支第一步。二次启动的进程把命令行交给首实例后即退出，
 	// 首实例收到通知把主窗口唤到前台（与旧 GUI 的 viva/app/singleinstance 语义同构）。
 	app := application.New(application.Options{

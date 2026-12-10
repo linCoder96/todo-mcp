@@ -52,5 +52,53 @@ export class FieldDTO {
     }
 }
 
+/**
+ * MobileInfoDTO 移动端扫码访问的连接信息（设置页展示）：
+ * URL 已含访问令牌；QRPNG 是首选 URL 的二维码 data URI（生成失败为空串）。
+ * URL/QRPNG 按候选网卡一一对应（URLs[i] ↔ QRPNGs[i]），供首选 IP 不可达时切换。
+ */
+export class MobileInfoDTO {
+    "addr": string;
+    "url": string;
+    "token": string;
+    "qr_png": string;
+    "urls"?: string[];
+    "qr_pngs"?: string[];
+
+    /** Creates a new MobileInfoDTO instance. */
+    constructor($$source: Partial<MobileInfoDTO> = {}) {
+        if (!("addr" in $$source)) {
+            this["addr"] = "";
+        }
+        if (!("url" in $$source)) {
+            this["url"] = "";
+        }
+        if (!("token" in $$source)) {
+            this["token"] = "";
+        }
+        if (!("qr_png" in $$source)) {
+            this["qr_png"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new MobileInfoDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): MobileInfoDTO {
+        const $$createField4_0 = $$createType0;
+        const $$createField5_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("urls" in $$parsedSource) {
+            $$parsedSource["urls"] = $$createField4_0($$parsedSource["urls"]);
+        }
+        if ("qr_pngs" in $$parsedSource) {
+            $$parsedSource["qr_pngs"] = $$createField5_0($$parsedSource["qr_pngs"]);
+        }
+        return new MobileInfoDTO($$parsedSource as Partial<MobileInfoDTO>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);

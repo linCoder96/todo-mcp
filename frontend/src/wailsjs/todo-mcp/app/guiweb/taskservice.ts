@@ -198,12 +198,22 @@ export function Log(line: string): $CancellablePromise<void> {
 }
 
 /**
+ * MobileInfo 返回移动端扫码访问的连接信息与二维码 PNG（设置页展示）。
+ * 移动端服务未启动（异常场景）时返回 nil；前端按未启用兜底。
+ */
+export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> {
+    return $Call.ByID(2964619052).then(($result: any) => {
+        return $$createType16($result);
+    });
+}
+
+/**
  * QueryTasks 增强查询：Tab 状态筛选 + FilterCond（AND ≤10）+ 排序 + 分组 +
  * 即时搜索（标题/备注 OR），全部由 store 执行，语义与旧 GUI 逐字一致。
  */
 export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.ListResult | null> {
     return $Call.ByID(792409300, q).then(($result: any) => {
-        return $$createType16($result);
+        return $$createType18($result);
     });
 }
 
@@ -269,7 +279,7 @@ export function StartTask(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
     return $Call.ByID(2148665317).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType20($result);
     });
 }
 
@@ -322,7 +332,9 @@ const $$createType11 = $Create.Nullable($$createType10);
 const $$createType12 = $Create.Array($$createType11);
 const $$createType13 = store$0.ViewPrefs.createFrom;
 const $$createType14 = $Create.Nullable($$createType13);
-const $$createType15 = store$0.ListResult.createFrom;
+const $$createType15 = $models.MobileInfoDTO.createFrom;
 const $$createType16 = $Create.Nullable($$createType15);
-const $$createType17 = store$0.TaskStats.createFrom;
+const $$createType17 = store$0.ListResult.createFrom;
 const $$createType18 = $Create.Nullable($$createType17);
+const $$createType19 = store$0.TaskStats.createFrom;
+const $$createType20 = $Create.Nullable($$createType19);

@@ -27,6 +27,18 @@ type FieldDTO struct {
 	Position int      `json:"position"`
 }
 
+// MobileInfoDTO 移动端扫码访问的连接信息（设置页展示）：
+// URL 已含访问令牌；QRPNG 是首选 URL 的二维码 data URI（生成失败为空串）。
+// URL/QRPNG 按候选网卡一一对应（URLs[i] ↔ QRPNGs[i]），供首选 IP 不可达时切换。
+type MobileInfoDTO struct {
+	Addr   string   `json:"addr"`
+	URL    string   `json:"url"`
+	Token  string   `json:"token"`
+	QRPNG  string   `json:"qr_png"`
+	URLs   []string `json:"urls,omitempty"`
+	QRPNGs []string `json:"qr_pngs,omitempty"`
+}
+
 // fieldDTO store.Field → wire。
 func fieldDTO(f *store.Field) *FieldDTO {
 	return &FieldDTO{
@@ -241,6 +253,22 @@ func (s *TaskService) LoadPrefs() (*store.ViewPrefs, error) {
 // 不广播 tasks:changed：前端保存后自行按新偏好重查。
 func (s *TaskService) SavePrefs(p *store.ViewPrefs) error {
 	return s.repo.SaveViewPrefs(p)
+}
+
+// MobileInfo 返回移动端扫码访问的连接信息与二维码 PNG（设置页展示）。
+// 移动端服务未启动（异常场景）时返回 nil；前端按未启用兜底。
+func (s *TaskService) MobileInfo() (*MobileInfoDTO, error) {
+	if mobileCache == nil {
+		return nil, nil
+	}
+	return &MobileInfoDTO{
+		Addr:   mobileCache.info.Addr,
+		URL:    mobileCache.info.URL,
+		Token:  mobileCache.info.Token,
+		QRPNG:  mobileCache.qr,
+		URLs:   mobileCache.info.URLs,
+		QRPNGs: mobileCache.qrs,
+	}, nil
 }
 
 // Log 前端日志通道：window.onerror / unhandledrejection 上报到 Go 侧 stderr，

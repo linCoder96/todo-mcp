@@ -47,7 +47,44 @@ onMounted(async () => {
     } catch {
         // 偏好损坏按跟随系统处理（store.LoadPrefs 同样容错）
     }
+    // 移动端连接信息（扫码卡片）：失败时静默，按未启用兜底。
+    try {
+        const info = await api.MobileInfo();
+        if (info) {
+            mobileUrl.value = info.url;
+            mobileQr.value = info.qr_png;
+            mobileUrls.value = (info.urls ?? []).map((u, i) => ({ url: u, qr: (info.qr_pngs ?? [])[i] ?? "" }));
+            if (mobileUrls.value.length === 0 && mobileUrl.value) {
+                mobileUrls.value = [{ url: mobileUrl.value, qr: mobileQr.value }];
+            }
+        }
+    } catch {
+        // 服务未启动等异常：卡片显示不可用提示
+    }
 });
+
+// ---------- 移动端扫码访问卡片 ----------
+const mobileUrl = ref("");
+const mobileQr = ref("");
+const mobileUrls = ref<{ url: string; qr: string }[]>([]);
+const mobileCopy = ref(false);
+const mobileIndex = ref(0);
+
+async function copyMobileUrl() {
+    const u = mobileUrls.value[mobileIndex.value]?.url ?? mobileUrl.value;
+    if (!u) return;
+    try {
+        await navigator.clipboard.writeText(u);
+        mobileCopy.value = true;
+        setTimeout(() => (mobileCopy.value = false), 1600);
+    } catch {
+        toast("复制失败，请手动选中 URL", "error");
+    }
+}
+
+function pickMobile(i: number) {
+    mobileIndex.value = i;
+}
 
 const intro = computed(() => [
     { k: "双模式", v: "同一个 exe：无参数启动 GUI；加 --mcp 以 stdio 运行 MCP server，共享同一 SQLite。" },
@@ -94,6 +131,37 @@ async function copyConfig() {
                     <span class="theme-hint">{{ m.hint }}</span>
                 </button>
             </div>
+        </section>
+
+        <section class="card">
+            <h3 class="section-title">移动端访问</h3>
+            <p class="section-hint">同一 Wi-Fi 下用手机扫码即可在浏览器里查看与更新待办（只做基础功能）。</p>
+
+            <div v-if="mobileUrls.length > 0" class="mobile-box">
+                <div class="mobile-qr">
+                    <img v-if="mobileUrls[mobileIndex].qr" :src="mobileUrls[mobileIndex].qr" alt="扫码访问二维码" class="mobile-qr-img" />
+                    <p v-else class="mobile-nourl">二维码生成失败</p>
+                </div>
+                <div class="mobile-info">
+                    <p class="mobile-label">访问地址</p>
+                    <p class="mobile-url">{{ mobileUrls[mobileIndex].url }}</p>
+                    <button class="small copy-btn" :class="{ copied: mobileCopy }" @click="copyMobileUrl">
+                        {{ mobileCopy ? "已复制" : "复制" }}
+                    </button>
+                    <p v-if="mobileUrls.length > 1" class="mobile-hint">检测到多个网卡：如首选地址连不上，请切换到其它地址。</p>
+                    <div v-if="mobileUrls.length > 1" class="mobile-switch">
+                        <button
+                            v-for="(_, i) in mobileUrls"
+                            :key="i"
+                            class="mobile-switch-item"
+                            :class="{ active: mobileIndex === i }"
+                            @click="pickMobile(i)"
+                        >{{ i + 1 }}</button>
+                    </div>
+                </div>
+            </div>
+            <p v-else class="mobile-nourl">移动端服务未启动。重启应用后重试；若持续不可用，请查看日志（MOBILE listening）。</p>
+            <p class="section-hint">提示：手机与电脑需在同一局域网；公司网络或访客 Wi-Fi 可能隔离设备（AP 隔离），无法互访。</p>
         </section>
 
         <section class="card">
@@ -239,6 +307,49 @@ async function copyConfig() {
 .cfg-code code { font: inherit; }
 .copy-btn { flex-shrink: 0; align-self: flex-start; min-width: 52px; }
 .copy-btn.copied { color: var(--ok); border-color: var(--ok); }
+
+/* 移动端访问卡片：二维码 + 地址 + 多网卡切换 */
+.mobile-box { display: flex; gap: 16px; align-items: flex-start; }
+.mobile-qr {
+    flex-shrink: 0;
+    width: 128px;
+    height: 128px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #fff;
+    overflow: hidden;
+}
+.mobile-qr-img { width: 100%; height: 100%; object-fit: contain; }
+.mobile-info { flex: 1; min-width: 0; }
+.mobile-label { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 4px; }
+.mobile-url {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--text);
+    word-break: break-all;
+    margin: 0 0 8px;
+    line-height: 1.5;
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+}
+.mobile-hint { font-size: 11.5px; color: var(--faint); margin: 8px 0 0; line-height: 1.5; }
+.mobile-switch { display: flex; gap: 6px; margin-top: 10px; }
+.mobile-switch-item {
+    width: 24px; height: 24px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--muted);
+    font-size: 12px; font-weight: 600;
+    cursor: pointer;
+}
+.mobile-switch-item.active { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+.mobile-nourl { font-size: 12.5px; color: var(--faint); margin: 4px 0; line-height: 1.6; }
 
 @media (prefers-reduced-motion: reduce) {
     .theme-seg-item { transition: none; }
