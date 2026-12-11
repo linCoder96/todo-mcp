@@ -1,7 +1,7 @@
 // AI 聊天状态（detail.ts 同款模块级单例）：会话列表、当前会话、消息、
 // 流式缓冲与发送动作。流式增量来自 Go 侧 ai:delta 事件（initChat 注册监听，
 // main.ts 在 wails 环境调用一次）。
-import { ref } from "vue";
+import { reactive, ref } from "vue";
 import { Events } from "@wailsio/runtime";
 import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import { toast } from "./state";
@@ -9,6 +9,26 @@ import { appendDelta, deriveTitle, mergeWireMessages } from "./chat-logic";
 import type { ChatMessage, ChatSession } from "./chat-logic";
 
 export const chatOpen = ref(false);
+
+// ---------- 面板布局（2026-12-11-chat-layouts） ----------
+// 三种平铺形态：drawer=右侧抽屉（浮层，边看任务边对话）、split=左右分栏
+// （作为 .app 行 flex 的末位子项挤压主内容，非浮层）、fullscreen=整页铺满。
+// 用户点名要抽屉之外的平铺布局（左右 / 全屏），这里统一收口布局真源并持久化。
+export type ChatLayout = "drawer" | "split" | "fullscreen";
+const CHAT_LAYOUT_KEY = "todo-mcp.chatLayout";
+function loadChatLayout(): ChatLayout {
+    try {
+        const raw = localStorage.getItem(CHAT_LAYOUT_KEY);
+        if (raw === "drawer" || raw === "split" || raw === "fullscreen") return raw;
+    } catch { /* localStorage 不可用忽略（会话级体验） */ }
+    return "drawer";
+}
+export const chatLayout = ref<ChatLayout>(loadChatLayout());
+export function setChatLayout(l: ChatLayout) {
+    chatLayout.value = l;
+    try { localStorage.setItem(CHAT_LAYOUT_KEY, l); } catch { /* 忽略 */ }
+}
+
 export const chatSessions = ref<ChatSession[]>([]);
 export const chatSessionId = ref("");
 export const chatMessages = ref<ChatMessage[]>([]); // 当前会话持久化消息
@@ -34,9 +54,12 @@ export interface ToolRun {
 export const chatToolRuns = ref<Record<string, ToolRun>>({});
 
 // 各会话独立的流式缓冲：切换会话时保留另一会话的进行中文本。
-const streamBuffers = new Map<string, string>();
+// 必须是响应式 Map：chatViewMessages() 里的 .get 会被视图 computed 追踪，
+// 普通 Map 不触发依赖收集 → ai:delta 到达视图不失效，回复憋到 ai:done
+// 一次性出现（表现为「非流式」）。
+const streamBuffers = reactive(new Map<string, string>());
 // 思考流缓冲（ai:reasoning；只在生成中存在，轮次边界/结束即清）。
-const reasoningBuffers = new Map<string, string>();
+const reasoningBuffers = reactive(new Map<string, string>());
 
 // 视图消息 = 持久化消息 + 当前会话的流式占位（含思考流）。
 export function chatViewMessages(): ChatMessage[] {
