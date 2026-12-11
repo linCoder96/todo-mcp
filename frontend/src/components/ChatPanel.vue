@@ -14,6 +14,7 @@ import {
 } from "../chat";
 import { STREAMING_ID, toolCallNames } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
+import { chatLayout, setChatLayout } from "../chat";
 import { confirmAction } from "../confirm";
 
 // Markdown 渲染：marked 解析 + DOMPurify 消毒（模型输出不可信），链接统一
@@ -105,10 +106,31 @@ function onSessionChange(e: Event) {
 </script>
 
 <template>
-    <div v-if="chatOpen" class="chat-panel">
+    <div v-if="chatOpen" class="chat-panel" :class="`layout-${chatLayout}`">
         <header class="chat-header">
             <div class="chat-title-row">
                 <h2>AI 助手</h2>
+                <!-- 布局切换：抽屉 / 左右分栏 / 全屏（用户点名要抽屉外的平铺形态） -->
+                <div class="chat-layout-switch" role="group" aria-label="面板布局">
+                    <button
+                        class="small ghost layout-btn"
+                        :class="{ on: chatLayout === 'drawer' }"
+                        title="右侧抽屉"
+                        @click="setChatLayout('drawer')"
+                    >▭</button>
+                    <button
+                        class="small ghost layout-btn"
+                        :class="{ on: chatLayout === 'split' }"
+                        title="左右分栏"
+                        @click="setChatLayout('split')"
+                    >◫</button>
+                    <button
+                        class="small ghost layout-btn"
+                        :class="{ on: chatLayout === 'fullscreen' }"
+                        title="全屏"
+                        @click="setChatLayout('fullscreen')"
+                    >⛶</button>
+                </div>
                 <button class="small ghost" title="关闭" @click="closeChat">✕</button>
             </div>
             <div class="chat-session-row">
@@ -196,10 +218,35 @@ function onSessionChange(e: Event) {
 </template>
 
 <style scoped>
-.chat-panel { position: fixed; right: 0; top: 0; bottom: 0; width: min(420px, 94vw); z-index: 125; background: var(--card); border-left: 1px solid var(--border); box-shadow: -8px 0 30px rgba(0,0,0,0.18); display: flex; flex-direction: column; }
+/* 三种布局共用：都占满视口高（抽屉/全屏 fixed，分栏参与 .app flex 行）。
+   抽屉仍走右侧浮层（z-index 压在内容上）；左右分栏是非浮层的 flex 末位子项，
+   挤占主内容宽度；全屏铺满整个视口。 */
+.chat-panel {
+    display: flex; flex-direction: column;
+    background: var(--card);
+    min-width: 0;
+}
+.chat-panel.layout-drawer {
+    position: fixed; right: 0; top: 0; bottom: 0;
+    width: min(420px, 94vw); z-index: 125;
+    border-left: 1px solid var(--border);
+    box-shadow: -8px 0 30px rgba(0,0,0,0.18);
+}
+.chat-panel.layout-split {
+    position: static; flex: 0 0 min(400px, 42vw); height: 100%;
+    border-left: 1px solid var(--border);
+    box-shadow: none;
+}
+.chat-panel.layout-fullscreen {
+    position: fixed; inset: 0; z-index: 125;
+    border: none; box-shadow: none;
+}
 .chat-header { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
-.chat-title-row { display: flex; align-items: center; justify-content: space-between; }
+.chat-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .chat-title-row h2 { font-size: 15px; margin: 0; }
+.chat-layout-switch { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
+.layout-btn { font-size: 13px; line-height: 1; padding: 2px 6px; }
+.layout-btn.on { background: var(--primary-soft); color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, transparent); }
 .chat-session-row { display: flex; align-items: center; gap: 4px; }
 .session-select {
     flex: 1; min-width: 0;

@@ -17,7 +17,7 @@ import { toasts } from "../state";
     display: flex;
     flex-direction: column;
     gap: 8px;
-    z-index: 100;
+    z-index: 140; /* 高于 AI 面板（drawer/fullscreen z=125），低于编辑弹窗(150)与确认(200) */
     max-width: 420px;
 }
 .toast {
