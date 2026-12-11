@@ -16,6 +16,17 @@ const MODES: { value: ThemeMode; label: string; hint: string }[] = [
     { value: "dark", label: "深色", hint: "固定深色，不随系统变化" },
 ];
 
+// 左侧分区导航：一次只显示一个分区的卡片（v-show 保留已取数据与未保存草稿，
+// 切走再切回不丢表单）。
+type SettingsTab = "appearance" | "ai" | "mobile" | "mcp";
+const TABS: { id: SettingsTab; label: string }[] = [
+    { id: "appearance", label: "外观" },
+    { id: "ai", label: "AI 模型" },
+    { id: "mobile", label: "移动端访问" },
+    { id: "mcp", label: "MCP 接入" },
+];
+const activeTab = ref<SettingsTab>("appearance");
+
 async function choose(m: ThemeMode) {
     applyMode(m);
     try {
@@ -215,155 +226,237 @@ async function copyConfig() {
 
 <template>
     <div class="settings">
-        <h2 class="settings-title">设置</h2>
-        <section class="card">
-            <h3 class="section-title">外观</h3>
-            <p class="section-hint">主题选择会保存到本地偏好，下次启动沿用。</p>
-            <div class="theme-seg" role="radiogroup" aria-label="主题">
-                <button
-                    v-for="m in MODES"
-                    :key="m.value"
-                    class="theme-seg-item"
-                    :class="{ active: mode === m.value }"
-                    role="radio"
-                    :aria-checked="mode === m.value"
-                    @click="choose(m.value)"
-                >
-                    <span class="theme-name">{{ m.label }}</span>
-                    <span class="theme-hint">{{ m.hint }}</span>
-                </button>
-            </div>
-        </section>
-
-        <section class="card">
-            <h3 class="section-title">AI 模型</h3>
-            <p class="section-hint">配置后可在左侧「✦ AI 助手」面板直接对话操作待办；密钥只保存在本机数据库。</p>
-
-            <div class="theme-seg ai-seg" role="radiogroup" aria-label="AI 协议">
-                <button
-                    v-for="p in AI_PROTOCOLS"
-                    :key="p.value"
-                    class="theme-seg-item ai-seg-item"
-                    :class="{ active: aiForm.protocol === p.value }"
-                    role="radio"
-                    :aria-checked="aiForm.protocol === p.value"
-                    :title="p.hint"
-                    @click="aiForm.protocol = p.value"
-                >{{ p.label }}</button>
-            </div>
-            <p class="section-hint ai-proto-hint">{{ aiProtocolMeta.hint }}</p>
-
-            <div class="ai-form">
-                <label class="ai-field">
-                    <span class="ai-label">端点地址</span>
-                    <input v-model="aiForm.base_url" type="text" :placeholder="aiProtocolMeta.placeholder" spellcheck="false" />
-                </label>
-                <label class="ai-field">
-                    <span class="ai-label">API Key</span>
-                    <span class="ai-key-row">
-                        <input
-                            v-model="aiForm.api_key"
-                            :type="aiKeyVisible ? 'text' : 'password'"
-                            placeholder="sk-…（本地推理可留空）"
-                            spellcheck="false"
-                            autocomplete="off"
-                        />
-                        <button class="small ghost ai-key-toggle" type="button" @click="aiKeyVisible = !aiKeyVisible">
-                            {{ aiKeyVisible ? "隐藏" : "显示" }}
-                        </button>
-                    </span>
-                </label>
-                <label class="ai-field">
-                    <span class="ai-label">模型名</span>
-                    <input v-model="aiForm.model" type="text" placeholder="如 deepseek-chat / claude-sonnet-4-5 / gemini-2.0-flash" spellcheck="false" />
-                </label>
-                <label class="ai-field">
-                    <span class="ai-label">助手人设（可选）</span>
-                    <textarea v-model="aiForm.persona" rows="4" placeholder="留空用内置助手。写你希望它扮演的角色与风格，例如：你是我的项目协调员，说话直接，汇报只给结论和风险。"></textarea>
-                </label>
-            </div>
-
-            <div class="ai-actions">
-                <button class="primary small" :disabled="aiSaving" @click="saveAI">{{ aiSaving ? "保存中…" : "保存" }}</button>
-                <button class="small" :disabled="aiTesting" @click="testAI">{{ aiTesting ? "连接中…" : "测试连接" }}</button>
-                <span v-if="aiTestReply" class="ai-test-reply">模型回复：{{ aiTestReply }}</span>
-            </div>
-        </section>
-
-        <section class="card">
-            <h3 class="section-title">移动端访问</h3>
-            <p class="section-hint">同一 Wi-Fi 下用手机扫码即可在浏览器里查看与更新待办（只做基础功能）。</p>
-
-            <div v-if="mobileUrls.length > 0" class="mobile-box">
-                <div class="mobile-qr">
-                    <img v-if="mobileUrls[mobileIndex].qr" :src="mobileUrls[mobileIndex].qr" alt="扫码访问二维码" class="mobile-qr-img" />
-                    <p v-else class="mobile-nourl">二维码生成失败</p>
-                </div>
-                <div class="mobile-info">
-                    <p class="mobile-label">访问地址</p>
-                    <p class="mobile-url">{{ mobileUrls[mobileIndex].url }}</p>
-                    <button class="small copy-btn" :class="{ copied: mobileCopy }" @click="copyMobileUrl">
-                        {{ mobileCopy ? "已复制" : "复制" }}
+        <nav class="settings-nav" role="tablist" aria-label="设置分区" aria-orientation="vertical">
+            <h2 class="settings-title">设置</h2>
+            <button
+                v-for="t in TABS"
+                :id="`settings-tab-${t.id}`"
+                :key="t.id"
+                class="nav-item"
+                :class="{ active: activeTab === t.id }"
+                role="tab"
+                :aria-selected="activeTab === t.id"
+                :aria-controls="`settings-panel-${t.id}`"
+                @click="activeTab = t.id"
+            >{{ t.label }}</button>
+        </nav>
+        <div class="settings-body">
+            <section
+                v-show="activeTab === 'appearance'"
+                id="settings-panel-appearance"
+                class="card"
+                role="tabpanel"
+                aria-labelledby="settings-tab-appearance"
+            >
+                <h3 class="section-title">外观</h3>
+                <p class="section-hint">主题选择会保存到本地偏好，下次启动沿用。</p>
+                <div class="theme-seg" role="radiogroup" aria-label="主题">
+                    <button
+                        v-for="m in MODES"
+                        :key="m.value"
+                        class="theme-seg-item"
+                        :class="{ active: mode === m.value }"
+                        role="radio"
+                        :aria-checked="mode === m.value"
+                        @click="choose(m.value)"
+                    >
+                        <span class="theme-name">{{ m.label }}</span>
+                        <span class="theme-hint">{{ m.hint }}</span>
                     </button>
-                    <p v-if="mobileUrls.length > 1" class="mobile-hint">检测到多个网卡：如首选地址连不上，请切换到其它地址。</p>
-                    <div v-if="mobileUrls.length > 1" class="mobile-switch">
-                        <button
-                            v-for="(_, i) in mobileUrls"
-                            :key="i"
-                            class="mobile-switch-item"
-                            :class="{ active: mobileIndex === i }"
-                            @click="pickMobile(i)"
-                        >{{ i + 1 }}</button>
+                </div>
+            </section>
+
+            <section
+                v-show="activeTab === 'ai'"
+                id="settings-panel-ai"
+                class="card"
+                role="tabpanel"
+                aria-labelledby="settings-tab-ai"
+            >
+                <h3 class="section-title">AI 模型</h3>
+                <p class="section-hint">配置后可在左侧「✦ AI 助手」面板直接对话操作待办；密钥只保存在本机数据库。</p>
+
+                <div class="theme-seg ai-seg" role="radiogroup" aria-label="AI 协议">
+                    <button
+                        v-for="p in AI_PROTOCOLS"
+                        :key="p.value"
+                        class="theme-seg-item ai-seg-item"
+                        :class="{ active: aiForm.protocol === p.value }"
+                        role="radio"
+                        :aria-checked="aiForm.protocol === p.value"
+                        :title="p.hint"
+                        @click="aiForm.protocol = p.value"
+                    >{{ p.label }}</button>
+                </div>
+                <p class="section-hint ai-proto-hint">{{ aiProtocolMeta.hint }}</p>
+
+                <div class="ai-form">
+                    <label class="ai-field">
+                        <span class="ai-label">端点地址</span>
+                        <input v-model="aiForm.base_url" type="text" :placeholder="aiProtocolMeta.placeholder" spellcheck="false" />
+                    </label>
+                    <label class="ai-field">
+                        <span class="ai-label">API Key</span>
+                        <span class="ai-key-row">
+                            <input
+                                v-model="aiForm.api_key"
+                                :type="aiKeyVisible ? 'text' : 'password'"
+                                placeholder="sk-…（本地推理可留空）"
+                                spellcheck="false"
+                                autocomplete="off"
+                            />
+                            <button class="small ghost ai-key-toggle" type="button" @click="aiKeyVisible = !aiKeyVisible">
+                                {{ aiKeyVisible ? "隐藏" : "显示" }}
+                            </button>
+                        </span>
+                    </label>
+                    <label class="ai-field">
+                        <span class="ai-label">模型名</span>
+                        <input v-model="aiForm.model" type="text" placeholder="如 deepseek-chat / claude-sonnet-4-5 / gemini-2.0-flash" spellcheck="false" />
+                    </label>
+                    <label class="ai-field">
+                        <span class="ai-label">助手人设（可选）</span>
+                        <textarea v-model="aiForm.persona" rows="4" placeholder="留空用内置助手。写你希望它扮演的角色与风格，例如：你是我的项目协调员，说话直接，汇报只给结论和风险。"></textarea>
+                    </label>
+                </div>
+
+                <div class="ai-actions">
+                    <button class="primary small" :disabled="aiSaving" @click="saveAI">{{ aiSaving ? "保存中…" : "保存" }}</button>
+                    <button class="small" :disabled="aiTesting" @click="testAI">{{ aiTesting ? "连接中…" : "测试连接" }}</button>
+                    <span v-if="aiTestReply" class="ai-test-reply">模型回复：{{ aiTestReply }}</span>
+                </div>
+            </section>
+
+            <section
+                v-show="activeTab === 'mobile'"
+                id="settings-panel-mobile"
+                class="card"
+                role="tabpanel"
+                aria-labelledby="settings-tab-mobile"
+            >
+                <h3 class="section-title">移动端访问</h3>
+                <p class="section-hint">同一 Wi-Fi 下用手机扫码即可在浏览器里查看与更新待办（只做基础功能）。</p>
+
+                <div v-if="mobileUrls.length > 0" class="mobile-box">
+                    <div class="mobile-qr">
+                        <img v-if="mobileUrls[mobileIndex].qr" :src="mobileUrls[mobileIndex].qr" alt="扫码访问二维码" class="mobile-qr-img" />
+                        <p v-else class="mobile-nourl">二维码生成失败</p>
+                    </div>
+                    <div class="mobile-info">
+                        <p class="mobile-label">访问地址</p>
+                        <p class="mobile-url">{{ mobileUrls[mobileIndex].url }}</p>
+                        <button class="small copy-btn" :class="{ copied: mobileCopy }" @click="copyMobileUrl">
+                            {{ mobileCopy ? "已复制" : "复制" }}
+                        </button>
+                        <p v-if="mobileUrls.length > 1" class="mobile-hint">检测到多个网卡：如首选地址连不上，请切换到其它地址。</p>
+                        <div v-if="mobileUrls.length > 1" class="mobile-switch">
+                            <button
+                                v-for="(_, i) in mobileUrls"
+                                :key="i"
+                                class="mobile-switch-item"
+                                :class="{ active: mobileIndex === i }"
+                                @click="pickMobile(i)"
+                            >{{ i + 1 }}</button>
+                        </div>
                     </div>
                 </div>
-            </div>
-            <p v-else class="mobile-nourl">移动端服务未启动。重启应用后重试；若持续不可用，请查看日志（MOBILE listening）。</p>
+                <p v-else class="mobile-nourl">移动端服务未启动。重启应用后重试；若持续不可用，请查看日志（MOBILE listening）。</p>
 
-            <div class="mobile-regen">
-                <button class="small copy-btn" :disabled="regenerating || mobileUrls.length === 0" @click="regenerateMobile">
-                    {{ regenerating ? "生成中…" : "重新生成令牌" }}
-                </button>
-                <p class="mobile-regen-hint">
-                    地址与令牌已固定：重启应用后二维码不变，扫码一次长期可用（换 Wi-Fi 导致 IP 变化时需用新地址重扫）。
-                    怀疑地址泄露时点此重新生成，旧地址立即失效。
-                </p>
-            </div>
-            <p class="section-hint">提示：手机与电脑需在同一局域网；公司网络或访客 Wi-Fi 可能隔离设备（AP 隔离），无法互访。</p>
-        </section>
-
-        <section class="card">
-            <h3 class="section-title">MCP 接入</h3>
-            <div v-for="row in intro" :key="row.k" class="intro-row">
-                <span class="intro-key">{{ row.k }}</span>
-                <span class="intro-value">{{ row.v }}</span>
-            </div>
-            <p class="section-hint">24 个工具涵盖任务（含 start_task 开始 / reopen_task 重开）、字段、附件、归档与协作动态；详情见 docs/mcp.md。</p>
-
-            <div class="install">
-                <h4 class="install-title">本地接入 AI 客户端</h4>
-                <ol class="install-steps">
-                    <li>
-                        <span class="step-no">1</span>
-                        <span class="step-body">把 <code>todo-mcp.exe</code> 放到一个固定目录（如 <code>D:\apps\todo-mcp\</code>）。GUI 与 MCP 同一个 exe，双击开窗口，加 <code>--mcp</code> 给 AI 用。</span>
-                    </li>
-                    <li>
-                        <span class="step-no">2</span>
-                        <span class="step-body">在 AI 客户端的 MCP 配置里加一条服务器，<code>command</code> 填 exe 的<b>绝对路径</b>，<code>args</code> 填 <code>["--mcp"]</code>。下方 JSON 直接复制，改成本机的 exe 路径即可：</span>
-                    </li>
-                </ol>
-                <div class="cfg">
-                    <pre class="cfg-code"><code>{{ mcpConfig }}</code></pre>
-                    <button class="small copy-btn" :class="{ copied }" @click="copyConfig">{{ copied ? "已复制" : "复制" }}</button>
+                <div class="mobile-regen">
+                    <button class="small copy-btn" :disabled="regenerating || mobileUrls.length === 0" @click="regenerateMobile">
+                        {{ regenerating ? "生成中…" : "重新生成令牌" }}
+                    </button>
+                    <p class="mobile-regen-hint">
+                        地址与令牌已固定：重启应用后二维码不变，扫码一次长期可用（换 Wi-Fi 导致 IP 变化时需用新地址重扫）。
+                        怀疑地址泄露时点此重新生成，旧地址立即失效。
+                    </p>
                 </div>
-                <p class="section-hint">Claude Desktop、ZCode（<code>mcp.servers</code>）等支持「stdio + command」的客户端通用此配置；Windows 路径反斜杠写成 <code>\\</code> 或用正斜杠 <code>/</code>。配置后重启客户端，新建的任务约 2 秒内会同步到 GUI。</p>
-            </div>
-        </section>
+                <p class="section-hint">提示：手机与电脑需在同一局域网；公司网络或访客 Wi-Fi 可能隔离设备（AP 隔离），无法互访。</p>
+            </section>
+
+            <section
+                v-show="activeTab === 'mcp'"
+                id="settings-panel-mcp"
+                class="card"
+                role="tabpanel"
+                aria-labelledby="settings-tab-mcp"
+            >
+                <h3 class="section-title">MCP 接入</h3>
+                <div v-for="row in intro" :key="row.k" class="intro-row">
+                    <span class="intro-key">{{ row.k }}</span>
+                    <span class="intro-value">{{ row.v }}</span>
+                </div>
+                <p class="section-hint">24 个工具涵盖任务（含 start_task 开始 / reopen_task 重开）、字段、附件、归档与协作动态；详情见 docs/mcp.md。</p>
+
+                <div class="install">
+                    <h4 class="install-title">本地接入 AI 客户端</h4>
+                    <ol class="install-steps">
+                        <li>
+                            <span class="step-no">1</span>
+                            <span class="step-body">把 <code>todo-mcp.exe</code> 放到一个固定目录（如 <code>D:\apps\todo-mcp\</code>）。GUI 与 MCP 同一个 exe，双击开窗口，加 <code>--mcp</code> 给 AI 用。</span>
+                        </li>
+                        <li>
+                            <span class="step-no">2</span>
+                            <span class="step-body">在 AI 客户端的 MCP 配置里加一条服务器，<code>command</code> 填 exe 的<b>绝对路径</b>，<code>args</code> 填 <code>["--mcp"]</code>。下方 JSON 直接复制，改成本机的 exe 路径即可：</span>
+                        </li>
+                    </ol>
+                    <div class="cfg">
+                        <pre class="cfg-code"><code>{{ mcpConfig }}</code></pre>
+                        <button class="small copy-btn" :class="{ copied }" @click="copyConfig">{{ copied ? "已复制" : "复制" }}</button>
+                    </div>
+                    <p class="section-hint">Claude Desktop、ZCode（<code>mcp.servers</code>）等支持「stdio + command」的客户端通用此配置；Windows 路径反斜杠写成 <code>\\</code> 或用正斜杠 <code>/</code>。配置后重启客户端，新建的任务约 2 秒内会同步到 GUI。</p>
+                </div>
+            </section>
+        </div>
     </div>
 </template>
 
 <style scoped>
-.settings { height: 100%; overflow: auto; padding: 14px 16px 20px; }
-.settings-title { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 12px; }
+/* 左侧分区导航 + 右侧单卡片内容区（沿用侧栏视觉：透明按钮、激活主色软底 + 左指示条）。
+   根元素同时带 App 的 .main-panel（flex-direction: column），这里显式覆盖为 row。 */
+.settings { height: 100%; display: flex; flex-direction: row; min-width: 0; overflow: hidden; }
+.settings-nav {
+    width: 156px;
+    flex-shrink: 0;
+    overflow: auto;
+    padding: 14px 10px;
+    border-right: 1px solid var(--border);
+    background: color-mix(in srgb, var(--card) 60%, transparent);
+    backdrop-filter: var(--blur);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.settings-title { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 12px; padding: 0 12px; }
+.nav-item {
+    text-align: left;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    position: relative;
+    transition: background 120ms ease, color 120ms ease;
+}
+.nav-item:hover { background: var(--hover); color: var(--text); }
+.nav-item.active {
+    background: var(--primary-soft);
+    color: var(--primary);
+    font-weight: 600;
+}
+.nav-item.active::before {
+    content: "";
+    position: absolute;
+    left: -10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--primary);
+}
+.settings-body { flex: 1; min-width: 0; overflow: auto; padding: 14px 16px 20px; }
+.settings-body .card { margin-bottom: 0; }
 .card {
     background: var(--card);
     border: 1px solid var(--border);
@@ -540,7 +633,24 @@ async function copyConfig() {
 .ai-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .ai-test-reply { font-size: 12px; color: var(--ok); word-break: break-all; }
 
+/* 窄窗口：左栏折成顶部横向页签（设置页仍可用，不被导航挤扁） */
+@media (max-width: 720px) {
+    .settings { flex-direction: column; }
+    .settings-nav {
+        width: auto;
+        flex-direction: row;
+        align-items: center;
+        overflow-x: auto;
+        padding: 8px 10px;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+    }
+    .settings-title { margin: 0 8px 0 2px; padding: 0; }
+    .nav-item { white-space: nowrap; padding: 6px 12px; }
+    .nav-item.active::before { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .theme-seg-item { transition: none; }
+    .theme-seg-item, .nav-item { transition: none; }
 }
 </style>
