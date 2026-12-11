@@ -61,6 +61,28 @@ func (r *TaskRepo) SubtaskProgress(parentID string) (done, total int, err error)
 	return done, total, nil
 }
 
+// unfinishedSubtaskTitles 返回未完成子任务的标题（完成守卫的错误信息用，按
+// id 序稳定列出）。事务内传 tx，事务外传 r.db。
+func unfinishedSubtaskTitles(q queryer, parentID string) ([]string, error) {
+	rows, err := q.Query(
+		`SELECT title FROM tasks WHERE parent_id = ? AND status != ? ORDER BY id`,
+		parentID, StatusDone,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	titles := make([]string, 0)
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			return nil, err
+		}
+		titles = append(titles, title)
+	}
+	return titles, rows.Err()
+}
+
 // Subtasks 返回父任务的直接子任务（默认排序，含详情）；无子任务返回空切片。
 // Limit 给 RowCeiling：Query 不带 Limit 会被钳到 1（防病态数据的默认钳制），
 // 这里要的是全部子任务。

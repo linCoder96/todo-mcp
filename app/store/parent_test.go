@@ -6,6 +6,7 @@ package store
 // 本文件覆盖挂靠校验、换父补丁、parent 筛选与进度查询。
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -83,6 +84,8 @@ func TestParentBindingValidation(t *testing.T) {
 		t.Fatalf("错误应说明只能挂顶层: %v", err)
 	}
 
+	// 按拒绝式语义收口：先完成子任务，父任务才能完成（guard 见 task 3 用例）。
+	mustComplete(t, repo, sub.ID)
 	mustComplete(t, repo, parent.ID)
 	if _, err := repo.Create(TaskInput{Title: "迟到的子任务", ParentID: &parent.ID}); err == nil {
 		t.Fatal("给已完成的父任务加子任务应报错")
@@ -196,5 +199,104 @@ func TestListFilterByParent(t *testing.T) {
 	}
 	if res.Total != 2 {
 		t.Fatalf("OnlyTopLevel 应优先，得到 %d 条", res.Total)
+	}
+}
+
+// TestCompleteParentGuard：拒绝式完成——父存在未完成子任务时 complete 被拒，
+// 错误列出未完成子任务标题；全部子完成后再完成父成功。
+func TestCompleteParentGuard(t *testing.T) {
+	db, _ := newTestDB(t)
+	repo := NewTaskRepo(db)
+
+	parent := mustCreate(t, repo, input("父任务"))
+	c1 := mustCreate(t, repo, TaskInput{Title: "子一", ParentID: &parent.ID})
+	c2 := mustCreate(t, repo, TaskInput{Title: "子二", ParentID: &parent.ID})
+	mustComplete(t, repo, c2.ID)
+
+	_, err := repo.Complete(parent.ID)
+	if err == nil {
+		t.Fatal("存在未完成子任务时完成父任务应被拒绝")
+	}
+	if !strings.Contains(err.Error(), "未完成的子任务") || !strings.Contains(err.Error(), "子一") {
+		t.Fatalf("错误应列出未完成子任务: %v", err)
+	}
+	got, _ := repo.Get(parent.ID)
+	if got.Status != StatusPending {
+		t.Fatalf("被拒后父任务状态不应变化，得到 %d", got.Status)
+	}
+
+	mustComplete(t, repo, c1.ID)
+	if _, err := repo.Complete(parent.ID); err != nil {
+		t.Fatalf("子任务全部完成后父任务应可完成: %v", err)
+	}
+}
+
+// TestRemoveCascade：删除父任务级联物理删除全部子任务及其附属数据；单删子任务不影响父。
+func TestRemoveCascade(t *testing.T) {
+	db, _ := newTestDB(t)
+	repo := NewTaskRepo(db)
+
+	parent := mustCreate(t, repo, input("父任务"))
+	c1 := mustCreate(t, repo, TaskInput{Title: "子一", ParentID: &parent.ID})
+	c2 := mustCreate(t, repo, TaskInput{Title: "子二", ParentID: &parent.ID})
+	if _, err := repo.AddComment(c1.ID, "mcp", "AI", "进度备注"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.Remove(parent.ID); err != nil {
+		t.Fatalf("删除父任务失败: %v", err)
+	}
+	for _, id := range []string{c1.ID, c2.ID} {
+		if _, err := repo.Get(id); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("子任务 %s 应已级联删除，得到 %v", id, err)
+		}
+	}
+	var comments int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM task_comments`).Scan(&comments); err != nil {
+		t.Fatal(err)
+	}
+	if comments != 0 {
+		t.Fatalf("子任务动态应级联清空，剩 %d 条", comments)
+	}
+
+	// 单删子任务不影响父任务。
+	p2 := mustCreate(t, repo, input("父二"))
+	s2 := mustCreate(t, repo, TaskInput{Title: "子二一", ParentID: &p2.ID})
+	if _, err := repo.Remove(s2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Get(p2.ID); err != nil {
+		t.Fatalf("删除子任务不应影响父任务: %v", err)
+	}
+}
+
+// TestArchiveCascade：归档/取消归档父任务时子任务级联联动（拍板语义①）。
+func TestArchiveCascade(t *testing.T) {
+	db, _ := newTestDB(t)
+	repo := NewTaskRepo(db)
+
+	parent := mustCreate(t, repo, input("父任务"))
+	c1 := mustCreate(t, repo, TaskInput{Title: "子一", ParentID: &parent.ID})
+	c2 := mustCreate(t, repo, TaskInput{Title: "子二", ParentID: &parent.ID})
+	for _, id := range []string{c1.ID, c2.ID, parent.ID} {
+		mustComplete(t, repo, id)
+	}
+
+	if _, err := repo.Archive(parent.ID); err != nil {
+		t.Fatalf("归档父任务失败: %v", err)
+	}
+	for _, id := range []string{c1.ID, c2.ID} {
+		if got, _ := repo.Get(id); got.ArchivedAt == nil {
+			t.Fatalf("子任务 %s 应随父级联归档", id)
+		}
+	}
+
+	if _, err := repo.Unarchive(parent.ID); err != nil {
+		t.Fatalf("取消归档父任务失败: %v", err)
+	}
+	for _, id := range []string{c1.ID, c2.ID} {
+		if got, _ := repo.Get(id); got.ArchivedAt != nil {
+			t.Fatalf("子任务 %s 应随父级联取消归档", id)
+		}
 	}
 }

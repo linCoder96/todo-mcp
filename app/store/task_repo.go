@@ -433,6 +433,8 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 
 // Complete 标记完成：status=2（已完成）+ completed_at；幂等——已完成任务重复调用
 // 直接返回当前对象，不报错也不重写时间戳（design.md §4.4）。
+// 拒绝式完成守卫（2026-12-11 父子任务）：父任务存在未完成子任务时拒绝并列出
+// 标题（拍板语义③，见 parent.go 头注释）。
 func (r *TaskRepo) Complete(id string) (*Task, error) {
 	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
@@ -455,6 +457,11 @@ func (r *TaskRepo) Complete(id string) (*Task, error) {
 			return nil, err
 		}
 		return task, nil
+	}
+	if titles, err := unfinishedSubtaskTitles(tx, id); err != nil {
+		return nil, err
+	} else if len(titles) > 0 {
+		return nil, fmt.Errorf("存在未完成的子任务（%d 个）：%s；请先完成子任务", len(titles), strings.Join(titles, "、"))
 	}
 
 	now := time.Now().UnixMilli()
@@ -570,7 +577,9 @@ func (r *TaskRepo) StartTask(id string) (*Task, error) {
 	return task, nil
 }
 
-// Remove 物理删除（不幂等）：返回删除前完整快照供 agent 汇报。
+// Remove 物理删除（不幂等）：返回删除前完整快照供 agent 汇报。级联语义
+// （2026-12-11 父子任务）：删除父任务时一并物理删除其全部子任务（含各子的
+// 字段值/动态/附件行与文件）；MCP 层在调用前经 SubtaskProgress 报告删除数量。
 func (r *TaskRepo) Remove(id string) (*Task, error) {
 	tx, err := r.db.BeginTx(context.Background(), nil)
 	if err != nil {
@@ -582,6 +591,11 @@ func (r *TaskRepo) Remove(id string) (*Task, error) {
 	if errors.Is(err, ErrNotFound) {
 		return nil, notFound(id)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// 级联收集子任务 id（单层：子不会再有子）。
+	childIDs, err := subtaskIDs(tx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -603,8 +617,39 @@ func (r *TaskRepo) Remove(id string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 子任务逐个清附属数据；文件本体路径提交后删（文件系统无事务）。
+	type blobRef struct{ taskID, stored string }
+	childFiles := make([]blobRef, 0)
+	childImages := make([]blobRef, 0)
+	for _, cid := range childIDs {
+		files, err := r.removeTaskFileRows(tx, cid)
+		if err != nil {
+			return nil, err
+		}
+		for _, stored := range files {
+			childFiles = append(childFiles, blobRef{cid, stored})
+		}
+		if err := r.deleteFieldValues(tx, cid); err != nil {
+			return nil, err
+		}
+		if err := r.removeTaskComments(tx, cid); err != nil {
+			return nil, err
+		}
+		images, err := r.removeTaskImageRows(tx, cid)
+		if err != nil {
+			return nil, err
+		}
+		for _, stored := range images {
+			childImages = append(childImages, blobRef{cid, stored})
+		}
+	}
 	if _, err := tx.Exec(`DELETE FROM tasks WHERE id = ?`, id); err != nil {
 		return nil, fmt.Errorf("删除任务失败: %w", err)
+	}
+	if len(childIDs) > 0 {
+		if _, err := tx.Exec(`DELETE FROM tasks WHERE parent_id = ?`, id); err != nil {
+			return nil, fmt.Errorf("级联删除子任务失败: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -615,13 +660,25 @@ func (r *TaskRepo) Remove(id string) (*Task, error) {
 		for _, stored := range storedFiles {
 			_ = os.Remove(filepath.Join(dir, id, stored))
 		}
+		for _, ref := range childFiles {
+			_ = os.Remove(filepath.Join(dir, ref.taskID, ref.stored))
+		}
 		_ = os.Remove(filepath.Join(dir, id)) // 空目录顺手带走
+		for _, cid := range childIDs {
+			_ = os.Remove(filepath.Join(dir, cid))
+		}
 	}
 	if dir, dirErr := r.imagesDir(); dirErr == nil {
 		for _, stored := range storedImages {
 			_ = os.Remove(filepath.Join(dir, id, stored))
 		}
+		for _, ref := range childImages {
+			_ = os.Remove(filepath.Join(dir, ref.taskID, ref.stored))
+		}
 		_ = os.Remove(filepath.Join(dir, id)) // 空目录顺手带走
+		for _, cid := range childIDs {
+			_ = os.Remove(filepath.Join(dir, cid))
+		}
 	}
 	return task, nil
 }
@@ -663,6 +720,14 @@ func (r *TaskRepo) Archive(id string) (*Task, error) {
 		now, now, id,
 	); err != nil {
 		return nil, fmt.Errorf("归档任务失败: %w", err)
+	}
+	// 级联归档子任务（拍板语义①）：父归档后子树保持闭合；已归档的子保持原
+	// 时间戳不动（幂等）。
+	if _, err := tx.Exec(
+		`UPDATE tasks SET archived_at = ?, updated_at = ? WHERE parent_id = ? AND archived_at IS NULL`,
+		now, now, id,
+	); err != nil {
+		return nil, fmt.Errorf("级联归档子任务失败: %w", err)
 	}
 	task.ArchivedAt = &now
 	task.UpdatedAt = now
@@ -707,6 +772,13 @@ func (r *TaskRepo) Unarchive(id string) (*Task, error) {
 		now, id,
 	); err != nil {
 		return nil, fmt.Errorf("取消归档失败: %w", err)
+	}
+	// 级联取消归档子任务（拍板语义①）：与归档联动对称，子树一起还原。
+	if _, err := tx.Exec(
+		`UPDATE tasks SET archived_at = NULL, updated_at = ? WHERE parent_id = ? AND archived_at IS NOT NULL`,
+		now, id,
+	); err != nil {
+		return nil, fmt.Errorf("级联取消归档子任务失败: %w", err)
 	}
 	task.ArchivedAt = nil
 	task.UpdatedAt = now
