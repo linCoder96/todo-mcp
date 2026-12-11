@@ -133,7 +133,8 @@ const footerText = computed(() => {
         <div v-if="activeSection === '任务清单'" class="main-panel">
         <header class="topbar">
             <div class="topbar-row">
-                <h1 class="brand">待办</h1>
+                <!-- 品牌只在侧栏出现一次（sidebar-brand）；顶栏直接页签起头，
+                     避免与侧栏、窗口标题三处重复「待办」。 -->
                 <StatusTabs />
                 <div class="search-box">
                     <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -410,12 +411,6 @@ input:focus-visible, select:focus-visible, button:focus-visible {
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
-}
-.topbar .brand {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
 }
 /* 搜索框：玻璃胶囊 + 内嵌搜索图标 + 聚焦主色光环 + 有内容时清空按钮 */
 .search-box {
