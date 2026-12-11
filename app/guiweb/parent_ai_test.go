@@ -16,7 +16,7 @@ import (
 )
 
 // lastToolResultID 从回放请求体里取最后一条 tool 消息结果的任务 id
-//（工具结果是 taskOut JSON，模型据此拿到新建任务的 id）。
+// （工具结果是 taskOut JSON，模型据此拿到新建任务的 id）。
 func lastToolResultID(t *testing.T, body map[string]any) string {
 	t.Helper()
 	msgs, ok := body["messages"].([]any)
