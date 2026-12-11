@@ -1,0 +1,99 @@
+// chat.ts 流式回路的响应性回归：initChat 注册的 ai:delta / ai:reasoning
+// 处理器写「流式缓冲」，而视图层 ChatPanel 的 computed 经 chatViewMessages()
+// 直接读缓冲——曾因缓冲是普通 Map（Vue 不收集 Map.get 依赖）导致增量到达
+// computed 不失效，回复憋到 ai:done 重拉消息才一次性出现（表现为「非流式」）。
+// 本测试 watch 视图消息，普通 Map 下恒不触发，reactive Map 下每条增量各一次。
+// state.ts / wails runtime / 生成的 bindings 全部 mock（纯 node 环境）。
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { nextTick, watch } from "vue";
+
+// Events.On 抓住 initChat 注册的处理器，供测试直接驱动事件。
+const onHandlers = new Map<string, (ev: unknown) => void>();
+vi.mock("@wailsio/runtime", () => ({
+    Events: {
+        On: vi.fn((name: string, handler: (ev: unknown) => void) => {
+            onHandlers.set(name, handler);
+            return () => onHandlers.delete(name);
+        }),
+        Emit: vi.fn(),
+    },
+}));
+
+vi.mock("../wailsjs/todo-mcp/app/guiweb/taskservice", () => ({
+    AISend: vi.fn(async () => null),
+    AISessions: vi.fn(async () => []),
+    AINewSession: vi.fn(async () => null),
+    AIRenameSession: vi.fn(async () => null),
+    AIDeleteSession: vi.fn(async () => null),
+    AIMessages: vi.fn(async () => []),
+    AICancel: vi.fn(async () => null),
+    AIConfig: vi.fn(async () => null),
+}));
+
+vi.mock("../state", () => ({ toast: vi.fn() }));
+
+import { chatSessionId, chatStreamingText, chatViewMessages, initChat, selectSession } from "../chat";
+import { STREAMING_ID } from "../chat-logic";
+
+// initChat 有幂等守卫（模块级 inited），只在套件开头调一次。
+beforeAll(() => initChat());
+
+// 驱动一条已注册的事件。
+function emit(event: string, data: unknown) {
+    const handler = onHandlers.get(event);
+    if (!handler) throw new Error(`事件 ${event} 未注册`);
+    handler({ data });
+}
+
+// 视图消息里流式占位的文本（ChatPanel 渲染的正是这条）。
+function streamingText(): string {
+    return chatViewMessages().find((m) => m.ID === STREAMING_ID)?.Content ?? "";
+}
+
+describe("AI 流式缓冲的响应性（回归：普通 Map 吞增量）", () => {
+    it("ai:delta 每条增量都让视图消息失效（非响应式 Map 下恒不触发）", async () => {
+        chatSessionId.value = "rs-1";
+        const seen: string[] = [];
+        const stop = watch(() => streamingText(), (v) => seen.push(v));
+        emit("ai:delta", { sessionId: "rs-1", text: "你好" });
+        await nextTick();
+        emit("ai:delta", { sessionId: "rs-1", text: "，世界" });
+        await nextTick();
+        stop();
+        // 响应式 Map：每条增量各触发一次；普通 Map：seen 恒为空
+        expect(seen).toEqual(["你好", "你好，世界"]);
+        expect(streamingText()).toBe("你好，世界");
+        expect(chatStreamingText.value).toBe("你好，世界");
+    });
+
+    it("ai:reasoning 思考流同样驱动视图失效", async () => {
+        chatSessionId.value = "rs-2";
+        const seen: string[] = [];
+        const stop = watch(
+            () => chatViewMessages().find((m) => m.ID === STREAMING_ID)?.Reasoning ?? "",
+            (v) => seen.push(v),
+        );
+        emit("ai:reasoning", { sessionId: "rs-2", text: "先想想" });
+        await nextTick();
+        stop();
+        expect(seen).toEqual(["先想想"]);
+    });
+
+    it("其他会话的增量不进当前视图", async () => {
+        chatSessionId.value = "rs-3";
+        let triggers = 0;
+        const stop = watch(() => streamingText(), () => { triggers++; });
+        emit("ai:delta", { sessionId: "other", text: "别的会话" });
+        await nextTick();
+        stop();
+        expect(triggers).toBe(0);
+        expect(streamingText()).toBe("");
+    });
+
+    it("切换会话把另一会话的流式缓冲带进视图", async () => {
+        emit("ai:delta", { sessionId: "rs-4", text: "另一会话进行中" });
+        await nextTick();
+        await selectSession("rs-4");
+        expect(streamingText()).toBe("另一会话进行中");
+    });
+});
