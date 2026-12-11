@@ -3,27 +3,21 @@
 // AI 模型接入（协议/base_url/key/model/人设，写 ai_config 单行表）+
 // 移动端扫码 + MCP 接入介绍（24 工具、--mcp stdio 双模式、AI 协作回路）。
 // 主题以 data-theme 覆盖 CSS 变量；"system" 移除覆盖、由 prefers-color-scheme 决定。
+// 2026-12-11-theme-quick-toggle：主题状态与顶栏快捷按钮共用 theme.ts 的
+// mode 真源（双向同步零额外代码），本页不再维护本地副本。
 import { computed, onMounted, ref } from "vue";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import { state, toast } from "../state";
+import { applyMode, mode, type ThemeMode } from "../theme";
 
-type ThemeMode = "system" | "light" | "dark";
 const MODES: { value: ThemeMode; label: string; hint: string }[] = [
     { value: "system", label: "跟随系统", hint: "随 Windows 外观实时切换" },
     { value: "light", label: "浅色", hint: "固定浅色，不随系统变化" },
     { value: "dark", label: "深色", hint: "固定深色，不随系统变化" },
 ];
 
-const mode = ref<ThemeMode>("system");
-
-function apply(m: ThemeMode) {
-    if (m === "system") delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = m;
-}
-
 async function choose(m: ThemeMode) {
-    mode.value = m;
-    apply(m);
+    applyMode(m);
     try {
         await api.SavePrefs({
             status_tab: state.tab === "全部" ? "" : state.tab,
@@ -40,14 +34,7 @@ async function choose(m: ThemeMode) {
 }
 
 onMounted(async () => {
-    try {
-        const prefs = await api.LoadPrefs();
-        const m = (prefs as unknown as { theme_mode?: ThemeMode } | null)?.theme_mode;
-        mode.value = m === "light" || m === "dark" ? m : "system";
-        apply(mode.value);
-    } catch {
-        // 偏好损坏按跟随系统处理（store.LoadPrefs 同样容错）
-    }
+    // 主题回填已由 state.init() 经 theme.ts 完成（启动早于本页挂载），无需重复读。
     // 移动端连接信息（扫码卡片）：失败时静默，按未启用兜底。
     try {
         const info = await api.MobileInfo();
