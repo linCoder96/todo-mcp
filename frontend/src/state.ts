@@ -6,7 +6,7 @@ import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Field, Task } from "./format";
 import { buildListQuery, type QueryState, type Tab, TABS, type FilterCond } from "./query";
 import { initFromPrefs } from "./theme";
-import { updateDone, updateProgress } from "./updater";
+import { LAST_CHECK_KEY, shouldCheckToday, updateDone, updateProgress } from "./updater";
 import { parseNL } from "./nlparse";
 import { bytesToBase64 } from "./clipboard";
 
@@ -516,6 +516,27 @@ export async function init() {
     Events.On("update:done", (ev: { data?: { version?: string } }) => {
         updateDone.value = ev.data?.version ?? "";
     });
+
+    // 启动静默更新检查（R5）：每日至多一次（localStorage 节流），有新版 toast
+    // 一次；开发构建/无网/限流等一律静默。手动检查（设置页按钮）不受节流限制。
+    void silentUpdateCheck();
+}
+
+// silentUpdateCheck 后台执行：先记「本次已查」（防中途崩溃重复打扰），检查失败静默。
+async function silentUpdateCheck() {
+    const last = localStorage.getItem(LAST_CHECK_KEY);
+    if (!shouldCheckToday(last, new Date())) return;
+    try {
+        localStorage.setItem(LAST_CHECK_KEY, new Date().toISOString());
+        const appVersion = await api.AppVersion();
+        if (!appVersion) return; // 开发构建：后端会拒检查，直接跳过
+        const st = await api.CheckUpdate();
+        if (st && st.has_update) {
+            toast(`发现新版本 ${st.latest}：设置 → 关于 可一键更新`, "ok");
+        }
+    } catch {
+        // 静默：无网/限流/后端异常都不打扰用户
+    }
 }
 
 // watch 便于组件响应 selection 变化做批量条显隐（Vue 响应式集合）。
