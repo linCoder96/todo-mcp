@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +17,14 @@ import (
 
 	"todo-mcp/app/store"
 )
+
+// TestMain 让整个测试进程只绑回环（127.0.0.1）：测试走回环连接，且不让测试
+// 二进制触发 Windows 防火墙弹窗——每次 go test 都编译到新的随机临时目录，
+// 绑全接口会被防火墙当新程序反复拦；正式运行由 NewServer 绑全接口，不受影响。
+func TestMain(m *testing.M) {
+	os.Setenv("TODOMCP_MOBILE_BIND", "127.0.0.1")
+	os.Exit(m.Run())
+}
 
 // newTestServer 起临时库 + 局域网服务（自动端口），返回 server 与 token。
 func newTestServer(t *testing.T) (*Server, string) {

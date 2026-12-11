@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,12 @@ type Server struct {
 	started time.Time
 	addr    string
 
+	// bindHost 监听绑定的主机部分（空 = 所有网卡，正式运行必须如此，手机才能
+	// 连上）。测试设为 "127.0.0.1" 只绑回环：一是不让测试二进制触发 Windows
+	// 防火墙弹窗（每次 go test 都编译到新的随机临时目录，防火墙每次当作新
+	// 程序拦全接口监听），二是测试本就走回环连接。
+	bindHost string
+
 	// staticHandler 提供移动端静态文件（由 guiweb 注入，见 guiweb/mobile.go）。
 	// 非 nil 时 / 与 /mobile/ 委托给它；仅测试可直接设为 nil。
 	staticHandler http.Handler
@@ -58,8 +65,11 @@ type Info struct {
 }
 
 // NewServer 构造服务；不监听，调用方随后 Start / StartWith。
+// 监听绑定主机默认所有网卡（手机需连上）；TODOMCP_MOBILE_BIND 可覆盖（测试
+// 设 127.0.0.1 只绑回环：走回环连接，且不让测试二进制触发 Windows 防火墙
+// 弹窗——每次 go test 编译到新的随机临时目录，全接口监听会被当新程序拦）。
 func NewServer(repo *store.TaskRepo) *Server {
-	return &Server{repo: repo}
+	return &Server{repo: repo, bindHost: os.Getenv("TODOMCP_MOBILE_BIND")}
 }
 
 // Start 在 0.0.0.0:0 上监听（自动分配空闲端口）并启动 HTTP 服务，令牌新生成。
@@ -115,11 +125,13 @@ func (s *Server) listen(token string, preferPort int) (*Info, error) {
 	// 内核释放有毫秒级延迟，且与 TIME_WAIT 无关（SO_REUSEADDR 实测不解决）。
 	// 重启复用同一端口是配对持久化的核心承诺，值得为此等一小会；超时回退后
 	// 调用方按返回的实际端口回写持久化，语义不变。
+	// 绑定主机取 s.bindHost（空=所有网卡；测试=127.0.0.1，避免防火墙弹窗）。
+	host := s.bindHost
 	var ln net.Listener
 	if preferPort > 0 {
 		deadline := time.Now().Add(500 * time.Millisecond)
 		for {
-			if l, err := net.Listen("tcp", fmt.Sprintf(":%d", preferPort)); err == nil {
+			if l, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, preferPort)); err == nil {
 				ln = l
 				break
 			}
@@ -131,7 +143,7 @@ func (s *Server) listen(token string, preferPort int) (*Info, error) {
 	}
 	if ln == nil {
 		var err error
-		ln, err = net.Listen("tcp", ":0")
+		ln, err = net.Listen("tcp", host+":0")
 		if err != nil {
 			return nil, fmt.Errorf("监听局域网端口失败: %w", err)
 		}
