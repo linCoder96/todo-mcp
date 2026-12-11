@@ -28,6 +28,7 @@ const createTaskSchema = `{
   "properties": {
     "title":       { "type": "string", "minLength": 1, "maxLength": 500, "description": "任务标题（必填）" },
     "description": { "type": "string", "maxLength": 5000, "description": "任务详情（可选）" },
+    "parent_id":   { "type": "string", "description": "父任务 id（可选，2026-12-11 父子任务）：挂为该任务的子任务；单层口径——父必须是顶层任务且未完成、未归档，否则报错；缺省=顶层任务" },
     "priority":    { "type": "integer", "enum": [0, 1, 2, 3], "default": 0, "description": "优先级：0=无 1=低 2=中 3=高" },
     "due_at":      { "type": "string", "format": "date-time", "description": "到期时间，RFC3339（可选）" },
     "start_at":    { "type": "string", "format": "date-time", "description": "开始日期，RFC3339（可选；日历按开始~到期区间上历）" },
@@ -42,6 +43,7 @@ const listTasksSchema = `{
   "properties": {
     "status":   { "type": "integer", "enum": [0, 1, 2], "description": "筛选状态：0=待开始 1=进行中 2=已完成（缺省=不过滤）" },
     "archived": { "type": "boolean", "description": "归档筛选（2026-11-26 归档功能）：true=只看已归档；缺省/false=只看未归档（归档任务默认不出现在列表里）" },
+    "parent_id": { "type": "string", "description": "父子筛选（2026-12-11 父子任务）：传任务 id=只取其直接子任务；传 \"null\"=只取顶层任务；缺省=不过滤" },
     "limit":    { "type": "integer", "minimum": 1, "maximum": 200, "default": 50, "description": "分页大小，上限 200" },
     "offset":   { "type": "integer", "minimum": 0, "default": 0, "description": "分页偏移" },
     "filter":   { "type": "array", "maxItems": 10, "items": {
@@ -77,6 +79,7 @@ const updateTaskSchema = `{
     "priority":    { "type": "integer", "enum": [0, 1, 2, 3], "description": "新优先级（可选）" },
     "due_at":      { "type": ["string", "null"], "format": "date-time", "description": "新到期时间；传 null 清除到期（可选）" },
     "start_at":    { "type": ["string", "null"], "format": "date-time", "description": "新开始日期；传 null 清除（可选）" },
+    "parent_id":   { "type": ["string", "null"], "description": "换父（可选，2026-12-11 父子任务）：任务 id=挂到该父任务下；null=回到顶层；目标须是顶层任务且未完成、未归档，且本任务无子任务（否则会形成三层）" },
     "values":      { "type": ["object", "null"], "additionalProperties": true, "description": "自定义字段值：键=字段名，值按字段类型；传 null 清空某字段值（可选）" }
   },
   "required": ["id"],
@@ -321,6 +324,7 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 			task, err := repo.Create(store.TaskInput{
 				Title:       in.Title,
 				Description: in.Description,
+				ParentID:    in.ParentID,
 				Priority:    in.Priority,
 				DueAt:       dueAt,
 				StartAt:     startAt,
@@ -391,7 +395,7 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(reg, "complete_task", "将任务标记为已完成（status=2，记录 completed_at）",
+	addTypedTool(reg, "complete_task", "将任务标记为已完成（status=2，记录 completed_at）。父任务存在未完成子任务时拒绝并列出（2026-12-11 父子任务）",
 		idSchema,
 		idSchema,
 		nil,
@@ -461,16 +465,26 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 			return newTaskOut(task), nil
 		})
 
-	addTypedTool(reg, "remove_task", "删除任务（物理删除，不可恢复）",
+	addTypedTool(reg, "remove_task", "删除任务（物理删除，不可恢复）。删除父任务时级联删除其全部子任务（含各子附件与动态），出参 removed_subtasks 报告级联数量（2026-12-11 父子任务）",
 		idSchema,
 		idSchema,
 		nil,
 		func(_ context.Context, in idInput) (taskOut, error) {
+			// 级联数量在删除前取（单用户桌面应用，无并发窗口）；0 = 无子任务，
+			// 出参省略 removed_subtasks 字段。
+			_, subtaskCount, err := repo.SubtaskProgress(in.ID)
+			if err != nil {
+				return taskOut{}, businessError("查询子任务失败", err)
+			}
 			task, err := repo.Remove(in.ID)
 			if err != nil {
 				return taskOut{}, businessError("删除任务失败", err)
 			}
-			return newTaskOut(task), nil
+			out := newTaskOut(task)
+			if subtaskCount > 0 {
+				out.RemovedSubtasks = &subtaskCount
+			}
+			return out, nil
 		},
 	)
 

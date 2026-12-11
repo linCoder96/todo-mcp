@@ -12,20 +12,26 @@ import (
 
 // createInput 对应 create_task 入参；values 为自定义字段值（对象键=字段名）。
 type createInput struct {
-	Title       string                     `json:"title"`
-	Description *string                    `json:"description,omitempty"`
-	Priority    int                        `json:"priority,omitempty"`
-	DueAt       *string                    `json:"due_at,omitempty"`
-	StartAt     *string                    `json:"start_at,omitempty"`
-	Values      map[string]json.RawMessage `json:"values,omitempty"`
+	Title       string  `json:"title"`
+	Description *string `json:"description,omitempty"`
+	// ParentID 是挂靠的父任务 id（2026-12-11 父子任务）；缺省 = 顶层任务。
+	// 单层口径由 store 校验（父须顶层/未完成/未归档）。
+	ParentID *string                    `json:"parent_id,omitempty"`
+	Priority int                        `json:"priority,omitempty"`
+	DueAt    *string                    `json:"due_at,omitempty"`
+	StartAt  *string                    `json:"start_at,omitempty"`
+	Values   map[string]json.RawMessage `json:"values,omitempty"`
 }
 
 // listInput 对应 list_tasks 入参；缺省 limit/offset 由 handler 填默认值。
 // filter/sort/group_by 直接复用 store 的类型（协议形状一致）。
 type listInput struct {
-	Status   *int               `json:"status,omitempty"`
-	Priority *int               `json:"priority,omitempty"`
-	Archived *bool              `json:"archived,omitempty"`
+	Status   *int  `json:"status,omitempty"`
+	Priority *int  `json:"priority,omitempty"`
+	Archived *bool `json:"archived,omitempty"`
+	// ParentID 是父子筛选（2026-12-11）：任务 id = 只取其直接子任务；
+	// "null" = 只取顶层任务；缺省 = 不过滤父子。
+	ParentID *string            `json:"parent_id,omitempty"`
 	Limit    *int               `json:"limit,omitempty"`
 	Offset   *int               `json:"offset,omitempty"`
 	Filter   []store.FilterCond `json:"filter,omitempty"`
@@ -70,7 +76,7 @@ type batchCreateInput struct {
 // batchUpdateInput 对应 batch_update 入参：把同一份 patch 应用到多个 id
 // （省去 AI 逐条 update_task 的往返）。patch 三态语义与 update_task 一致。
 type batchUpdateInput struct {
-	IDs   []string       `json:"ids"`
+	IDs   []string `json:"ids"`
 	Patch store.TaskPatch
 }
 
@@ -97,18 +103,18 @@ type batchIDsInput struct {
 
 // batchItemOut 是批量操作里单条的结果：每条独立成败，互不影响。
 type batchItemOut struct {
-	OK    bool    `json:"ok"`
-	ID    string  `json:"id,omitempty"`
+	OK    bool     `json:"ok"`
+	ID    string   `json:"id,omitempty"`
 	Task  *taskOut `json:"task,omitempty"`
-	Error string  `json:"error,omitempty"`
+	Error string   `json:"error,omitempty"`
 }
 
 // batchOut 对应批量工具出参：succeeded/failed 计数 + 每条明细（保持入参顺序）。
 type batchOut struct {
-	Total      int            `json:"total"`
-	Succeeded  int            `json:"succeeded"`
-	Failed     int            `json:"failed"`
-	Results    []batchItemOut `json:"results"`
+	Total     int            `json:"total"`
+	Succeeded int            `json:"succeeded"`
+	Failed    int            `json:"failed"`
+	Results   []batchItemOut `json:"results"`
 }
 
 // addCommentInput 对应 add_comment 入参（2026-12-08 任务动态）；
@@ -151,20 +157,24 @@ type statsOut struct {
 // Images 是图片附件元数据（2026-11-26）；无图时空数组（非 null）。
 // Files 是文件附件元数据（2026-11-26）；无文件时空数组（非 null）。
 type taskOut struct {
-	ID          string                     `json:"id"`
-	Title       string                     `json:"title"`
-	Description *string                    `json:"description"`
-	Priority    int                        `json:"priority"`
-	DueAt       *string                    `json:"due_at"`
-	StartAt     *string                    `json:"start_at"`
-	Status      int                        `json:"status"`
-	ArchivedAt  *string                    `json:"archived_at"`
-	CompletedAt *string                    `json:"completed_at"`
-	CreatedAt   string                     `json:"created_at"`
-	UpdatedAt   string                     `json:"updated_at"`
-	Values      map[string]json.RawMessage `json:"values"`
-	Images      []imageOut                 `json:"images"`
-	Files       []fileOut                  `json:"files"`
+	ID          string  `json:"id"`
+	Title       string  `json:"title"`
+	Description *string `json:"description"`
+	// ParentID 是父任务 id（2026-12-11 父子任务）：null = 顶层任务。
+	ParentID    *string `json:"parent_id"`
+	Priority    int     `json:"priority"`
+	DueAt       *string `json:"due_at"`
+	StartAt     *string `json:"start_at"`
+	Status      int     `json:"status"`
+	ArchivedAt  *string `json:"archived_at"`
+	CompletedAt *string `json:"completed_at"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
+	// RemovedSubtasks 仅 remove_task 出现（2026-12-11）：级联删除的子任务数量。
+	RemovedSubtasks *int                       `json:"removed_subtasks,omitempty"`
+	Values          map[string]json.RawMessage `json:"values"`
+	Images          []imageOut                 `json:"images"`
+	Files           []fileOut                  `json:"files"`
 }
 
 // imageOut 是 taskOut.images 的一项；文件本体在数据库目录 images/<任务id>/ 下，
@@ -217,6 +227,7 @@ func newTaskOut(task *store.Task) taskOut {
 		ID:          task.ID,
 		Title:       task.Title,
 		Description: task.Description,
+		ParentID:    task.ParentID,
 		Priority:    task.Priority,
 		DueAt:       millisToRFC3339(task.DueAt),
 		StartAt:     millisToRFC3339(task.StartAt),

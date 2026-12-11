@@ -204,6 +204,14 @@ func toListQuery(in listInput) store.ListQuery {
 		Sort:     in.Sort,
 		Limit:    50,
 	}
+	// 父子筛选（2026-12-11）："null" 哨兵映射为仅顶层，其余按父任务 id 等值过滤。
+	if in.ParentID != nil {
+		if *in.ParentID == "null" {
+			query.OnlyTopLevel = true
+		} else {
+			query.ParentID = in.ParentID
+		}
+	}
 	if in.Limit != nil {
 		query.Limit = *in.Limit
 	}
