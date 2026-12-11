@@ -111,15 +111,20 @@ func (s *Server) listen(token string, preferPort int) (*Info, error) {
 	s.started = time.Now()
 
 	// 优先固定端口（配对复用）；被占或未指定时随机端口。
+	// SO_REUSEADDR：重启复用同一端口是配对持久化的核心承诺，而 httpd.Shutdown
+	// 之后 TCP 可能有 TIME_WAIT 残留（macOS 偶发），不开 REUSEADDR 会偶发回退
+	// 随机端口、重启后 URL 变化。REUSEADDR 只影响「无人监听」的端口，不引入
+	// 双绑定风险（那是 SO_REUSEPORT）。
+	lc := net.ListenConfig{Control: reuseAddr}
 	var ln net.Listener
 	if preferPort > 0 {
-		if l, err := net.Listen("tcp", fmt.Sprintf(":%d", preferPort)); err == nil {
+		if l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf(":%d", preferPort)); err == nil {
 			ln = l
 		} // 占用等失败静默回退：端口只是「优先」而非承诺，回写实际值即可。
 	}
 	if ln == nil {
 		var err error
-		ln, err = net.Listen("tcp", ":0")
+		ln, err = lc.Listen(context.Background(), "tcp", ":0")
 		if err != nil {
 			return nil, fmt.Errorf("监听局域网端口失败: %w", err)
 		}
