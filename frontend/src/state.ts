@@ -113,6 +113,12 @@ function schedulePrefsSave() {
     }, 400);
 }
 
+// savePrefsSoon 供外部模块（如顶栏主题快捷按钮）触发一次防抖保存——
+// 主题翻转已写 data-theme，这里按既有全量口径落库（theme_mode 从 dataset 读）。
+export function savePrefsSoon() {
+    schedulePrefsSave();
+}
+
 // ---------- 选择 ----------
 
 function pruneSelection() {

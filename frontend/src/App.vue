@@ -14,7 +14,8 @@ import SettingsView from "./components/SettingsView.vue";
 import EditDialog from "./components/EditDialog.vue";
 import DetailDrawer from "./components/DetailDrawer.vue";
 import ChatPanel from "./components/ChatPanel.vue";
-import { loading, result, state, flatTasks, setSearch, clearSelection, selection, stageAttachments, attachToTask, toast, type StagedAttach } from "./state";
+import { loading, result, state, flatTasks, setSearch, clearSelection, selection, stageAttachments, attachToTask, toast, savePrefsSoon, type StagedAttach } from "./state";
+import { mode, resolvedTheme, toggleMode } from "./theme";
 import { detailTaskId } from "./detail";
 import { chatOpen, openChat, closeChat } from "./chat";
 import { confirmState } from "./confirm";
@@ -32,6 +33,18 @@ function onKeydown(e: KeyboardEvent) {
         return;
     }
     clearSelection();
+}
+
+// ---------- 主题快捷切换（2026-12-11-theme-quick-toggle） ----------
+// topbar 一键翻转：图标反映当前生效主题（深色显示 ☀ 可切浅，反之 🌙）。
+// 持久化复用 state.savePrefsSoon（其 theme_mode 字段从 data-theme 读，翻转即落库）。
+const themeGlyph = computed(() => (resolvedTheme() === "dark" ? "☀" : "🌙"));
+const themeTitle = computed(
+    () => `切换主题（当前${resolvedTheme() === "dark" ? "深色" : "浅色"}${mode.value === "system" ? "，跟随系统" : ""}）`,
+);
+function onToggleTheme() {
+    toggleMode();
+    savePrefsSoon();
 }
 
 // ---------- 全局粘贴（2026-12-10 图片/文件，旧 GUI paste.go 的 web 版三入口） ----------
@@ -141,6 +154,9 @@ const footerText = computed(() => {
                         @click="setSearch('')"
                     >×</button>
                 </div>
+                <button class="theme-toggle" :title="themeTitle" :aria-label="themeTitle" @click="onToggleTheme">
+                    {{ themeGlyph }}
+                </button>
             </div>
             <div class="topbar-row">
                 <ToolbarPanels />
@@ -453,6 +469,26 @@ input:focus-visible, select:focus-visible, button:focus-visible {
     cursor: pointer;
 }
 .search-clear:hover { background: var(--border); color: var(--text); }
+/* 主题快捷切换：与搜索框同高的圆形玻璃按钮，图标反映当前生效主题 */
+.theme-toggle {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--card) 82%, transparent);
+    backdrop-filter: var(--blur);
+    font-size: 14px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: border-color 150ms ease, transform 120ms ease;
+}
+.theme-toggle:hover { border-color: var(--primary); }
+.theme-toggle:active { transform: scale(0.94); }
 @media (prefers-reduced-motion: reduce) {
     .search { transition: none; }
 }
