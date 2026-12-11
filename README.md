@@ -5,7 +5,7 @@
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)
 ![UI](https://img.shields.io/badge/UI-Wails%20v3%20%2B%20WebView2-4C8BF5)
-![Version](https://img.shields.io/badge/version-v0.6.0-green)
+![Version](https://img.shields.io/badge/version-v0.7.0-green)
 
 ## 它解决什么问题
 
@@ -47,6 +47,7 @@
 - **附件**：图片 + 文件附件，行内「图 N」「文 N」徽标打开详情抽屉
 - **仪表盘**：按状态 / 优先级 / 自定义字段等维度统计，柱状图呈现
 - **移动端扫码访问**（2026-12-10）：设置页出二维码，同一 Wi-Fi 下手机浏览器查看与更新待办（清单/新建含语音听写/详情编辑/动态）；令牌与端口配对持久化，重启后地址不变、扫码一次长期可用，怀疑泄露可一键重新生成令牌（旧地址立即失效）
+- **应用内更新**（v0.7.0）：设置 → 关于 显示当前版本、一键检查 GitHub Releases 新版本；Windows 下载 zip 自动替换本体并重启（数据不动），启动每日静默检查有新版 toast 提醒；macOS / Linux 引导到下载页
 - **设置**：左下角入口；外观主题（跟随系统 / 浅色 / 深色，立即生效并记住），
   以及 MCP 接入介绍（可执行文件路径与客户端配置 JSON 一键复制、接入步骤、工具一览）
 - **体验细节**：主题可在设置页选择跟随系统 / 浅色 / 深色、批量与删除操作二次确认、单实例锁 + 托盘常驻
