@@ -6,9 +6,12 @@
 // 2026-12-11-theme-quick-toggle：主题状态与顶栏快捷按钮共用 theme.ts 的
 // mode 真源（双向同步零额外代码），本页不再维护本地副本。
 import { computed, onMounted, ref } from "vue";
+import { Browser } from "@wailsio/runtime";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
+import type { Status as UpdateStatus } from "../wailsjs/todo-mcp/app/update/models";
 import { state, toast } from "../state";
 import { applyMode, mode, type ThemeMode } from "../theme";
+import { displayVersion, formatBytes, progressPercent, updateDone, updateProgress } from "../updater";
 
 const MODES: { value: ThemeMode; label: string; hint: string }[] = [
     { value: "system", label: "跟随系统", hint: "随 Windows 外观实时切换" },
@@ -18,12 +21,13 @@ const MODES: { value: ThemeMode; label: string; hint: string }[] = [
 
 // 左侧分区导航：一次只显示一个分区的卡片（v-show 保留已取数据与未保存草稿，
 // 切走再切回不丢表单）。
-type SettingsTab = "appearance" | "ai" | "mobile" | "mcp";
+type SettingsTab = "appearance" | "ai" | "mobile" | "mcp" | "about";
 const TABS: { id: SettingsTab; label: string }[] = [
     { id: "appearance", label: "外观" },
     { id: "ai", label: "AI 模型" },
     { id: "mobile", label: "移动端访问" },
     { id: "mcp", label: "MCP 接入" },
+    { id: "about", label: "关于" },
 ];
 const activeTab = ref<SettingsTab>("appearance");
 
@@ -55,6 +59,12 @@ onMounted(async () => {
     }
     // AI 模型配置回显（未配置保持表单默认）
     await loadAIConfig();
+    // 当前版本（关于 tab 展示；失败按开发构建兜底，检查按钮会置灰）
+    try {
+        appVersion.value = await api.AppVersion();
+    } catch {
+        appVersion.value = "";
+    }
 });
 
 // ---------- AI 模型接入卡片（ai_config 单行表；wire 字段名 = Go 字段名）----------
@@ -221,6 +231,59 @@ async function copyConfig() {
     } catch {
         toast("复制失败，请手动选中配置文本", "error");
     }
+}
+
+// ---------- 关于与更新（app/update：GitHub Releases 检查 + Windows zip 自替换）----------
+const appVersion = ref("");
+const updateStatus = ref<UpdateStatus | null>(null);
+const updateChecking = ref(false);
+const updateError = ref("");
+const installing = ref(false);
+const installError = ref("");
+
+// 下载进度来自 Go 侧 update:progress 事件（state.init 全局订阅，见 updater.ts）。
+const downloadPct = computed(() =>
+    progressPercent(updateProgress.value.received, updateProgress.value.total),
+);
+const downloadedText = computed(() => formatBytes(updateProgress.value.received));
+const downloadTotalText = computed(() => formatBytes(updateProgress.value.total));
+
+async function checkUpdate() {
+    if (updateChecking.value || installing.value) return;
+    updateChecking.value = true;
+    updateError.value = "";
+    updateStatus.value = null;
+    updateDone.value = "";
+    try {
+        const st = await api.CheckUpdate();
+        if (!st) throw new Error("未取得更新信息");
+        updateStatus.value = st;
+    } catch (err) {
+        updateError.value = err instanceof Error ? err.message : String(err);
+    } finally {
+        updateChecking.value = false;
+    }
+}
+
+async function installUpdate() {
+    if (!updateStatus.value || installing.value) return;
+    installing.value = true;
+    installError.value = "";
+    updateDone.value = "";
+    updateProgress.value = { received: 0, total: updateStatus.value.asset_size || 0 };
+    try {
+        await api.ApplyUpdate(updateStatus.value);
+        // 替换已就位：后端延迟退出，约 2 秒后由更新器拉起新版本。
+        updateDone.value = updateStatus.value.latest;
+    } catch (err) {
+        installError.value = err instanceof Error ? err.message : String(err);
+    } finally {
+        installing.value = false;
+    }
+}
+
+function openReleasePage() {
+    void Browser.OpenURL("https://github.com/linCoder96/todo-mcp/releases/latest");
 }
 </script>
 
@@ -405,6 +468,72 @@ async function copyConfig() {
                         <button class="small copy-btn" :class="{ copied }" @click="copyConfig">{{ copied ? "已复制" : "复制" }}</button>
                     </div>
                     <p class="section-hint">Claude Desktop、ZCode（<code>mcp.servers</code>）等支持「stdio + command」的客户端通用此配置；Windows 路径反斜杠写成 <code>\\</code> 或用正斜杠 <code>/</code>。配置后重启客户端，新建的任务约 2 秒内会同步到 GUI。</p>
+                </div>
+            </section>
+
+            <section
+                v-show="activeTab === 'about'"
+                id="settings-panel-about"
+                class="card"
+                role="tabpanel"
+                aria-labelledby="settings-tab-about"
+            >
+                <h3 class="section-title">关于与更新</h3>
+                <div class="about-row">
+                    <span class="about-label">当前版本</span>
+                    <span class="about-version">{{ displayVersion(appVersion) }}</span>
+                </div>
+                <p class="section-hint">从 GitHub Releases 检查并安装新版本；更新只替换程序本体，不触碰你的任务数据。</p>
+
+                <div class="update-actions">
+                    <button
+                        class="small ghost"
+                        :disabled="updateChecking || installing || !appVersion"
+                        @click="checkUpdate"
+                    >{{ updateChecking ? "检查中…" : "检查更新" }}</button>
+                    <span v-if="!appVersion" class="update-hint">开发构建无法检查更新</span>
+                </div>
+
+                <p v-if="updateError" class="update-error">{{ updateError }}</p>
+
+                <p v-if="updateStatus && !updateStatus.has_update" class="update-latest">
+                    已是最新版本 <b>{{ updateStatus.latest }}</b>
+                </p>
+
+                <div v-if="updateStatus && updateStatus.has_update" class="update-result">
+                    <p class="update-latest">
+                        发现新版本 <b>{{ updateStatus.latest }}</b>
+                        <span class="update-current">（当前 {{ updateStatus.current }}）</span>
+                    </p>
+                    <pre v-if="updateStatus.notes" class="update-notes">{{ updateStatus.notes }}</pre>
+
+                    <div class="update-actions">
+                        <button
+                            v-if="updateStatus.can_install"
+                            class="primary small"
+                            :disabled="installing || !!updateDone"
+                            @click="installUpdate"
+                        >{{ installing ? "正在下载…" : updateDone ? "正在重启…" : `立即更新到 ${updateStatus.latest}` }}</button>
+                        <button v-else class="primary small" @click="openReleasePage">打开下载页</button>
+                        <span v-if="!updateStatus.can_install" class="update-hint">当前平台请到 Release 页手动下载</span>
+                    </div>
+
+                    <div v-if="installing || updateDone" class="update-progress">
+                        <div class="progress-track">
+                            <div
+                                class="progress-fill"
+                                :class="{ indeterminate: downloadPct < 0 && installing }"
+                                :style="downloadPct >= 0 ? { width: downloadPct + '%' } : undefined"
+                            ></div>
+                        </div>
+                        <p class="progress-text">
+                            <template v-if="installing">
+                                已下载 {{ downloadedText }}<template v-if="downloadTotalText"> / {{ downloadTotalText }}</template>
+                            </template>
+                            <template v-else>更新完成，应用即将重启…</template>
+                        </p>
+                    </div>
+                    <p v-if="installError" class="update-error">{{ installError }}</p>
                 </div>
             </section>
         </div>
@@ -633,6 +762,50 @@ async function copyConfig() {
 .ai-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .ai-test-reply { font-size: 12px; color: var(--ok); word-break: break-all; }
 
+/* 关于与更新 */
+.about-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.about-label { color: var(--muted); font-size: 13px; }
+.about-version {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 13px;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--hover);
+    border: 1px solid var(--border);
+}
+.update-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.update-hint { color: var(--muted); font-size: 12px; }
+.update-error { color: var(--danger); font-size: 13px; margin-top: 10px; line-height: 1.5; }
+.update-latest { font-size: 14px; margin-top: 10px; }
+.update-current { color: var(--muted); font-weight: 400; font-size: 13px; }
+.update-notes {
+    margin-top: 10px;
+    max-height: 180px;
+    overflow: auto;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--hover);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.update-progress { margin-top: 14px; }
+.progress-track { height: 8px; border-radius: 999px; background: var(--hover); border: 1px solid var(--border); overflow: hidden; }
+.progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--primary);
+    transition: width 200ms ease;
+}
+.progress-fill.indeterminate { width: 40%; animation: progress-slide 1.2s ease-in-out infinite; }
+@keyframes progress-slide {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(260%); }
+}
+.progress-text { margin-top: 6px; font-size: 12px; color: var(--muted); }
+
 /* 窄窗口：左栏折成顶部横向页签（设置页仍可用，不被导航挤扁） */
 @media (max-width: 720px) {
     .settings { flex-direction: column; }
@@ -651,6 +824,7 @@ async function copyConfig() {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .theme-seg-item, .nav-item { transition: none; }
+    .theme-seg-item, .nav-item, .progress-fill { transition: none; }
+    .progress-fill.indeterminate { animation: none; width: 100%; opacity: 0.5; }
 }
 </style>

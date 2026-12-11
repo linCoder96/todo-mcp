@@ -17,6 +17,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as store$0 from "../store/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as update$0 from "../update/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -160,6 +163,24 @@ export function AddImageFile(taskID: string, path: string): $CancellablePromise<
 }
 
 /**
+ * AppVersion 当前应用版本（-X main.version 注入；本地构建为空串，
+ * 前端显示「开发构建」并禁用检查更新）。
+ */
+export function AppVersion(): $CancellablePromise<string> {
+    return $Call.ByID(3697570215);
+}
+
+/**
+ * ApplyUpdate 下载更新包并自替换当前 exe（仅 Windows；其它平台返回
+ * update.ErrUnsupported）。下载进度以 update:progress 事件推前端（约每
+ * 64KB 一次）；成功后发 update:done 并延迟 600ms 退出进程（让前端先渲染
+ * 「即将重启」提示，同时释放单实例锁），新进程由更新器里约 2 秒的延迟命令拉起。
+ */
+export function ApplyUpdate(st: update$0.Status | null): $CancellablePromise<void> {
+    return $Call.ByID(577797967, st);
+}
+
+/**
  * Archive / Unarchive 归档与取消（归档 Tab 的进出，幂等）。
  */
 export function Archive(id: string): $CancellablePromise<store$0.Task | null> {
@@ -211,11 +232,21 @@ export function CalendarRange(fromMs: number, toMs: number): $CancellablePromise
 }
 
 /**
+ * CheckUpdate 检查 GitHub Releases 最新版本。开发构建直接返回
+ * update.ErrDevBuild，不发网络请求；同步 RPC（单次 GET，前端 await 即可）。
+ */
+export function CheckUpdate(): $CancellablePromise<update$0.Status | null> {
+    return $Call.ByID(3426789495).then(($result: any) => {
+        return $$createType16($result);
+    });
+}
+
+/**
  * Comments 任务动态时间线（升序，详情抽屉用）。
  */
 export function Comments(taskID: string): $CancellablePromise<(store$0.TaskComment | null)[]> {
     return $Call.ByID(872022144, taskID).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType19($result);
     });
 }
 
@@ -224,7 +255,7 @@ export function Comments(taskID: string): $CancellablePromise<(store$0.TaskComme
  */
 export function CreateField($in: store$0.FieldInput): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(4079904878, $in).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType21($result);
     });
 }
 
@@ -261,7 +292,7 @@ export function ListAllTasks(): $CancellablePromise<(store$0.Task | null)[]> {
  */
 export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
     return $Call.ByID(1977936567).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType22($result);
     });
 }
 
@@ -270,7 +301,7 @@ export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
  */
 export function LoadPrefs(): $CancellablePromise<store$0.ViewPrefs | null> {
     return $Call.ByID(2287485520).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType24($result);
     });
 }
 
@@ -288,7 +319,7 @@ export function Log(line: string): $CancellablePromise<void> {
  */
 export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(2964619052).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType26($result);
     });
 }
 
@@ -299,7 +330,7 @@ export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> 
  */
 export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(1698338566).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType26($result);
     });
 }
 
@@ -309,7 +340,7 @@ export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | 
  */
 export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.ListResult | null> {
     return $Call.ByID(792409300, q).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType28($result);
     });
 }
 
@@ -334,7 +365,7 @@ export function Remove(id: string): $CancellablePromise<void> {
  */
 export function RemoveField(id: string): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(1939078382, id).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType21($result);
     });
 }
 
@@ -375,7 +406,7 @@ export function StartTask(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
     return $Call.ByID(2148665317).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType30($result);
     });
 }
 
@@ -399,7 +430,7 @@ export function Unarchive(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function UpdateField(id: string, patch: store$0.FieldPatch): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(2541969817, id, patch).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType21($result);
     });
 }
 
@@ -428,17 +459,19 @@ const $$createType11 = $Create.Nullable($$createType10);
 const $$createType12 = store$0.Task.createFrom;
 const $$createType13 = $Create.Nullable($$createType12);
 const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = store$0.TaskComment.createFrom;
+const $$createType15 = update$0.Status.createFrom;
 const $$createType16 = $Create.Nullable($$createType15);
-const $$createType17 = $Create.Array($$createType16);
-const $$createType18 = $models.FieldDTO.createFrom;
-const $$createType19 = $Create.Nullable($$createType18);
-const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = store$0.ViewPrefs.createFrom;
-const $$createType22 = $Create.Nullable($$createType21);
-const $$createType23 = $models.MobileInfoDTO.createFrom;
+const $$createType17 = store$0.TaskComment.createFrom;
+const $$createType18 = $Create.Nullable($$createType17);
+const $$createType19 = $Create.Array($$createType18);
+const $$createType20 = $models.FieldDTO.createFrom;
+const $$createType21 = $Create.Nullable($$createType20);
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = store$0.ViewPrefs.createFrom;
 const $$createType24 = $Create.Nullable($$createType23);
-const $$createType25 = store$0.ListResult.createFrom;
+const $$createType25 = $models.MobileInfoDTO.createFrom;
 const $$createType26 = $Create.Nullable($$createType25);
-const $$createType27 = store$0.TaskStats.createFrom;
+const $$createType27 = store$0.ListResult.createFrom;
 const $$createType28 = $Create.Nullable($$createType27);
+const $$createType29 = store$0.TaskStats.createFrom;
+const $$createType30 = $Create.Nullable($$createType29);

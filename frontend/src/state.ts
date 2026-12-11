@@ -6,6 +6,7 @@ import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Field, Task } from "./format";
 import { buildListQuery, type QueryState, type Tab, TABS, type FilterCond } from "./query";
 import { initFromPrefs } from "./theme";
+import { updateDone, updateProgress } from "./updater";
 import { parseNL } from "./nlparse";
 import { bytesToBase64 } from "./clipboard";
 
@@ -502,6 +503,18 @@ export async function init() {
     Events.On("due:reminder", (ev: { data?: { title?: string; body?: string } }) => {
         const d = ev.data;
         if (d && d.body) toast(`${d.title ?? "到期提醒"}：${d.body}`, "ok");
+    });
+
+    // 更新进度/完成（Go 侧 update:progress / update:done；设置页「关于」卡片
+    // 读 updater.ts 的共享 ref，切页签不丢进度状态）。
+    Events.On("update:progress", (ev: { data?: { received?: number; total?: number } }) => {
+        updateProgress.value = {
+            received: ev.data?.received ?? 0,
+            total: ev.data?.total ?? 0,
+        };
+    });
+    Events.On("update:done", (ev: { data?: { version?: string } }) => {
+        updateDone.value = ev.data?.version ?? "";
     });
 }
 
