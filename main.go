@@ -36,5 +36,5 @@ func main() {
 	if isMCPMode(args) {
 		os.Exit(appmcp.Run())
 	}
-	guiweb.Run()
+	guiweb.Run(version)
 }

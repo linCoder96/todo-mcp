@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"todo-mcp/app/store"
+	"todo-mcp/app/update"
 	"todo-mcp/assets"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -81,10 +82,16 @@ func (h *attachmentRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path) // 自带 ETag/Range/续传
 }
 
-// Run 启动 GUI（web 版）。数据目录解析沿用 store.Open（os.UserConfigDir），
+// Run 启动 GUI（web 版）。version 由 main 包 -X main.version 注入（本地构建设为空），
+// 供「关于与更新」识别升级。数据目录解析沿用 store.Open（os.UserConfigDir），
 // 与旧 GUI、MCP 模式一致；测试时以 APPDATA 环境变量重定向。
-func Run() {
+func Run(version string) {
 	bootLog("process-start")
+
+	// 更新后首次启动：清理上一版 exe 残留（<exe>.old；失败静默，下次再清）。
+	if exe, err := os.Executable(); err == nil {
+		update.CleanupOld(exe)
+	}
 
 	db, err := store.Open()
 	if err != nil {
@@ -96,6 +103,7 @@ func Run() {
 
 	repo := store.NewTaskRepo(db)
 	svc := NewTaskService(repo, bootAt)
+	svc.appVersion = version
 
 	// 移动端扫码访问：局域网服务（自动端口），注入移动端静态处理器。
 	// 与托盘常驻同生命周期（关窗隐藏时进程仍活，扫码继续可用）。
@@ -129,9 +137,15 @@ func Run() {
 	// 写入广播：事件循环启动后由服务调用。
 	svc.notify = func() { app.Event.Emit("tasks:changed") }
 
+	// 更新安装后的真退出入口（关窗 hook 只隐藏窗口，不走这里）。
+	svc.quit = func() { app.Quit() }
+
 	// AI 生成事件出口：与 notify 同一套「goroutine 里 Emit」形态
 	//（ai:delta / ai:done / ai:error，见 ai.go）。
 	aiEvents = func(event string, payload map[string]any) { app.Event.Emit(event, payload) }
+
+	// 更新事件出口（update:progress / update:done，见 update.go）。
+	updateEmit = func(event string, payload map[string]any) { app.Event.Emit(event, payload) }
 
 	// 外部写入同步：与旧 GUI 同一套 2 秒 data_version 探测（app/gui/sync.go），
 	// MCP 进程写入后窗口无需焦点即重查。Emit 线程安全（examples/events 同款

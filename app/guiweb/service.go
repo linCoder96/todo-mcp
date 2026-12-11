@@ -63,6 +63,13 @@ type TaskService struct {
 	//（服务先于 application.New 构造，事件循环启动后才可能被调用）。
 	notify func()
 
+	// quit 真正退出进程（更新安装完成后延迟调用 app.Quit；gui.Run 注入）。
+	// 托盘常驻下关窗只隐藏，更新重启必须走真退出。
+	quit func()
+
+	// appVersion 构建版本（-X main.version 注入；本地构建为空串）。
+	appVersion string
+
 	// 冷启动测量（M0）：第一次数据查询即首屏数据就绪。
 	bootMu   sync.Mutex
 	bootAt   time.Time
