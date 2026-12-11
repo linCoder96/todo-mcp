@@ -5,7 +5,7 @@
 import { computed, ref } from "vue";
 import type { Field, Task } from "../format";
 import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, remainingLabel, toDatetimeLocal } from "../format";
-import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectAll, selectRange, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask } from "../state";
+import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectIds, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask, clearSelection } from "../state";
 import { groupSubtaskRows } from "../subtask";
 import { openDetail } from "../detail";
 
@@ -175,7 +175,15 @@ let anchorId: string | null = null;
 
 function onRowCheck(task: Task, checked: boolean, shift: boolean) {
     if (shift && anchorId) {
-        selectRange(anchorId, task.ID);
+        // 范围选择按可见行序（2026-12-11 父子任务：折叠的子任务不可被波及）。
+        const ids = rows.value.map((r) => r.task.ID);
+        const a = ids.indexOf(anchorId);
+        const b = ids.indexOf(task.ID);
+        if (a >= 0 && b >= 0) {
+            const next = new Set(selection.value);
+            for (let i = Math.min(a, b); i <= Math.max(a, b); i++) next.add(ids[i]);
+            selection.value = next;
+        }
     } else {
         toggleSelect(task.ID, checked);
         anchorId = task.ID;
@@ -183,7 +191,9 @@ function onRowCheck(task: Task, checked: boolean, shift: boolean) {
 }
 
 function onHeaderCheck(checked: boolean) {
-    selectAll(checked);
+    // 全选只选可见行（含已展开的子任务；折叠子任务不可见即不可被批量操作）。
+    if (checked) selectIds(rows.value.map((r) => r.task.ID));
+    else clearSelection();
 }
 
 // ---------- 行内编辑（自定义字段 + 备注/优先级/截止，2026-12-10 扩展） ----------

@@ -270,6 +270,32 @@ func TestRemoveCascade(t *testing.T) {
 	}
 }
 
+// TestReopenCascade：重开父任务时子任务级联退出归档（评审修复：与归档级联
+// 对称——否则「父活跃而子仍归档」打破子树闭合）。
+func TestReopenCascade(t *testing.T) {
+	db, _ := newTestDB(t)
+	repo := NewTaskRepo(db)
+
+	parent := mustCreate(t, repo, input("父任务"))
+	c1 := mustCreate(t, repo, TaskInput{Title: "子一", ParentID: &parent.ID})
+	c2 := mustCreate(t, repo, TaskInput{Title: "子二", ParentID: &parent.ID})
+	for _, id := range []string{c1.ID, c2.ID, parent.ID} {
+		mustComplete(t, repo, id)
+	}
+	if _, err := repo.Archive(parent.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := repo.Reopen(parent.ID); err != nil {
+		t.Fatalf("重开父任务失败: %v", err)
+	}
+	for _, id := range []string{c1.ID, c2.ID} {
+		if got, _ := repo.Get(id); got.ArchivedAt != nil {
+			t.Fatalf("子任务 %s 应随父重开级联退出归档", id)
+		}
+	}
+}
+
 // TestArchiveCascade：归档/取消归档父任务时子任务级联联动（拍板语义①）。
 func TestArchiveCascade(t *testing.T) {
 	db, _ := newTestDB(t)

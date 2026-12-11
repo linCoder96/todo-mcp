@@ -130,18 +130,10 @@ export function toggleSelect(id: string, checked: boolean) {
     selection.value = next;
 }
 
-export function selectRange(fromId: string, toId: string) {
-    const flat = flatTasks().map((t) => t.ID);
-    const a = flat.indexOf(fromId);
-    const b = flat.indexOf(toId);
-    if (a < 0 || b < 0) return;
-    const next = new Set(selection.value);
-    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) next.add(flat[i]);
-    selection.value = next;
-}
-
-export function selectAll(on: boolean) {
-    selection.value = on ? new Set(flatTasks().map((t) => t.ID)) : new Set();
+// selectIds 按给定 id 集合设置选中（2026-12-11 父子任务：全选/范围选择只作用于
+// 可见行——折叠的子任务不该被批量操作波及，见 TaskTable 的可见行序列）。
+export function selectIds(ids: string[]) {
+    selection.value = new Set(ids);
 }
 
 export function clearSelection() {

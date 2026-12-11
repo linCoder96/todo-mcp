@@ -516,6 +516,14 @@ func (r *TaskRepo) Reopen(id string) (*Task, error) {
 	); err != nil {
 		return nil, fmt.Errorf("撤销完成失败: %w", err)
 	}
+	// 级联退出归档子任务（2026-12-11 评审修复）：Reopen 自带退出归档语义，与
+	// 归档级联（语义①）对称——否则父活跃而子仍归档，子树闭合被打破。
+	if _, err := tx.Exec(
+		`UPDATE tasks SET archived_at = NULL, updated_at = ? WHERE parent_id = ? AND archived_at IS NOT NULL`,
+		now, id,
+	); err != nil {
+		return nil, fmt.Errorf("级联退出归档子任务失败: %w", err)
+	}
 	task.Status = StatusPending
 	task.CompletedAt = nil
 	task.ArchivedAt = nil

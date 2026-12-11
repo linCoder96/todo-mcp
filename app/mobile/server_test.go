@@ -309,3 +309,36 @@ func TestRegenerateToken(t *testing.T) {
 		t.Fatalf("新令牌应 200，实际 %d", resp.StatusCode)
 	}
 }
+
+// TestMobileCreateTaskParentIDPassthrough（2026-12-11 评审修复）：/api/tasks
+// 新建认协议口径的下划线键 parent_id——此前 TaskInput 无 json tag，Go 解码
+// 匹配不到下划线键，会被静默丢弃建成顶层任务（且挂不存在的父不报错）。
+func TestMobileCreateTaskParentIDPassthrough(t *testing.T) {
+	srv, token := newTestServer(t)
+
+	parent, err := srv.repo.Create(store.TaskInput{Title: "移动端父任务"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 下划线键 parent_id 归一生效：201 且 parent_id 落库
+	resp, data := httpDo(t, "POST", apiURL(srv, token, "/api/tasks"), token,
+		map[string]any{"title": "移动端子任务", "parent_id": parent.ID})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("挂父新建应 201，实际 %d body=%s", resp.StatusCode, data)
+	}
+	var created store.Task
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatalf("解析新建: %v", err)
+	}
+	if created.ParentID == nil || *created.ParentID != parent.ID {
+		t.Fatalf("parent_id 应落库为 %s，得到 %v", parent.ID, created.ParentID)
+	}
+
+	// 归一后校验真生效：挂不存在的父应 400（而非静默建成顶层）
+	resp, _ = httpDo(t, "POST", apiURL(srv, token, "/api/tasks"), token,
+		map[string]any{"title": "孤儿", "parent_id": "0nope"})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("挂不存在父应 400，实际 %d body=%s", resp.StatusCode, data)
+	}
+}
