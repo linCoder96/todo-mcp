@@ -189,18 +189,19 @@ npx @modelcontextprotocol/inspector
 
 | 工具 | 用途 |
 |---|---|
-| `create_task` | 创建任务:`title` 必填;`description`、`priority`(0 无 / 1 低 / 2 中 / 3 高)、`due_at`(RFC3339)、自定义字段 `values` 可选。**新建默认状态为待开始(0)** |
-| `list_tasks` | 查询:状态/归档筛选、`filter`(任意字段条件,≤10 条 AND)、`sort`(≤3 键)、`group_by`(分组);分页 `limit`(≤200)/`offset` |
-| `update_task` | 部分更新:只改出现的字段;`description`/`due_at` 传 `null` 表示清空 |
+| `create_task` | 创建任务:`title` 必填;`description`、`priority`(0 无 / 1 低 / 2 中 / 3 高)、`due_at`(RFC3339)、自定义字段 `values` 可选。**新建默认状态为待开始(0)**。`parent_id` 可选(2026-12-11 父子任务):挂为该任务的子任务——单层口径,父必须是顶层任务且未完成、未归档,否则报错 |
+| `list_tasks` | 查询:状态/归档筛选、`filter`(任意字段条件,≤10 条 AND)、`sort`(≤3 键)、`group_by`(分组);分页 `limit`(≤200)/`offset`。`parent_id`(2026-12-11 父子任务):传任务 id=只取其直接子任务;传 `"null"`=只取顶层任务;缺省=不过滤。任务出参含 `parent_id`(null=顶层) |
+| `update_task` | 部分更新:只改出现的字段;`description`/`due_at` 传 `null` 表示清空。`parent_id`(2026-12-11 父子任务):任务 id=换父;`null`=回到顶层;自身已有子任务时不能换父(会形成三层) |
 | `start_task` | 把待开始任务标记为进行中(status=1);agent 认领/开始处理时调用。已完成的任务不能直接开始 |
-| `complete_task` | 标记完成(status=2,记 `completed_at`) |
+| `complete_task` | 标记完成(status=2,记 `completed_at`)。**父任务存在未完成子任务时拒绝**,错误信息列出未完成子任务标题(2026-12-11 拒绝式语义) |
 | `reopen_task` | 撤销完成:回到待开始(status=0),`completed_at` 置空;已归档任务一并退出归档(幂等) |
-| `archive_task` | 归档一条**已完成**的任务(进已归档视图;幂等) |
+| `archive_task` | 归档一条**已完成**的任务(进已归档视图;幂等)。归档父任务时子任务级联归档,取消归档对称级联还原(2026-12-11) |
 | `unarchive_task` | 取消归档 |
-| `remove_task` | 物理删除,不可恢复 |
+| `remove_task` | 物理删除,不可恢复。删除父任务时**级联物理删除全部子任务**(含各子附件与动态),出参 `removed_subtasks` 报告级联数量(2026-12-11) |
 
 > 任务状态三态:`0=待开始`(新建默认)、`1=进行中`(点开始或 agent 更新后)、`2=已完成`。
 > `list_tasks` 的 `status` 参数按此取值;`filter` 里 `status` 字段同理。
+> **父子任务(2026-12-11)**:单层(最深两层),父任务完成后不能再挂子任务;「父完成需子全部完成」为拒绝式语义;删除/归档父子级联。AI 编排推荐:先建父任务,再逐个 `create_task(parent_id=父id)` 挂子任务,子全部 `complete_task` 后收口完成父任务。
 
 ### 自定义字段(4 个)
 
