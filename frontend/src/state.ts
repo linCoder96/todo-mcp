@@ -5,6 +5,7 @@ import { Events } from "@wailsio/runtime";
 import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Field, Task } from "./format";
 import { buildListQuery, type QueryState, type Tab, TABS, type FilterCond } from "./query";
+import { initFromPrefs } from "./theme";
 import { parseNL } from "./nlparse";
 import { bytesToBase64 } from "./clipboard";
 
@@ -471,8 +472,8 @@ export async function init() {
             if (prefs.group_by) state.groupBy = prefs.group_by;
             const extra = prefs as { calendar_view?: string; theme_mode?: string };
             if (extra.calendar_view === "day" || extra.calendar_view === "week" || extra.calendar_view === "month") state.calendarView = extra.calendar_view;
-            if (extra.theme_mode === "light" || extra.theme_mode === "dark") document.documentElement.dataset.theme = extra.theme_mode;
-            else delete document.documentElement.dataset.theme;
+            // 主题回填走共享模块（2026-12-11-theme-quick-toggle）：与顶栏/设置页同一真源。
+            initFromPrefs(extra.theme_mode);
             if (Array.isArray(prefs.conds)) state.conds = prefs.conds;
             // 旧偏好存的「归档」归一化为新五分口径的「已归档」（2026-12-10 tab 五分）。
             const savedTab = prefs.status_tab === "归档" ? "已归档" : prefs.status_tab;
