@@ -17,8 +17,11 @@ type Task struct {
 	ID          string
 	Title       string
 	Description *string
-	Priority    int // 0=无 1=低 2=中 3=高
-	DueAt       *int64
+	// ParentID 是父任务 id（2026-12-11 父子任务）：NULL = 顶层任务。单层口径
+	// （父必须是顶层任务，最深两层）由应用层校验；级联与完成守卫见 parent.go。
+	ParentID *string
+	Priority int // 0=无 1=低 2=中 3=高
+	DueAt    *int64
 	// StartAt 是任务开始日期（2026-12-04 日历多视图）：UTC epoch 毫秒，输入只到
 	// 本地日期。NULL = 未设置。日历按 [date(start_at), date(due_at)] 区间上历。
 	StartAt     *int64
@@ -61,6 +64,10 @@ type TaskPatch struct {
 	Priority    **int    `json:"priority,omitempty"`
 	DueAt       **string `json:"due_at,omitempty"`
 	StartAt     **string `json:"start_at,omitempty"`
+	// ParentID 是父子关系补丁（2026-12-11）：缺席 = 不动；显式 null = 回顶层；
+	// 有值 = 挂到该父任务（校验见 parent.go：目标须顶层/未完成/未归档，且自身
+	// 无子任务——否则会形成三层）。
+	ParentID **string `json:"parent_id,omitempty"`
 	// Values 是自定义字段值补丁（键=字段名）：
 	//   整个 values 缺席 → 全部自定义值不动；值为 null 的键 → 清空该字段；有值 → 设置。
 	Values **map[string]json.RawMessage `json:"values,omitempty"`
@@ -89,6 +96,7 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 		Priority    json.RawMessage `json:"priority"`
 		DueAt       json.RawMessage `json:"due_at"`
 		StartAt     json.RawMessage `json:"start_at"`
+		ParentID    json.RawMessage `json:"parent_id"`
 		Values      json.RawMessage `json:"values"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -115,6 +123,10 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	parentID, err := decodePatchField[string](raw.ParentID)
+	if err != nil {
+		return err
+	}
 
 	// values 三态与其它补丁字段同构：缺席 → 外层 nil；显式 null → 外层非 nil 内层 nil；
 	// 有值 → 两层均非 nil（内层 map[string]RawMessage，原始形状透传给 value.go 解析）。
@@ -136,6 +148,7 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 	patch.Priority = priority
 	patch.DueAt = dueAt
 	patch.StartAt = startAt
+	patch.ParentID = parentID
 	patch.Values = values
 	return nil
 }

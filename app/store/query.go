@@ -54,8 +54,13 @@ type ListQuery struct {
 	// Search 是即时搜索文本（2026-12-08）：标题或备注 LIKE 包含（OR 语义），
 	// 与 Filters（AND）叠加；空 = 不搜索。GUI 搜索框专用，MCP 走 filter.contains。
 	Search string
-	Limit  int // 钳制 [1,200]；分组模式忽略（上限 1000）
-	Offset int
+	// ParentID / OnlyTopLevel 是父子任务筛选（2026-12-11）：ParentID 非 nil =
+	// 只取该父任务的子任务；OnlyTopLevel = 只取顶层任务。同设时 OnlyTopLevel
+	// 优先（互斥语义由协议映射层保证，store 兜底）。
+	ParentID     *string
+	OnlyTopLevel bool
+	Limit        int // 钳制 [1,200]；分组模式忽略（上限 1000）
+	Offset       int
 }
 
 // ListResult 是增强查询结果；分组模式 Tasks 为空、Groups 有值，反则反之。
@@ -219,8 +224,8 @@ func parseFilterValue(field *Field, op FilterOp, raw json.RawMessage) (any, stri
 // buildFilterClauses 组装全部 WHERE 片段与参数。
 // 内置字段用 tasks 列；自定义字段用 EXISTS 子查询。返回条件切片与参数。
 func (r *TaskRepo) buildFilterClauses(q ListQuery, custom map[string]*Field) ([]string, []any, error) {
-	conditions := make([]string, 0, len(q.Filters)+3)
-	args := make([]any, 0, len(q.Filters)*2+3)
+	conditions := make([]string, 0, len(q.Filters)+5)
+	args := make([]any, 0, len(q.Filters)*2+5)
 	// 归档默认口径（2026-11-26）：nil / false = 只要未归档；true = 只要已归档。
 	if q.Archived == nil || !*q.Archived {
 		conditions = append(conditions, "archived_at IS NULL")
@@ -234,6 +239,14 @@ func (r *TaskRepo) buildFilterClauses(q ListQuery, custom map[string]*Field) ([]
 	if q.Priority != nil {
 		conditions = append(conditions, "priority = ?")
 		args = append(args, *q.Priority)
+	}
+	// 父子任务筛选（2026-12-11）：OnlyTopLevel 优先（互斥语义由协议映射层保证
+	// 不同时出现，store 兜底同设时只认 OnlyTopLevel）。
+	if q.OnlyTopLevel {
+		conditions = append(conditions, "parent_id IS NULL")
+	} else if q.ParentID != nil {
+		conditions = append(conditions, "parent_id = ?")
+		args = append(args, *q.ParentID)
 	}
 	// 即时搜索：标题或备注任一包含即命中（OR）；备注为 NULL 的行由 LIKE 的
 	// NULL 语义自然排除。通配符不转义，与 OpContains 同一口径。

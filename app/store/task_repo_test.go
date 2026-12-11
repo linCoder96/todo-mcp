@@ -588,7 +588,6 @@ func TestConcurrentWritersNoBusy(t *testing.T) {
 	}
 }
 
-
 // not_after 操作符（2026-12-10 tab 五分「进行中」）：NULL 或 ≤ 语义——
 // 无开始日期与开始时间不晚于阈值的任务都命中；晚于阈值（未来开始）不命中。
 func TestQueryNotAfterOp(t *testing.T) {

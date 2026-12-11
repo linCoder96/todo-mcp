@@ -44,14 +44,17 @@ func NewTaskRepo(db *sql.DB) *TaskRepo {
 type TaskInput struct {
 	Title       string
 	Description *string
-	Priority    int
-	DueAt       *int64
-	StartAt     *int64 // 开始日期（本地日期零点，UTC epoch 毫秒）；nil = 未设置
+	// ParentID 是挂靠的父任务 id（2026-12-11 父子任务）：nil = 顶层。单层口径
+	// 由 checkParentUsable 校验（存在/顶层/未完成/未归档，见 parent.go）。
+	ParentID *string
+	Priority int
+	DueAt    *int64
+	StartAt  *int64 // 开始日期（本地日期零点，UTC epoch 毫秒）；nil = 未设置
 	// Values 是创建时的自定义字段值（协议形状，键=字段名，见 value.go 头注释）。
 	Values map[string]json.RawMessage
 }
 
-const taskColumns = `id, title, description, priority, due_at, start_at, status, archived_at, completed_at, created_at, updated_at`
+const taskColumns = `id, title, description, parent_id, priority, due_at, start_at, status, archived_at, completed_at, created_at, updated_at`
 
 // scanner 同时适配 *sql.Row 与 *sql.Rows。
 type scanner interface {
@@ -62,10 +65,10 @@ type scanner interface {
 // 注意：不加载自定义字段值与图片（调用方经 loadDetailsFor 补齐）。
 func scanTask(row scanner) (*Task, error) {
 	task := &Task{}
-	var description sql.NullString
+	var description, parentID sql.NullString
 	var dueAt, startAt, archivedAt, completedAt sql.NullInt64
 	err := row.Scan(
-		&task.ID, &task.Title, &description, &task.Priority, &dueAt, &startAt,
+		&task.ID, &task.Title, &description, &parentID, &task.Priority, &dueAt, &startAt,
 		&task.Status, &archivedAt, &completedAt, &task.CreatedAt, &task.UpdatedAt,
 	)
 	if err != nil {
@@ -76,6 +79,9 @@ func scanTask(row scanner) (*Task, error) {
 	}
 	if description.Valid {
 		task.Description = &description.String
+	}
+	if parentID.Valid {
+		task.ParentID = &parentID.String
 	}
 	if dueAt.Valid {
 		task.DueAt = &dueAt.Int64
@@ -117,6 +123,13 @@ func (r *TaskRepo) Create(in TaskInput) (*Task, error) {
 	if err := validatePriority(in.Priority); err != nil {
 		return nil, err
 	}
+	// 父任务挂靠校验在事务外做（SetMaxOpenConns(1)：事务内不能查 r.db，见下方
+	// fieldsByName 注释）。
+	if in.ParentID != nil {
+		if err := r.checkParentUsable(*in.ParentID, ""); err != nil {
+			return nil, err
+		}
+	}
 
 	identifier, err := uuid.NewV7()
 	if err != nil {
@@ -136,9 +149,9 @@ func (r *TaskRepo) Create(in TaskInput) (*Task, error) {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		`INSERT INTO tasks (id, title, description, priority, due_at, start_at, status, completed_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
-		identifier.String(), in.Title, in.Description, in.Priority, in.DueAt, in.StartAt, now, now,
+		`INSERT INTO tasks (id, title, description, parent_id, priority, due_at, start_at, status, completed_at, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+		identifier.String(), in.Title, in.Description, in.ParentID, in.Priority, in.DueAt, in.StartAt, now, now,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建任务失败: %w", err)
@@ -281,6 +294,20 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 			return nil, err
 		}
 	}
+	// 父子关系补丁校验也在事务外做（单连接，见 Create 注释）。显式 null（回顶层）
+	// 无需校验；挂新父时目标须可用，且自身不能已有子任务（否则形成三层）。
+	if patch.ParentID != nil && *patch.ParentID != nil {
+		if err := r.checkParentUsable(**patch.ParentID, id); err != nil {
+			return nil, err
+		}
+		hasChildren, err := r.HasChildren(id)
+		if err != nil {
+			return nil, err
+		}
+		if hasChildren {
+			return nil, fmt.Errorf("该任务已有子任务，不能再挂到其它任务下（仅支持两层）")
+		}
+	}
 	// 字段表在事务外查好（SetMaxOpenConns(1)：事务内查 r.db 会死锁）。
 	// 只有 patch.Values 涉及字段时才需要字段表。
 	var fields map[string]*Field
@@ -345,6 +372,18 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 		changed = true
 	}
 
+	// 父子关系三态：缺席 = 不动；显式 null = 回顶层；有值 = 挂靠（校验已在
+	// 事务外完成，这里只赋值）。
+	if patch.ParentID != nil {
+		if *patch.ParentID == nil {
+			task.ParentID = nil
+		} else {
+			parentID := **patch.ParentID
+			task.ParentID = &parentID
+		}
+		changed = true
+	}
+
 	// 自定义字段值三态：patch.Values 缺席 → 不动；显式 null → 清空全部；
 	// 内层某键 null → 清该项；有值 → 设置。解析校验与写入同事务。
 	if patch.Values != nil {
@@ -377,8 +416,8 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 
 	task.UpdatedAt = time.Now().UnixMilli()
 	_, err = tx.Exec(
-		`UPDATE tasks SET title = ?, description = ?, priority = ?, due_at = ?, start_at = ?, updated_at = ? WHERE id = ?`,
-		task.Title, task.Description, task.Priority, task.DueAt, task.StartAt, task.UpdatedAt, id,
+		`UPDATE tasks SET title = ?, description = ?, parent_id = ?, priority = ?, due_at = ?, start_at = ?, updated_at = ? WHERE id = ?`,
+		task.Title, task.Description, task.ParentID, task.Priority, task.DueAt, task.StartAt, task.UpdatedAt, id,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("更新任务失败: %w", err)
