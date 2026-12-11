@@ -4,7 +4,7 @@ import { computeMetrics, countByDimension } from "../dashboard";
 import type { Field, Task } from "../format";
 
 const task = (partial: Partial<Task>): Task => ({
-    ID: "x", Title: "任务", Description: null, Priority: 0,
+    ID: "x", Title: "任务", Description: null, ParentID: null, Priority: 0,
     DueAt: null, StartAt: null, Status: 0, ArchivedAt: null,
     CompletedAt: null, CreatedAt: 0, UpdatedAt: 0, Values: null,
     Images: [], Files: [], CommentCount: 0, ...partial,

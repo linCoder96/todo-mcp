@@ -19,6 +19,8 @@ export interface Task {
     ID: string;
     Title: string;
     Description: string | null;
+    /** 父任务 id（2026-12-11 父子任务）：null = 顶层任务；单层口径（最深两层） */
+    ParentID: string | null;
     Priority: number;
     DueAt: number | null;
     StartAt: number | null;

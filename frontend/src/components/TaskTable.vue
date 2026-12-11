@@ -5,7 +5,8 @@
 import { computed, ref } from "vue";
 import type { Field, Task } from "../format";
 import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, remainingLabel, toDatetimeLocal } from "../format";
-import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectAll, selectRange, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask } from "../state";
+import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectAll, selectRange, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask } from "../state";
+import { groupSubtaskRows } from "../subtask";
 import { openDetail } from "../detail";
 
 // ---------- 列模型 ----------
@@ -123,14 +124,38 @@ interface Row {
     index: number;
     overdue: boolean;
     dueToday: boolean;
+    /** 缩进层级（2026-12-11 父子任务）：0=顶层 1=子任务；分组模式恒 0 */
+    depth: 0 | 1;
+    hasChildren: boolean;
+    progress: { done: number; total: number } | null;
 }
 
 function taskRow(task: Task, index: number): Row {
     const flags = dueFlags(task);
-    return { task, index: index + 1, overdue: flags.overdue, dueToday: flags.dueToday };
+    return { task, index: index + 1, overdue: flags.overdue, dueToday: flags.dueToday, depth: 0, hasChildren: false, progress: null };
 }
 
-const rows = computed<Row[]>(() => flatTasks().map((t, i) => taskRow(t, i)));
+// 子任务视图（2026-12-11 父子任务）：平铺序列重排为「父 + 子」，默认收起
+//（拍板语义②），expanded 记录已展开的父 id；分组模式不嵌套（保持既有语义）。
+const expanded = ref<Set<string>>(new Set());
+
+function toggleExpand(id: string) {
+    const next = new Set(expanded.value);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    expanded.value = next;
+}
+
+const rows = computed<Row[]>(() => {
+    return groupSubtaskRows(flatTasks())
+        .filter((r) => r.depth === 0 || (r.parent !== null && expanded.value.has(r.parent.ID)))
+        .map((r, i) => ({
+            ...taskRow(r.task, i),
+            depth: r.depth,
+            hasChildren: r.progress !== null,
+            progress: r.progress,
+        }));
+});
 
 // 分组模式：[组头, 行…] 交错序列，供模板 v-for。
 const groupedRows = computed(() => {
@@ -287,6 +312,50 @@ async function clickDelete(id: string) {
     await removeTask(id);
 }
 
+// ---------- 子任务行内新建（2026-12-11 父子任务） ----------
+// ＋子 按钮 → 父行下方插入输入行；Enter 提交（createSubtask，store 校验单层
+// 口径），Esc/空标题取消；提交成功自动展开父行（首个子任务落地即可见）。
+
+const addingFor = ref("");
+const childTitle = ref("");
+let childInputEl: HTMLInputElement | null = null;
+
+// setChildInputRef 是模板 ref 回调（内联箭头会被 vue-tsc 的控制流收窄误判类型）。
+function setChildInputRef(el: unknown) {
+    childInputEl = (el as HTMLInputElement | null) ?? null;
+}
+
+function beginAddChild(id: string) {
+    addingFor.value = id;
+    childTitle.value = "";
+    if (!expanded.value.has(id)) toggleExpand(id);
+    requestAnimationFrame(() => childInputEl?.focus());
+}
+
+function cancelAddChild() {
+    addingFor.value = "";
+    childTitle.value = "";
+}
+
+async function commitChild() {
+    const parentId = addingFor.value;
+    const title = childTitle.value.trim();
+    if (!parentId || title === "") {
+        cancelAddChild();
+        return;
+    }
+    if (await createSubtask(parentId, title)) cancelAddChild();
+}
+
+function onChildKeydown(e: KeyboardEvent) {
+    if (e.key === "Enter") {
+        e.preventDefault();
+        void commitChild();
+    } else if (e.key === "Escape") {
+        cancelAddChild();
+    }
+}
+
 // ---------- 空态 ----------
 
 const emptyText = computed(() => {
@@ -354,7 +423,8 @@ function dueCellClass(row: Row): string {
                 </tr>
             </thead>
             <tbody v-if="!hasGroups">
-                <tr v-for="row in rows" :key="row.task.ID" :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID) }">
+                <template v-for="row in rows" :key="row.task.ID">
+                <tr :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID), 'row-child': row.depth === 1 }">
                     <template v-for="col in cols" :key="col.key">
                         <!-- 多选（行选择） -->
                         <td v-if="col.key === 'select'" class="ta-center">
@@ -390,12 +460,27 @@ function dueCellClass(row: Row): string {
                                 @click.stop="toggleDone(row.task.ID, false)"
                             >✓</button>
                         </td>
-                        <!-- 标题 + 徽标 -->
-                        <td v-else-if="col.key === 'title'" class="title-cell">
+                        <!-- 标题 + 徽标（父子任务：展开箭头 + 进度徽标 + 添加子任务） -->
+                        <td v-else-if="col.key === 'title'" class="title-cell" :class="{ 'indent-1': row.depth === 1 }">
+                            <button
+                                v-if="row.hasChildren"
+                                class="expand-btn"
+                                :title="expanded.has(row.task.ID) ? '收起子任务' : '展开子任务'"
+                                :aria-label="`${expanded.has(row.task.ID) ? '收起' : '展开'} ${row.task.Title} 的子任务`"
+                                @click.stop="toggleExpand(row.task.ID)"
+                            >{{ expanded.has(row.task.ID) ? "▾" : "▸" }}</button>
                             <button class="title-text title-link" title="查看详情（动态与附件）" @click="openDetail(row.task)">{{ row.task.Title }}</button>
+                            <span v-if="row.progress" class="badge sub-progress" :class="{ 'sub-done': row.progress.done === row.progress.total }" title="子任务进度">子{{ row.progress.done }}/{{ row.progress.total }}</span>
                             <span v-if="row.task.CommentCount > 0" class="badge" title="任务动态条数">评{{ row.task.CommentCount }}</span>
                             <span v-if="row.task.Images && row.task.Images.length > 0" class="badge" title="图片附件">图{{ row.task.Images.length }}</span>
                             <span v-if="row.task.Files && row.task.Files.length > 0" class="badge" title="文件附件">文{{ row.task.Files.length }}</span>
+                            <button
+                                v-if="row.task.ParentID === null"
+                                class="add-child-btn"
+                                title="添加子任务"
+                                aria-label="添加子任务"
+                                @click.stop="beginAddChild(row.task.ID)"
+                            >＋子</button>
                         </td>
                         <!-- 备注（行内编辑：点击原地改，清空=删除，旧 GUI beginRemarkCellEdit 口径） -->
                         <td v-else-if="col.key === 'description'" :data-col="col.key" class="muted desc editable-cell" :title="row.task.Description ?? ''" @click="beginCellEdit(row.task, { kind: 'description' })">
@@ -478,6 +563,19 @@ function dueCellClass(row: Row): string {
                         </td>
                     </template>
                 </tr>
+                <tr v-if="addingFor === row.task.ID" class="child-add-row">
+                    <td :colspan="cols.length">
+                        <input
+                            :ref="setChildInputRef"
+                            v-model="childTitle"
+                            class="cell-editor child-add-input"
+                            type="text"
+                            placeholder="子任务标题，回车保存，Esc 取消"
+                            @keydown="onChildKeydown"
+                        />
+                    </td>
+                </tr>
+                </template>
             </tbody>
             <tbody v-for="group in groupedRows" v-else :key="group.label">
                 <tr class="group-head">
@@ -761,4 +859,34 @@ input[type="checkbox"].done-check { accent-color: var(--primary); }
     color: var(--ok);
     background: var(--ok-bg);
 }
+
+/* 父子任务（2026-12-11）：子行缩进、展开箭头、进度徽标、行内添加子任务 */
+.row-child .title-cell { padding-left: 34px; }
+.expand-btn {
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 11px;
+    padding: 2px 4px;
+    line-height: 1;
+}
+.expand-btn:hover { color: var(--primary); }
+.sub-progress { background: var(--hover, var(--border)); color: var(--muted); }
+.sub-progress.sub-done { background: var(--ok-bg); color: var(--ok); }
+.add-child-btn {
+    border: 1px dashed var(--border);
+    background: none;
+    color: var(--faint);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+tr:hover .add-child-btn { opacity: 1; }
+.add-child-btn:hover { color: var(--primary); border-color: var(--primary); }
+.child-add-row td { padding: 4px 10px 8px 42px; }
+.child-add-input { width: 100%; }
 </style>

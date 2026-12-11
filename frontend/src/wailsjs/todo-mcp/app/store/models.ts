@@ -488,6 +488,14 @@ export class ListQuery {
     "Search": string;
 
     /**
+     * ParentID / OnlyTopLevel 是父子任务筛选（2026-12-11）：ParentID 非 nil =
+     * 只取该父任务的子任务；OnlyTopLevel = 只取顶层任务。同设时 OnlyTopLevel
+     * 优先（互斥语义由协议映射层保证，store 兜底）。
+     */
+    "ParentID": string | null;
+    "OnlyTopLevel": boolean;
+
+    /**
      * 钳制 [1,200]；分组模式忽略（上限 1000）
      */
     "Limit": number;
@@ -515,6 +523,12 @@ export class ListQuery {
         }
         if (!("Search" in $$source)) {
             this["Search"] = "";
+        }
+        if (!("ParentID" in $$source)) {
+            this["ParentID"] = null;
+        }
+        if (!("OnlyTopLevel" in $$source)) {
+            this["OnlyTopLevel"] = false;
         }
         if (!("Limit" in $$source)) {
             this["Limit"] = 0;
@@ -620,6 +634,12 @@ export class Task {
     "Description": string | null;
 
     /**
+     * ParentID 是父任务 id（2026-12-11 父子任务）：NULL = 顶层任务。单层口径
+     * （父必须是顶层任务，最深两层）由应用层校验；级联与完成守卫见 parent.go。
+     */
+    "ParentID": string | null;
+
+    /**
      * 0=无 1=低 2=中 3=高
      */
     "Priority": number;
@@ -678,6 +698,9 @@ export class Task {
         if (!("Description" in $$source)) {
             this["Description"] = null;
         }
+        if (!("ParentID" in $$source)) {
+            this["ParentID"] = null;
+        }
         if (!("Priority" in $$source)) {
             this["Priority"] = 0;
         }
@@ -722,18 +745,18 @@ export class Task {
      * Creates a new Task instance from a string or object.
      */
     static createFrom($$source: any = {}): Task {
-        const $$createField11_0 = $$createType12;
-        const $$createField12_0 = $$createType14;
-        const $$createField13_0 = $$createType16;
+        const $$createField12_0 = $$createType12;
+        const $$createField13_0 = $$createType14;
+        const $$createField14_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Values" in $$parsedSource) {
-            $$parsedSource["Values"] = $$createField11_0($$parsedSource["Values"]);
+            $$parsedSource["Values"] = $$createField12_0($$parsedSource["Values"]);
         }
         if ("Images" in $$parsedSource) {
-            $$parsedSource["Images"] = $$createField12_0($$parsedSource["Images"]);
+            $$parsedSource["Images"] = $$createField13_0($$parsedSource["Images"]);
         }
         if ("Files" in $$parsedSource) {
-            $$parsedSource["Files"] = $$createField13_0($$parsedSource["Files"]);
+            $$parsedSource["Files"] = $$createField14_0($$parsedSource["Files"]);
         }
         return new Task($$parsedSource as Partial<Task>);
     }
@@ -917,6 +940,12 @@ export class TaskImage {
 export class TaskInput {
     "Title": string;
     "Description": string | null;
+
+    /**
+     * ParentID 是挂靠的父任务 id（2026-12-11 父子任务）：nil = 顶层。单层口径
+     * 由 checkParentUsable 校验（存在/顶层/未完成/未归档，见 parent.go）。
+     */
+    "ParentID": string | null;
     "Priority": number;
     "DueAt": number | null;
 
@@ -938,6 +967,9 @@ export class TaskInput {
         if (!("Description" in $$source)) {
             this["Description"] = null;
         }
+        if (!("ParentID" in $$source)) {
+            this["ParentID"] = null;
+        }
         if (!("Priority" in $$source)) {
             this["Priority"] = 0;
         }
@@ -958,10 +990,10 @@ export class TaskInput {
      * Creates a new TaskInput instance from a string or object.
      */
     static createFrom($$source: any = {}): TaskInput {
-        const $$createField5_0 = $$createType12;
+        const $$createField6_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Values" in $$parsedSource) {
-            $$parsedSource["Values"] = $$createField5_0($$parsedSource["Values"]);
+            $$parsedSource["Values"] = $$createField6_0($$parsedSource["Values"]);
         }
         return new TaskInput($$parsedSource as Partial<TaskInput>);
     }
@@ -986,6 +1018,13 @@ export class TaskPatch {
     "start_at"?: string | null;
 
     /**
+     * ParentID 是父子关系补丁（2026-12-11）：缺席 = 不动；显式 null = 回顶层；
+     * 有值 = 挂到该父任务（校验见 parent.go：目标须顶层/未完成/未归档，且自身
+     * 无子任务——否则会形成三层）。
+     */
+    "parent_id"?: string | null;
+
+    /**
      * Values 是自定义字段值补丁（键=字段名）：
      *   整个 values 缺席 → 全部自定义值不动；值为 null 的键 → 清空该字段；有值 → 设置。
      */
@@ -1001,10 +1040,10 @@ export class TaskPatch {
      * Creates a new TaskPatch instance from a string or object.
      */
     static createFrom($$source: any = {}): TaskPatch {
-        const $$createField5_0 = $$createType18;
+        const $$createField6_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
-            $$parsedSource["values"] = $$createField5_0($$parsedSource["values"]);
+            $$parsedSource["values"] = $$createField6_0($$parsedSource["values"]);
         }
         return new TaskPatch($$parsedSource as Partial<TaskPatch>);
     }

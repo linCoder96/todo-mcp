@@ -273,6 +273,30 @@ export async function nlCreate(text: string): Promise<string | null> {
     }
 }
 
+// createSubtask 在父任务下新建子任务（2026-12-11 父子任务，TaskTable 行内
+// 输入行入口）：仅传标题 + ParentID，其余字段默认（新建默认待开始）。
+// 单层口径校验在 store（父须顶层/未完成/未归档），违规经 toast 报中文错误。
+export async function createSubtask(parentId: string, title: string): Promise<boolean> {
+    const trimmed = title.trim();
+    if (!trimmed) return false;
+    try {
+        await api.CreateTask({
+            Title: trimmed,
+            Description: null,
+            ParentID: parentId,
+            Priority: 0,
+            DueAt: null,
+            StartAt: null,
+            Values: undefined,
+        } as never);
+        await refresh();
+        return true;
+    } catch (err) {
+        report(err, "新建子任务失败");
+        return false;
+    }
+}
+
 // ---------- 剪贴板粘贴暂存（2026-12-10 图片/文件粘贴，旧 GUI paste.go 的 web 版） ----------
 
 // StagedAttach 暂存的粘贴项：快捷新建里先挂 chips，回车建任务后一并入库。
