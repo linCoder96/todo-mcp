@@ -194,8 +194,14 @@ CREATE TABLE IF NOT EXISTS ai_messages (
 CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, created_at);
 `
 
+// v12（2026-12-11，父子任务）：tasks 增加 parent_id 列（单层子任务）。
+//   - NULL = 顶层任务；非 NULL = 父任务 id（UUIDv7）。单层口径：父任务不能再有
+//     父任务（最深两层）；「目标存在/非自身/目标无父」由应用层校验——ADD COLUMN
+//     写不了跨行约束。parent_id 无外键（v1-v8 口径），删除/归档/完成的级联与
+//     守卫语义由应用层在 task_repo.go 显式执行。
+
 // 当前最新 schema 版本。
-const latestVersion = 11
+const latestVersion = 12
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -226,6 +232,7 @@ var migrationSteps = []migrationStep{
 	{version: 9, custom: migrateV9TaskStatusThreeState},
 	{version: 10, schema: schemaV10},
 	{version: 11, schema: schemaV11},
+	{version: 12, alter: &alterStep{"tasks", "parent_id", "TEXT"}},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个
