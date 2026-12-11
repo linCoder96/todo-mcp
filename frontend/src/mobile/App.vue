@@ -8,6 +8,7 @@
 import { computed, nextTick, onMounted, ref } from "vue";
 import { listTasks, createTask, updateTask, taskAction, addComment, getTask, ApiError } from "./api";
 import { fmtDateTime, toDatetimeLocal, fromDatetimeLocal, dueFlags, PRIORITY_LABELS, type Task } from "../format";
+import { groupSubtaskRows } from "../subtask";
 import { pickRecognitionCtor, extractTranscript, composeDictation, type SREventLike } from "../voice";
 import { voiceProbe, voiceErrorHint } from "./voice";
 
@@ -170,6 +171,11 @@ const filtered = computed(() => {
     }
     return list;
 });
+
+// viewRows 过滤后的父子视图序列（2026-12-11 父子任务）：子随父缩进 + 父行
+// 进度徽标；移动端单列卡片不折叠（全展开，保持一屏可扫）。父不在结果集的
+// 子任务按原位置平铺（与桌面同口径）。
+const viewRows = computed(() => groupSubtaskRows(filtered.value));
 
 const counts = computed(() => ({
     all: tasks.value.length,
@@ -351,22 +357,23 @@ onMounted(refresh);
         <main class="m-list">
             <p v-if="!loading && filtered.length === 0" class="m-hint">没有任务</p>
             <article
-                v-for="t in filtered"
-                :key="t.ID"
+                v-for="row in viewRows"
+                :key="row.task.ID"
                 class="m-card"
-                :class="{ done: t.Status === 2, overdue: dueFlags(t).overdue }"
-                @click="openDetail(t.ID)"
+                :class="{ done: row.task.Status === 2, overdue: dueFlags(row.task).overdue, child: row.depth === 1 }"
+                @click="openDetail(row.task.ID)"
             >
                 <div class="m-card-head">
-                    <span class="m-status" :class="'s' + t.Status">{{ statusLabel(t.Status) }}</span>
-                    <span v-if="t.Priority > 0" class="m-priority" :class="'p' + t.Priority">P{{ t.Priority }}</span>
-                    <span v-if="t.DueAt" class="m-due" :class="{ overdue: dueFlags(t).overdue, today: dueFlags(t).dueToday }">
-                        {{ fmtDateTime(t.DueAt) }}
+                    <span class="m-status" :class="'s' + row.task.Status">{{ statusLabel(row.task.Status) }}</span>
+                    <span v-if="row.task.Priority > 0" class="m-priority" :class="'p' + row.task.Priority">P{{ row.task.Priority }}</span>
+                    <span v-if="row.progress" class="m-sub" :class="{ done: row.progress.done === row.progress.total }">子 {{ row.progress.done }}/{{ row.progress.total }}</span>
+                    <span v-if="row.task.DueAt" class="m-due" :class="{ overdue: dueFlags(row.task).overdue, today: dueFlags(row.task).dueToday }">
+                        {{ fmtDateTime(row.task.DueAt) }}
                     </span>
                 </div>
-                <h2 class="m-card-title">{{ t.Title }}</h2>
-                <p v-if="t.Description" class="m-card-desc">{{ t.Description }}</p>
-                <div v-if="t.CommentCount > 0" class="m-card-foot">评 {{ t.CommentCount }}</div>
+                <h2 class="m-card-title">{{ row.task.Title }}</h2>
+                <p v-if="row.task.Description" class="m-card-desc">{{ row.task.Description }}</p>
+                <div v-if="row.task.CommentCount > 0" class="m-card-foot">评 {{ row.task.CommentCount }}</div>
             </article>
         </main>
 
@@ -545,6 +552,11 @@ body {
 .m-status.s0 { background: #eef0f7; color: var(--mmuted); }
 .m-status.s1 { background: #e6e6fb; color: var(--mprimary); }
 .m-status.s2 { background: #e2f6ea; color: var(--mok); }
+
+/* 父子任务（2026-12-11）：子任务缩进 + 父行进度徽标 */
+.m-card.child { margin-left: 18px; }
+.m-sub { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--mborder); color: var(--mmuted); }
+.m-sub.done { background: #e2f6ea; color: var(--mok); }
 .m-priority { font-size: 11px; font-weight: 700; color: var(--mdanger); }
 .m-due { font-size: 12px; color: var(--mmuted); margin-left: auto; }
 .m-due.overdue { color: var(--mdanger); font-weight: 600; }

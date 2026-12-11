@@ -70,10 +70,13 @@ export async function getTask(id: string): Promise<DetailResponse> {
     return request<DetailResponse>("GET", `/api/tasks/${encodeURIComponent(id)}`);
 }
 
-// createTask 新建（基础字段）。
+// createTask 新建（基础字段）。ParentID（2026-12-11 父子任务）：键名走 Go
+// 字段名口径——Go 解码大小写不敏感但下划线键（parent_id）匹配不到 ParentID，
+// 与本文件头注释的 wire 形状口径一致。
 export async function createTask(input: {
     title: string;
     description?: string;
+    ParentID?: string;
     priority?: number;
     due_at?: string;
     start_at?: string;
