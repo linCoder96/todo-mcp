@@ -3,6 +3,7 @@
 package guiweb
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -543,5 +544,166 @@ func TestAIAgentMaxSteps(t *testing.T) {
 	msgs, _ := repo.ListMessages(sess.ID)
 	if len(msgs) != 5 {
 		t.Fatalf("2 轮调用应落 5 条消息: %d", len(msgs))
+	}
+}
+
+// stubSearcher 搜索后端桩：记录请求参数、返回固定结果（Bing/Tavily 的真实
+// HTTP 行为已在 app/ai 包测试，这里只验引擎装配与派发分支）。
+type stubSearcher struct {
+	gotQuery string
+	gotCount int
+}
+
+func (s *stubSearcher) Search(_ context.Context, query string, count int) ([]ai.SearchResult, error) {
+	s.gotQuery, s.gotCount = query, count
+	return []ai.SearchResult{
+		{Title: "Wails v3 文档", URL: "https://wails.io/docs/v3", Snippet: "Go 桌面框架，支持多窗口"},
+		{Title: "Wails v3 发布说明", URL: "https://example.com/post", Snippet: "Beta 已发布"},
+	}, nil
+}
+
+// TestAIAgentWebSearch 端到端：配置搜索源 → 第 1 轮模型调 web_search（工具
+// 定义应出现在请求里）→ 结果文本化落库回喂 → 第 2 轮模型总结。搜索只读外部
+// 信息，不广播 tasks:changed。
+func TestAIAgentWebSearch(t *testing.T) {
+	stub := &stubSearcher{}
+	prev := aiNewSearcher
+	aiNewSearcher = func(*store.AIConfig) ai.SearchProvider { return stub }
+	defer func() { aiNewSearcher = prev }()
+
+	var bodies []map[string]any
+	srv := scriptedOpenAI(t, []func(body map[string]any) []string{
+		func(body map[string]any) []string { // 第 1 轮：模型要联网搜索
+			bodies = append(bodies, body)
+			return []string{toolCallChunk("call_1", "web_search", `{"query":"wails v3","count":2}`)}
+		},
+		func(body map[string]any) []string { // 第 2 轮：拿到结果总结
+			bodies = append(bodies, body)
+			return []string{textChunk("wails v3 的资料如下：…")}
+		},
+	})
+	defer srv.Close()
+
+	svc, repo := newTestService(t)
+	var mu sync.Mutex
+	notifyCount := 0
+	svc.notify = func() { mu.Lock(); notifyCount++; mu.Unlock() }
+	_, done, failed := aiCaptureEvents(t)
+
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
+		SearchProvider: store.AISearchBing,
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	if _, err := svc.AISend(sess.ID, "搜一下 wails v3 是什么"); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+	select {
+	case payload := <-done:
+		if payload["cancelled"] == true {
+			t.Fatalf("不应被取消: %+v", payload)
+		}
+	case p := <-failed:
+		t.Fatalf("生成报错: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待 ai:done 超时")
+	}
+
+	// 参数应原样传给搜索后端
+	if stub.gotQuery != "wails v3" || stub.gotCount != 2 {
+		t.Fatalf("搜索参数不对: query=%q count=%d", stub.gotQuery, stub.gotCount)
+	}
+	// web_search 应出现在第 1 轮的工具清单里
+	toolsJSON, _ := json.Marshal(bodies[0]["tools"])
+	if !strings.Contains(string(toolsJSON), `"web_search"`) {
+		t.Fatalf("第 1 轮请求应声明 web_search 工具: %s", toolsJSON)
+	}
+	// system 应带联网搜索使用说明
+	sysMsg := bodies[0]["messages"].([]any)[0].(map[string]any)
+	if sysMsg["role"] != "system" || !strings.Contains(sysMsg["content"].(string), "联网搜索") {
+		t.Fatalf("system 应含联网搜索说明: %+v", sysMsg)
+	}
+
+	// 消息序列：user → assistant(tool_calls) → tool(搜索结果) → assistant(final)
+	msgs, err := repo.ListMessages(sess.ID)
+	if err != nil || len(msgs) != 4 {
+		t.Fatalf("应有 4 条消息: %v %+v", err, msgs)
+	}
+	if msgs[2].Role != store.AIRoleTool || msgs[2].ToolName != "web_search" || msgs[2].ToolCallID != "call_1" {
+		t.Fatalf("tool 消息关联不对: %+v", msgs[2])
+	}
+	for _, want := range []string{"Wails v3 文档", "https://wails.io/docs/v3", "多窗口", "Wails v3 发布说明"} {
+		if !strings.Contains(msgs[2].Content, want) {
+			t.Fatalf("搜索结果回喂缺 %q: %s", want, msgs[2].Content)
+		}
+	}
+	if msgs[2].DurationMs == nil {
+		t.Fatalf("tool 消息应带执行耗时: %+v", msgs[2])
+	}
+
+	// 搜索不改任务库 → 不广播 tasks:changed
+	mu.Lock()
+	defer mu.Unlock()
+	if notifyCount != 0 {
+		t.Fatalf("web_search 不应广播 tasks:changed: %d", notifyCount)
+	}
+}
+
+// TestAIWebSearchDisabled 未配置搜索源时：web_search 不进工具清单，模型硬调
+// 该名按「未知工具」失败回喂（引擎不崩、回合继续）。
+func TestAIWebSearchDisabled(t *testing.T) {
+	prev := aiNewSearcher
+	aiNewSearcher = func(*store.AIConfig) ai.SearchProvider { return nil }
+	defer func() { aiNewSearcher = prev }()
+
+	srv := scriptedOpenAI(t, []func(map[string]any) []string{
+		func(map[string]any) []string { // 模型无视清单硬调 web_search
+			return []string{toolCallChunk("call_1", "web_search", `{"query":"x"}`)}
+		},
+		func(map[string]any) []string { // 拿到失败回喂后收尾
+			return []string{textChunk("搜索不可用")}
+		},
+	})
+	defer srv.Close()
+
+	svc, repo := newTestService(t)
+	var mu sync.Mutex
+	notifyCount := 0
+	svc.notify = func() { mu.Lock(); notifyCount++; mu.Unlock() }
+	_, done, failed := aiCaptureEvents(t)
+
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	if _, err := svc.AISend(sess.ID, "搜一下"); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+	select {
+	case <-done:
+	case p := <-failed:
+		t.Fatalf("生成报错: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待 ai:done 超时")
+	}
+
+	msgs, err := repo.ListMessages(sess.ID)
+	if err != nil || len(msgs) != 4 {
+		t.Fatalf("应有 4 条消息: %v %+v", err, msgs)
+	}
+	if msgs[2].ToolName != "web_search" || !strings.Contains(msgs[2].Content, "未知工具") {
+		t.Fatalf("未启用时硬调 web_search 应按未知工具失败回喂: %+v content=%s", msgs[2], msgs[2].Content)
+	}
+	if !strings.Contains(msgs[3].Content, "搜索不可用") {
+		t.Fatalf("回合应在失败回喂后继续: %+v", msgs[3])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if notifyCount != 0 {
+		t.Fatalf("未知工具失败路径也不应广播 tasks:changed: %d", notifyCount)
 	}
 }

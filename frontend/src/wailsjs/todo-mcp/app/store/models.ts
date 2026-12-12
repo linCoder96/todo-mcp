@@ -34,6 +34,16 @@ export class AIConfig {
     "ParamsJSON": string;
 
     /**
+     * 联网搜索源（空 = 不启用；AISearch* 之一）
+     */
+    "SearchProvider": string;
+
+    /**
+     * 搜索源 API key（bing 免 key，恒空；tavily 必填）
+     */
+    "SearchAPIKey": string;
+
+    /**
      * 由 store 写入（UnixMilli），调用方无需设置
      */
     "UpdatedAt": number;
@@ -57,6 +67,12 @@ export class AIConfig {
         }
         if (!("ParamsJSON" in $$source)) {
             this["ParamsJSON"] = "";
+        }
+        if (!("SearchProvider" in $$source)) {
+            this["SearchProvider"] = "";
+        }
+        if (!("SearchAPIKey" in $$source)) {
+            this["SearchAPIKey"] = "";
         }
         if (!("UpdatedAt" in $$source)) {
             this["UpdatedAt"] = 0;

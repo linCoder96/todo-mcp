@@ -232,7 +232,14 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 		aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
 		return
 	}
-	system := aiSystemPrompt(cfg) + aiToolDirective
+	// 联网搜索（2026-12-12）：配置了搜索源就叠加 web_search 工具与使用说明
+	// （GUI 专属能力，不进 MCP 的 24 工具口径）；构造失败降级为不暴露，
+	// 不阻断对话。
+	searcher := aiNewSearcher(cfg)
+	if searcher != nil {
+		tools = append(tools, ai.Tool{Name: ai.SearchToolName, Description: ai.SearchToolDesc, InputSchema: json.RawMessage(ai.SearchToolSchema)})
+	}
+	system := aiSystemPrompt(cfg) + aiToolDirective + aiSearchSystemPart(searcher)
 	if snap := aiContextSnapshot(repo); snap != "" {
 		system += "\n\n" + snap
 	}
@@ -280,7 +287,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 		// 逐个执行工具调用：结果作为 tool 消息落库并回喂（失败也回喂，
 		// 模型可自行修正参数重试，不中断回合）。工具耗时记在 tool 消息上。
 		for _, call := range msg.ToolCalls {
-			resultText, elapsedMs, _ := aiInvokeTool(ctx, toolDefs, call, sessionID, afterTool)
+			resultText, elapsedMs, _ := aiInvokeTool(ctx, toolDefs, call, sessionID, afterTool, searcher)
 			if _, err := repo.AppendMessage(sessionID, store.AIMessageInput{
 				Role: store.AIRoleTool, Content: resultText,
 				ToolCallID: call.ID, ToolName: call.Name,
@@ -319,30 +326,75 @@ func aiGenerateFail(ctx context.Context, sessionID string, err error) {
 // 截断 → ai:tool end 事件 → 广播 tasks:changed（模型改了任务，列表要联动）。
 // 返回（回喂文本, 执行毫秒, 是否成功）。参数错误与业务失败都以失败文本回喂，
 // 模型可据此修正重试——不中断回合。耗时同时落库到 tool 消息（DurationMs）。
-func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, sessionID string, afterTool func()) (string, int64, bool) {
+// web_search（searcher 非 nil 时）走搜索后端而非任务工具：只读外部信息、
+// 不碰任务库，不广播 tasks:changed。
+func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, sessionID string, afterTool func(), searcher ai.SearchProvider) (string, int64, bool) {
 	start := time.Now()
 	aiEmit("ai:tool", map[string]any{
 		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
 		"args": call.Arguments, "phase": "start",
 	})
-	out, err := mcp.InvokeTool(ctx, defs, call.Name, json.RawMessage(call.Arguments))
+	var text string
+	ok := false
+	if call.Name == ai.SearchToolName && searcher != nil {
+		text, ok = aiRunSearch(ctx, searcher, call)
+	} else {
+		out, err := mcp.InvokeTool(ctx, defs, call.Name, json.RawMessage(call.Arguments))
+		ok = err == nil
+		if err != nil {
+			text = fmt.Sprintf("工具执行失败: %v", err)
+		} else {
+			text = truncateToolResult(string(out), aiToolResultMax)
+		}
+	}
 	elapsed := time.Since(start).Milliseconds()
 
-	text := ""
-	ok := err == nil
-	if err != nil {
-		text = fmt.Sprintf("工具执行失败: %v", err)
-	} else {
-		text = truncateToolResult(string(out), aiToolResultMax)
-	}
 	aiEmit("ai:tool", map[string]any{
 		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
 		"phase": "end", "ok": ok, "result": truncateToolResult(text, 300), "elapsedMs": elapsed,
 	})
-	if afterTool != nil {
+	if call.Name != ai.SearchToolName && afterTool != nil {
 		afterTool() // 与 TaskService 写路径同源：前端列表按 tasks:changed 刷新
 	}
 	return text, elapsed, ok
+}
+
+// aiNewSearcher 按配置构造联网搜索后端（var 便于测试替换为桩）：未配置返回
+// nil；配置异常（tavily 缺 key / 未知源）降级为 nil 并记日志——搜索是增强
+// 能力，不阻断对话。
+var aiNewSearcher = func(cfg *store.AIConfig) ai.SearchProvider {
+	sp, err := ai.NewSearchProvider(cfg.SearchProvider, cfg.SearchAPIKey)
+	if err != nil {
+		log.Printf("联网搜索不可用（provider=%q）: %v", cfg.SearchProvider, err)
+		return nil
+	}
+	return sp
+}
+
+// aiSearchSystemPart 搜索可用时给 system 追加使用说明，未启用返回空串。
+func aiSearchSystemPart(searcher ai.SearchProvider) string {
+	if searcher == nil {
+		return ""
+	}
+	return ai.SearchDirective
+}
+
+// aiRunSearch 执行一次 web_search：解析参数 → 调搜索后端 → 文本化回喂。
+// 参数错误与搜索失败都按「工具执行失败」前缀回喂（前端卡片按该前缀标红，
+// 模型可换关键词重试），不中断回合。
+func aiRunSearch(ctx context.Context, sp ai.SearchProvider, call ai.ToolCall) (string, bool) {
+	var args struct {
+		Query string `json:"query"`
+		Count int    `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || strings.TrimSpace(args.Query) == "" {
+		return "工具执行失败: web_search 需要字符串参数 query（搜索词），count 可选（1-10）", false
+	}
+	results, err := sp.Search(ctx, args.Query, args.Count)
+	if err != nil {
+		return fmt.Sprintf("工具执行失败: %v", err), false
+	}
+	return truncateToolResult(ai.FormatSearchResults(args.Query, results), aiToolResultMax), true
 }
 
 // marshalToolCalls assistant 的工具调用数组 → wire JSON（空数组返回空串，

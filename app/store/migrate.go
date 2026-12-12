@@ -206,8 +206,17 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 //   - 每轮生成耗时记在该轮 assistant 消息上；工具执行耗时记在对应 tool 消息上。
 //     用户消息不记耗时（不是生成产出）。存量行为 NULL，前端按「无耗时」隐藏。
 
+// v14/v15（2026-12-12，联网搜索）：ai_config 增加 search_provider /
+// search_api_key 两列。
+//   - search_provider：联网搜索源（''=不启用；'bing'=抓 Bing 中文结果页，
+//     免 key；'tavily'=Tavily 搜索 API，需 key）。GUI 内置 AI 引擎据此决定
+//     是否给模型叠加 web_search 工具；MCP 的 24 工具口径不变，不受影响。
+//   - search_api_key：搜索源 API key。仅 tavily 使用且必填（store 校验），
+//     其余源恒空串。明文存储，与 api_key 同一安全水位（DPAPI 加密同为
+//     后续项）。
+
 // 当前最新 schema 版本。
-const latestVersion = 13
+const latestVersion = 15
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -240,6 +249,8 @@ var migrationSteps = []migrationStep{
 	{version: 11, schema: schemaV11},
 	{version: 12, alter: &alterStep{"tasks", "parent_id", "TEXT"}},
 	{version: 13, alter: &alterStep{"ai_messages", "duration_ms", "INTEGER"}},
+	{version: 14, alter: &alterStep{"ai_config", "search_provider", "TEXT NOT NULL DEFAULT ''"}},
+	{version: 15, alter: &alterStep{"ai_config", "search_api_key", "TEXT NOT NULL DEFAULT ''"}},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

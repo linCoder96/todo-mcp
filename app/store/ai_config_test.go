@@ -23,11 +23,12 @@ func TestAIConfigRoundTrip(t *testing.T) {
 		t.Fatalf("无行应返回 nil，实际 %+v", cfg)
 	}
 
-	// 写入后读回一致（含人设与扩展参数；UpdatedAt 由 store 写入）
+	// 写入后读回一致（含人设与扩展参数、搜索配置；UpdatedAt 由 store 写入）
 	want := &AIConfig{
 		Protocol: AIProtocolOpenAI, BaseURL: "https://api.deepseek.com/v1",
 		APIKey: "sk-test", Model: "deepseek-chat", Persona: "你是待办助手",
-		ParamsJSON: `{"temperature":0.3}`,
+		ParamsJSON:     `{"temperature":0.3}`,
+		SearchProvider: AISearchTavily, SearchAPIKey: "tvly-test-key",
 	}
 	if err := repo.SaveAIConfig(want); err != nil {
 		t.Fatalf("保存配置失败: %v", err)
@@ -38,7 +39,9 @@ func TestAIConfigRoundTrip(t *testing.T) {
 	}
 	if got == nil || got.Protocol != want.Protocol || got.BaseURL != want.BaseURL ||
 		got.APIKey != want.APIKey || got.Model != want.Model ||
-		got.Persona != want.Persona || got.ParamsJSON != want.ParamsJSON || got.UpdatedAt <= 0 {
+		got.Persona != want.Persona || got.ParamsJSON != want.ParamsJSON ||
+		got.SearchProvider != want.SearchProvider || got.SearchAPIKey != want.SearchAPIKey ||
+		got.UpdatedAt <= 0 {
 		t.Fatalf("读回不一致: got=%+v want=%+v", got, want)
 	}
 	if !got.Ready() {
@@ -84,6 +87,8 @@ func TestSaveAIConfigValidation(t *testing.T) {
 		{"URL 非 http", &AIConfig{Protocol: AIProtocolOpenAI, BaseURL: "ftp://x"}},
 		{"params 非对象", &AIConfig{Protocol: AIProtocolOpenAI, ParamsJSON: "[1]"}},
 		{"params 非 JSON", &AIConfig{Protocol: AIProtocolOpenAI, ParamsJSON: "{bad"}},
+		{"搜索源非法", &AIConfig{Protocol: AIProtocolOpenAI, SearchProvider: "google"}},
+		{"tavily 缺 key", &AIConfig{Protocol: AIProtocolOpenAI, SearchProvider: AISearchTavily}},
 	}
 	for _, tc := range cases {
 		if err := repo.SaveAIConfig(tc.cfg); err == nil {
@@ -92,5 +97,37 @@ func TestSaveAIConfigValidation(t *testing.T) {
 	}
 	if cfg, _ := repo.LoadAIConfig(); cfg != nil {
 		t.Fatalf("校验失败后不应落行，实际 %+v", cfg)
+	}
+}
+
+// TestAISearchProviderNormalization 搜索源归一：只有 tavily 保留 key（必填
+// 已校验），bing/关闭源一律清空 key（免 key，防误填残留）；空 = 不启用。
+func TestAISearchProviderNormalization(t *testing.T) {
+	db, err := OpenAt(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("打开临时库失败: %v", err)
+	}
+	defer db.Close()
+	repo := NewTaskRepo(db)
+
+	// bing 源 + 误填 key：key 被清掉，源保留
+	if err := repo.SaveAIConfig(&AIConfig{
+		Protocol: AIProtocolOpenAI, Model: "m",
+		SearchProvider: AISearchBing, SearchAPIKey: "tvly-accidental",
+	}); err != nil {
+		t.Fatalf("保存 bing 配置失败: %v", err)
+	}
+	got, _ := repo.LoadAIConfig()
+	if got == nil || got.SearchProvider != AISearchBing || got.SearchAPIKey != "" {
+		t.Fatalf("bing 源应清空 key: %+v", got)
+	}
+
+	// 关闭搜索：provider 清空、key 清空
+	if err := repo.SaveAIConfig(&AIConfig{Protocol: AIProtocolOpenAI, Model: "m"}); err != nil {
+		t.Fatalf("保存关闭配置失败: %v", err)
+	}
+	got, _ = repo.LoadAIConfig()
+	if got == nil || got.SearchProvider != "" || got.SearchAPIKey != "" {
+		t.Fatalf("关闭后搜索字段应为空: %+v", got)
 	}
 }

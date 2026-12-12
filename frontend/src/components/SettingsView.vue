@@ -86,7 +86,24 @@ const AI_PROTOCOLS: { value: AIProtocol; label: string; hint: string; placeholde
 ];
 const aiProtocolMeta = computed(() => AI_PROTOCOLS.find((p) => p.value === aiForm.value.protocol) ?? AI_PROTOCOLS[0]);
 
-const aiForm = ref({ protocol: "openai" as AIProtocol, base_url: "", api_key: "", model: "", persona: "" });
+// 联网搜索源（2026-12-12）：关闭 / Bing（抓结果页免 key 低配）/ Tavily（API 稳定需 key）。
+type SearchProvider = "" | "bing" | "tavily";
+const SEARCH_PROVIDERS: { value: SearchProvider; label: string; hint: string }[] = [
+    { value: "", label: "关闭", hint: "不启用联网搜索，助手只基于任务数据与自身知识回答。" },
+    { value: "bing", label: "Bing（免 key）", hint: "抓取 Bing 中文搜索结果页，零配置；Bing 改版或反爬时可能失效。" },
+    { value: "tavily", label: "Tavily（需 key）", hint: "Tavily 搜索 API，结果稳定、质量更好；到 tavily.com 注册拿 key（有免费额度）。" },
+];
+const searchProviderMeta = computed(() => SEARCH_PROVIDERS.find((p) => p.value === aiForm.value.search_provider) ?? SEARCH_PROVIDERS[0]);
+
+const aiForm = ref({
+    protocol: "openai" as AIProtocol,
+    base_url: "",
+    api_key: "",
+    model: "",
+    persona: "",
+    search_provider: "" as SearchProvider,
+    search_api_key: "",
+});
 const aiSaving = ref(false);
 const aiTesting = ref(false);
 const aiKeyVisible = ref(false);
@@ -101,6 +118,8 @@ function aiWire() {
         Model: aiForm.value.model.trim(),
         Persona: aiForm.value.persona,
         ParamsJSON: "{}",
+        SearchProvider: aiForm.value.search_provider,
+        SearchAPIKey: aiForm.value.search_api_key.trim(),
     };
 }
 
@@ -114,6 +133,8 @@ async function loadAIConfig() {
             api_key: cfg.APIKey ?? "",
             model: cfg.Model ?? "",
             persona: cfg.Persona ?? "",
+            search_provider: (cfg.SearchProvider as SearchProvider) || "",
+            search_api_key: cfg.SearchAPIKey ?? "",
         };
     } catch {
         // 读不到按未配置处理（首次使用是常态）
@@ -123,6 +144,10 @@ async function loadAIConfig() {
 async function saveAI(): Promise<boolean> {
     if (!aiForm.value.model.trim()) {
         toast("请填写模型名（如 deepseek-chat / claude-sonnet-4-5 / gemini-2.0-flash）", "error");
+        return false;
+    }
+    if (aiForm.value.search_provider === "tavily" && !aiForm.value.search_api_key.trim()) {
+        toast("Tavily 搜索需要填 API key（或改选 Bing 免 key 源）", "error");
         return false;
     }
     aiSaving.value = true;
@@ -377,6 +402,26 @@ function openReleasePage() {
                         <span class="ai-label">模型名</span>
                         <input v-model="aiForm.model" type="text" placeholder="如 deepseek-chat / claude-sonnet-4-5 / gemini-2.0-flash" spellcheck="false" />
                     </label>
+                    <div class="ai-field">
+                        <span class="ai-label">联网搜索</span>
+                        <div class="theme-seg ai-seg" role="radiogroup" aria-label="联网搜索源">
+                            <button
+                                v-for="p in SEARCH_PROVIDERS"
+                                :key="p.value || 'off'"
+                                class="theme-seg-item ai-seg-item"
+                                :class="{ active: aiForm.search_provider === p.value }"
+                                role="radio"
+                                :aria-checked="aiForm.search_provider === p.value"
+                                :title="p.hint"
+                                @click="aiForm.search_provider = p.value"
+                            >{{ p.label }}</button>
+                        </div>
+                        <p class="section-hint ai-proto-hint">{{ searchProviderMeta.hint }}</p>
+                        <label v-if="aiForm.search_provider === 'tavily'" class="ai-search-key">
+                            <span class="ai-label">Tavily API Key</span>
+                            <input v-model="aiForm.search_api_key" type="password" placeholder="tvly-…" spellcheck="false" autocomplete="off" />
+                        </label>
+                    </div>
                     <label class="ai-field">
                         <span class="ai-label">助手人设（可选）</span>
                         <textarea v-model="aiForm.persona" rows="4" placeholder="留空用内置助手。写你希望它扮演的角色与风格，例如：你是我的项目协调员，说话直接，汇报只给结论和风险。"></textarea>
@@ -758,6 +803,8 @@ function openReleasePage() {
 }
 .ai-key-row { display: flex; gap: 6px; align-items: stretch; }
 .ai-key-row input { flex: 1; min-width: 0; }
+/* 联网搜索：Tavily key 输入与分段保持节奏一致 */
+.ai-search-key { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .ai-key-toggle { flex-shrink: 0; align-self: stretch; }
 .ai-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .ai-test-reply { font-size: 12px; color: var(--ok); word-break: break-all; }

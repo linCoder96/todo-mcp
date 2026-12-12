@@ -228,3 +228,36 @@ func TestMigrateV13DurationColumn(t *testing.T) {
 		t.Fatalf("duration_ms 列应可写: %v", err)
 	}
 }
+
+// TestMigrateV14V15SearchColumns：v14/v15 给 ai_config 加 search_provider /
+// search_api_key（联网搜索，2026-12-12）。升级后存量配置两列均为空串默认值
+// （旧行为零变化），列真实可写。
+func TestMigrateV14V15SearchColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "todo.db")
+	buildDBAt(t, path, 13) // 搭一个 v13 库并写入存量配置行
+	old := rawOpen(t, path)
+	if _, err := old.Exec(`INSERT INTO ai_config (id, protocol, model, updated_at)
+		VALUES (1, 'openai', 'deepseek-chat', 1765000000000)`); err != nil {
+		t.Fatalf("搭存量配置失败: %v", err)
+	}
+	_ = old.Close()
+
+	db, err := OpenAt(path)
+	if err != nil {
+		t.Fatalf("打开应完成迁移: %v", err)
+	}
+	defer db.Close()
+	if got := userVersion(t, db); got != latestVersion {
+		t.Fatalf("应升到 v%d，得到 v%d", latestVersion, got)
+	}
+	var provider, key string
+	if err := db.QueryRow(`SELECT search_provider, search_api_key FROM ai_config WHERE id = 1`).Scan(&provider, &key); err != nil {
+		t.Fatalf("读搜索列失败（列缺失?）: %v", err)
+	}
+	if provider != "" || key != "" {
+		t.Fatalf("存量配置搜索列应为空串默认值: %q %q", provider, key)
+	}
+	if _, err := db.Exec(`UPDATE ai_config SET search_provider = 'bing' WHERE id = 1`); err != nil {
+		t.Fatalf("search_provider 列应可写: %v", err)
+	}
+}
