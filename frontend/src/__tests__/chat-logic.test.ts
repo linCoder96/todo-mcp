@@ -1,6 +1,6 @@
 // chat-logic 纯函数测试（nlparse.test.ts 同款纪律：零 IO、确定性）。
 import { describe, expect, it } from "vitest";
-import { appendDelta, deriveTitle, mergeWireMessages, STREAMING_ID, toolCallNames } from "../chat-logic";
+import { appendDelta, deriveTitle, formatClock, formatDuration, mergeWireMessages, STREAMING_ID, toolCallNames } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
 
 describe("appendDelta", () => {
@@ -81,5 +81,49 @@ describe("mergeWireMessages", () => {
     it("流式占位永远在末尾（打字光标位置正确）", () => {
         const out = mergeWireMessages([base, { ...base, ID: "m2", Role: "assistant", Content: "前一条" }], "新");
         expect(out[out.length - 1].ID).toBe(STREAMING_ID);
+    });
+});
+
+describe("formatDuration", () => {
+    it("亚秒取整到毫秒", () => {
+        expect(formatDuration(0)).toBe("0ms");
+        expect(formatDuration(820)).toBe("820ms");
+        expect(formatDuration(999)).toBe("999ms");
+    });
+    it("秒级保留一位小数", () => {
+        expect(formatDuration(1000)).toBe("1.0s");
+        expect(formatDuration(3450)).toBe("3.5s");
+        expect(formatDuration(59999)).toBe("60.0s");
+    });
+    it("分钟级为 m+两位秒", () => {
+        expect(formatDuration(60000)).toBe("1m00s");
+        expect(formatDuration(125000)).toBe("2m05s");
+    });
+    it("null/非法/负数隐藏（空串）", () => {
+        expect(formatDuration(null)).toBe("");
+        expect(formatDuration(undefined)).toBe("");
+        expect(formatDuration(-5)).toBe("");
+        expect(formatDuration(Number.NaN)).toBe("");
+    });
+});
+
+describe("formatClock", () => {
+    // 固定「现在」= 2026-12-11 15:30 本地
+    const now = new Date(2026, 11, 11, 15, 30, 0, 0).getTime();
+    it("当天只显示时分", () => {
+        const t = new Date(2026, 11, 11, 9, 5, 0, 0).getTime();
+        expect(formatClock(t, now)).toBe("09:05");
+    });
+    it("同年异日补月日", () => {
+        const t = new Date(2026, 11, 10, 14, 32, 0, 0).getTime();
+        expect(formatClock(t, now)).toBe("12-10 14:32");
+    });
+    it("跨年补年份", () => {
+        const t = new Date(2025, 11, 10, 14, 32, 0, 0).getTime();
+        expect(formatClock(t, now)).toBe("2025-12-10 14:32");
+    });
+    it("0/无效返回空串", () => {
+        expect(formatClock(0)).toBe("");
+        expect(formatClock(null)).toBe("");
     });
 });

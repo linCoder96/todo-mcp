@@ -424,6 +424,23 @@ func TestAIAgentToolLoop(t *testing.T) {
 		t.Fatalf("最终回答不对: %+v", msgs[3])
 	}
 
+	// 耗时口径（2026-12-11-chat-timing）：每轮 assistant 带本轮生成耗时、
+	// tool 带工具执行耗时；user 恒无耗时。nil 表示「无耗时」（与 0 毫秒区分）。
+	if msgs[0].DurationMs != nil {
+		t.Fatalf("user 消息不应带耗时: %+v", msgs[0].DurationMs)
+	}
+	for _, i := range []int{1, 3} {
+		if msgs[i].DurationMs == nil {
+			t.Fatalf("第 %d 条 assistant 应带本轮耗时: %+v", i+1, msgs[i])
+		}
+		if *msgs[i].DurationMs < 0 {
+			t.Fatalf("耗时不应为负: %d", *msgs[i].DurationMs)
+		}
+	}
+	if msgs[2].DurationMs == nil {
+		t.Fatalf("tool 消息应带执行耗时: %+v", msgs[2])
+	}
+
 	// 第 2 轮请求应包含完整回放：assistant(tool_calls) + tool 结果
 	if len(bodies) != 2 {
 		t.Fatalf("应恰好两轮请求: %d", len(bodies))

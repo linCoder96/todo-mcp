@@ -191,3 +191,40 @@ func TestMigrateV12ParentColumn(t *testing.T) {
 		t.Fatalf("parent_id 列应可写: %v", err)
 	}
 }
+
+// TestMigrateV13DurationColumn：v13 给 ai_messages 加 duration_ms（AI 消息耗时，
+// 2026-12-11-chat-timing）。升级后存量消息 duration_ms 全 NULL（旧行为零变化），
+// 列真实可写。COUNT(duration_ms) 在列缺失时直接报 SQL 错，兼作列存在性断言。
+func TestMigrateV13DurationColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "todo.db")
+	buildDBAt(t, path, 12) // 搭一个 v12 库并写入存量会话与消息
+	old := rawOpen(t, path)
+	if _, err := old.Exec(`INSERT INTO ai_sessions (id, title, created_at, updated_at)
+		VALUES ('s-old', '存量会话', 1765000000000, 1765000000000)`); err != nil {
+		t.Fatalf("搭存量会话失败: %v", err)
+	}
+	if _, err := old.Exec(`INSERT INTO ai_messages (id, session_id, role, content, created_at)
+		VALUES ('m-old', 's-old', 'assistant', '存量回复', 1765000000000)`); err != nil {
+		t.Fatalf("搭存量消息失败: %v", err)
+	}
+	_ = old.Close()
+
+	db, err := OpenAt(path)
+	if err != nil {
+		t.Fatalf("打开应完成迁移: %v", err)
+	}
+	defer db.Close()
+	if got := userVersion(t, db); got != latestVersion {
+		t.Fatalf("应升到 v%d，得到 v%d", latestVersion, got)
+	}
+	var total, withDuration int
+	if err := db.QueryRow(`SELECT COUNT(*), COUNT(duration_ms) FROM ai_messages`).Scan(&total, &withDuration); err != nil {
+		t.Fatalf("读 duration_ms 失败（列缺失?）: %v", err)
+	}
+	if total != 1 || withDuration != 0 {
+		t.Fatalf("存量消息应 1 行且 duration_ms 全 NULL，得到 total=%d withDuration=%d", total, withDuration)
+	}
+	if _, err := db.Exec(`UPDATE ai_messages SET duration_ms = 42 WHERE id = 'm-old'`); err != nil {
+		t.Fatalf("duration_ms 列应可写: %v", err)
+	}
+}

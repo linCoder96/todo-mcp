@@ -200,8 +200,14 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 //     写不了跨行约束。parent_id 无外键（v1-v8 口径），删除/归档/完成的级联与
 //     守卫语义由应用层在 task_repo.go 显式执行。
 
+// v13（2026-12-11，AI 消息耗时）：ai_messages 增加 duration_ms 列。
+//   - NULL = 无耗时（user 消息恒无；存量 assistant/tool 消息也为 NULL）；
+//     非 NULL = 该消息对应生成的毫秒耗时（AI 引擎回填，2026-12-11-chat-timing）。
+//   - 每轮生成耗时记在该轮 assistant 消息上；工具执行耗时记在对应 tool 消息上。
+//     用户消息不记耗时（不是生成产出）。存量行为 NULL，前端按「无耗时」隐藏。
+
 // 当前最新 schema 版本。
-const latestVersion = 12
+const latestVersion = 13
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -233,6 +239,7 @@ var migrationSteps = []migrationStep{
 	{version: 10, schema: schemaV10},
 	{version: 11, schema: schemaV11},
 	{version: 12, alter: &alterStep{"tasks", "parent_id", "TEXT"}},
+	{version: 13, alter: &alterStep{"ai_messages", "duration_ms", "INTEGER"}},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

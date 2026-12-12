@@ -1,10 +1,11 @@
 // AI 聊天的纯逻辑（零 IO、零 Vue 依赖）：增量文本拼接、会话标题推导、
-// wire 消息与流式缓冲的视图归并。测试见 __tests__/chat-logic.test.ts。
+// wire 消息与流式缓冲的视图归并、时间与耗时展示格式化。
+// 测试见 __tests__/chat-logic.test.ts。
 // 与 nlparse.ts 同一套纪律：入口只依赖入参，不碰 store/网络/DOM。
 
 // ChatMessage 与 Go store.AIMessage 的 wire 形状一致（字段名 = Go 字段名，
-// 可选字段为数据库 NULL 时 bindings 返回 undefined）。Reasoning 是流式
-// 占位专有的展示字段（推理模型的思考流，不落库）。
+// 可选字段为数据库 NULL 时 bindings 返回 undefined，指针字段返回 null）。
+// Reasoning 是流式占位专有的展示字段（推理模型的思考流，不落库）。
 export interface ChatMessage {
     ID: string;
     SessionID: string;
@@ -14,6 +15,8 @@ export interface ChatMessage {
     ToolCallID?: string;
     ToolName?: string;
     CreatedAt: number;
+    /** 该消息对应生成的毫秒耗时；null/undefined = 无耗时（user 消息或存量） */
+    DurationMs?: number | null;
     Reasoning?: string;
 }
 
@@ -73,4 +76,36 @@ export function mergeWireMessages(list: ChatMessage[], streamingText: string, re
         });
     }
     return out;
+}
+
+// formatDuration 毫秒耗时 → 人读文本：<1 秒取整到毫秒位「820ms」，
+// 1~60 秒保留一位小数「3.4s」，≥60 秒「2m05s」。null/undefined 返回空串
+// （调用方据此隐藏）。
+export function formatDuration(ms: number | null | undefined): string {
+    if (ms == null || !Number.isFinite(ms) || ms < 0) return "";
+    if (ms < 1000) return `${Math.round(ms)}ms`;
+    const sec = ms / 1000;
+    if (sec < 60) return `${sec.toFixed(1)}s`;
+    const total = Math.round(sec);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}m${String(s).padStart(2, "0")}s`;
+}
+
+// formatClock 消息时间戳 → 当天时钟「14:32」，非当天补日期「12-10 14:32」，
+// 跨年补年份「2025-12-10 14:32」。now 可注入便于测试。0/无效返回空串。
+export function formatClock(ms: number | null | undefined, now = Date.now()): string {
+    if (ms == null || !Number.isFinite(ms) || ms <= 0) return "";
+    const d = new Date(ms);
+    const n = new Date(now);
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const clock = `${hh}:${mm}`;
+    const sameDay = d.getFullYear() === n.getFullYear()
+        && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+    if (sameDay) return clock;
+    const mo = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    if (d.getFullYear() === n.getFullYear()) return `${mo}-${day} ${clock}`;
+    return `${d.getFullYear()}-${mo}-${day} ${clock}`;
 }

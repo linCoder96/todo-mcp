@@ -240,6 +240,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 
 	for step := 0; step < aiMaxAgentSteps; step++ {
 		req := ai.ChatRequest{System: system, Messages: messages, Tools: tools}
+		stepStart := time.Now()
 		msg, _, err := provider.StreamChat(ctx, req, func(d ai.StreamDelta) error {
 			if d.Reasoning != "" {
 				// 推理模型的思考流：只推前端展示（暗色块），不落库
@@ -255,11 +256,15 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 			aiGenerateFail(ctx, sessionID, err)
 			return
 		}
+		// 本轮生成耗时（本机与模型端点之间一次完整请求-流式往返）
+		stepMs := time.Since(stepStart).Milliseconds()
 
-		// assistant 消息（文本 + 工具调用数组）先落库再决定走向
+		// assistant 消息（文本 + 工具调用数组）先落库再决定走向；耗时记在
+		// 这条消息上（每轮口径，2026-12-11-chat-timing）。
 		callsJSON := marshalToolCalls(msg.ToolCalls)
 		saved, err := repo.AppendMessage(sessionID, store.AIMessageInput{
 			Role: store.AIRoleAssistant, Content: msg.Content, ToolCallsJSON: callsJSON,
+			DurationMs: &stepMs,
 		})
 		if err != nil {
 			aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
@@ -273,12 +278,13 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 		}
 
 		// 逐个执行工具调用：结果作为 tool 消息落库并回喂（失败也回喂，
-		// 模型可自行修正参数重试，不中断回合）
+		// 模型可自行修正参数重试，不中断回合）。工具耗时记在 tool 消息上。
 		for _, call := range msg.ToolCalls {
-			resultText, _ := aiInvokeTool(ctx, toolDefs, call, sessionID, afterTool)
+			resultText, elapsedMs, _ := aiInvokeTool(ctx, toolDefs, call, sessionID, afterTool)
 			if _, err := repo.AppendMessage(sessionID, store.AIMessageInput{
 				Role: store.AIRoleTool, Content: resultText,
 				ToolCallID: call.ID, ToolName: call.Name,
+				DurationMs: &elapsedMs,
 			}); err != nil {
 				aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
 				return
@@ -311,9 +317,9 @@ func aiGenerateFail(ctx context.Context, sessionID string, err error) {
 
 // aiInvokeTool 执行一次工具调用：ai:tool start 事件 → 进程内直调 → 结果
 // 截断 → ai:tool end 事件 → 广播 tasks:changed（模型改了任务，列表要联动）。
-// 返回（回喂文本, 是否成功）。参数错误与业务失败都以失败文本回喂，模型
-// 可据此修正重试——不中断回合。
-func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, sessionID string, afterTool func()) (string, bool) {
+// 返回（回喂文本, 执行毫秒, 是否成功）。参数错误与业务失败都以失败文本回喂，
+// 模型可据此修正重试——不中断回合。耗时同时落库到 tool 消息（DurationMs）。
+func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, sessionID string, afterTool func()) (string, int64, bool) {
 	start := time.Now()
 	aiEmit("ai:tool", map[string]any{
 		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
@@ -336,7 +342,7 @@ func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, se
 	if afterTool != nil {
 		afterTool() // 与 TaskService 写路径同源：前端列表按 tasks:changed 刷新
 	}
-	return text, ok
+	return text, elapsed, ok
 }
 
 // marshalToolCalls assistant 的工具调用数组 → wire JSON（空数组返回空串，

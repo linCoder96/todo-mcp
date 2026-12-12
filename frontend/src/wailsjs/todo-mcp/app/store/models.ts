@@ -77,6 +77,8 @@ export class AIConfig {
 /**
  * AIMessage 是会话里的一条消息。ToolCallsJSON / ToolCallID / ToolName 按
  * 角色各取所需：assistant 只可能带 ToolCallsJSON，tool 只带后两者。
+ * DurationMs 是该消息对应生成的毫秒耗时：assistant 记整轮生成，tool 记该次
+ * 工具执行；user 消息与存量消息为 nil（前端按「无耗时」隐藏）。
  */
 export class AIMessage {
     "ID": string;
@@ -99,6 +101,7 @@ export class AIMessage {
      */
     "ToolName": string;
     "CreatedAt": number;
+    "DurationMs": number | null;
 
     /** Creates a new AIMessage instance. */
     constructor($$source: Partial<AIMessage> = {}) {
@@ -125,6 +128,9 @@ export class AIMessage {
         }
         if (!("CreatedAt" in $$source)) {
             this["CreatedAt"] = 0;
+        }
+        if (!("DurationMs" in $$source)) {
+            this["DurationMs"] = null;
         }
 
         Object.assign(this, $$source);

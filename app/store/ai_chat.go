@@ -39,6 +39,8 @@ type AISession struct {
 
 // AIMessage 是会话里的一条消息。ToolCallsJSON / ToolCallID / ToolName 按
 // 角色各取所需：assistant 只可能带 ToolCallsJSON，tool 只带后两者。
+// DurationMs 是该消息对应生成的毫秒耗时：assistant 记整轮生成，tool 记该次
+// 工具执行；user 消息与存量消息为 nil（前端按「无耗时」隐藏）。
 type AIMessage struct {
 	ID            string
 	SessionID     string
@@ -48,6 +50,7 @@ type AIMessage struct {
 	ToolCallID    string // tool：对应的调用 id
 	ToolName      string // tool：被调用的工具名
 	CreatedAt     int64
+	DurationMs    *int64
 }
 
 // AIMessageInput 是 AppendMessage 的入参（SessionID/ID/时间戳由 DAO 生成）。
@@ -57,6 +60,7 @@ type AIMessageInput struct {
 	ToolCallsJSON string
 	ToolCallID    string
 	ToolName      string
+	DurationMs    *int64 // nil = 不记耗时（user 消息或无需计时）
 }
 
 // CreateSession 新建会话：标题空白时取「新会话」，超长截断（不报错，
@@ -188,10 +192,11 @@ func (r *TaskRepo) AppendMessage(sessionID string, in AIMessageInput) (*AIMessag
 		return nil, fmt.Errorf("查询 AI 会话失败: %w", err)
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO ai_messages (id, session_id, role, content, tool_calls_json, tool_call_id, tool_name, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO ai_messages (id, session_id, role, content, tool_calls_json, tool_call_id, tool_name, created_at, duration_ms)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		identifier.String(), sessionID, in.Role, in.Content,
 		emptyToNil(in.ToolCallsJSON), emptyToNil(in.ToolCallID), emptyToNil(in.ToolName), now,
+		in.DurationMs,
 	); err != nil {
 		return nil, fmt.Errorf("写入 AI 消息失败: %w", err)
 	}
@@ -204,7 +209,7 @@ func (r *TaskRepo) AppendMessage(sessionID string, in AIMessageInput) (*AIMessag
 	return &AIMessage{
 		ID: identifier.String(), SessionID: sessionID, Role: in.Role, Content: in.Content,
 		ToolCallsJSON: in.ToolCallsJSON, ToolCallID: in.ToolCallID, ToolName: in.ToolName,
-		CreatedAt: now,
+		CreatedAt: now, DurationMs: in.DurationMs,
 	}, nil
 }
 
@@ -212,7 +217,7 @@ func (r *TaskRepo) AppendMessage(sessionID string, in AIMessageInput) (*AIMessag
 // 不存在或无消息都返回空切片——调用方持有会话 id 时无需再区分两种情况。
 func (r *TaskRepo) ListMessages(sessionID string) ([]*AIMessage, error) {
 	rows, err := r.db.Query(
-		`SELECT id, session_id, role, content, tool_calls_json, tool_call_id, tool_name, created_at
+		`SELECT id, session_id, role, content, tool_calls_json, tool_call_id, tool_name, created_at, duration_ms
 		 FROM ai_messages WHERE session_id = ? ORDER BY created_at ASC, id ASC`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("查询 AI 消息失败: %w", err)
@@ -222,10 +227,14 @@ func (r *TaskRepo) ListMessages(sessionID string) ([]*AIMessage, error) {
 	for rows.Next() {
 		var m AIMessage
 		var calls, callID, name sql.NullString
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &calls, &callID, &name, &m.CreatedAt); err != nil {
+		var duration sql.NullInt64
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &calls, &callID, &name, &m.CreatedAt, &duration); err != nil {
 			return nil, fmt.Errorf("读取 AI 消息失败: %w", err)
 		}
 		m.ToolCallsJSON, m.ToolCallID, m.ToolName = calls.String, callID.String, name.String
+		if duration.Valid {
+			m.DurationMs = &duration.Int64
+		}
 		out = append(out, &m)
 	}
 	return out, rows.Err()

@@ -122,6 +122,47 @@ func TestAIMessageRoundTrip(t *testing.T) {
 	}
 }
 
+// TestAIMessageDurationRoundTrip：v13 的 duration_ms 语义——非 nil 落库读回，
+// nil（user 消息/存量）保持 nil（区分「无耗时」与「0 毫秒」）。
+func TestAIMessageDurationRoundTrip(t *testing.T) {
+	repo := newAIChatRepo(t)
+	s, _ := repo.CreateSession("")
+
+	// user 消息不记耗时
+	if _, err := repo.AppendMessage(s.ID, AIMessageInput{Role: AIRoleUser, Content: "hi"}); err != nil {
+		t.Fatalf("追加 user 消息失败: %v", err)
+	}
+	// assistant 带耗时（含 0 毫秒——必须与 nil 区分）
+	zero := int64(0)
+	if _, err := repo.AppendMessage(s.ID, AIMessageInput{Role: AIRoleAssistant, Content: "a", DurationMs: &zero}); err != nil {
+		t.Fatalf("追加 assistant 消息失败: %v", err)
+	}
+	// tool 带耗时
+	tool := int64(1234)
+	if _, err := repo.AppendMessage(s.ID, AIMessageInput{
+		Role: AIRoleTool, Content: "{}", ToolCallID: "c1", ToolName: "list_tasks", DurationMs: &tool,
+	}); err != nil {
+		t.Fatalf("追加 tool 消息失败: %v", err)
+	}
+
+	msgs, err := repo.ListMessages(s.ID)
+	if err != nil {
+		t.Fatalf("查询消息失败: %v", err)
+	}
+	if len(msgs) != 3 {
+		t.Fatalf("应 3 条消息，实际 %d", len(msgs))
+	}
+	if msgs[0].DurationMs != nil {
+		t.Fatalf("user 消息耗时应为 nil，得到 %d", *msgs[0].DurationMs)
+	}
+	if msgs[1].DurationMs == nil || *msgs[1].DurationMs != 0 {
+		t.Fatalf("assistant 耗时应读回 0（非 nil），得到 %+v", msgs[1].DurationMs)
+	}
+	if msgs[2].DurationMs == nil || *msgs[2].DurationMs != 1234 {
+		t.Fatalf("tool 耗时应读回 1234，得到 %+v", msgs[2].DurationMs)
+	}
+}
+
 func TestAIMessageValidationAndCascade(t *testing.T) {
 	repo := newAIChatRepo(t)
 	s, _ := repo.CreateSession("")
