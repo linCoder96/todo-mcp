@@ -104,6 +104,12 @@ func Run(version string) {
 	repo := store.NewTaskRepo(db)
 	svc := NewTaskService(repo, bootAt)
 	svc.appVersion = version
+	// AI 技能目录（<数据目录>/skills）：定位失败只损失技能功能，不阻断启动。
+	if dir, err := store.DataDir(); err == nil {
+		svc.skillsDir = filepath.Join(dir, "skills")
+	} else {
+		log.Printf("定位 AI 技能目录失败（技能功能不可用）: %v", err)
+	}
 
 	// 移动端扫码访问：局域网服务（自动端口），注入移动端静态处理器。
 	// 与托盘常驻同生命周期（关窗隐藏时进程仍活，扫码继续可用）。

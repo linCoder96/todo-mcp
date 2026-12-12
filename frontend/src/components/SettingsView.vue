@@ -12,6 +12,7 @@ import type { Status as UpdateStatus } from "../wailsjs/todo-mcp/app/update/mode
 import { state, toast } from "../state";
 import { applyMode, mode, type ThemeMode } from "../theme";
 import { displayVersion, formatBytes, progressPercent, updateDone, updateProgress } from "../updater";
+import { formatClock } from "../chat-logic";
 
 const MODES: { value: ThemeMode; label: string; hint: string }[] = [
     { value: "system", label: "跟随系统", hint: "随 Windows 外观实时切换" },
@@ -59,6 +60,8 @@ onMounted(async () => {
     }
     // AI 模型配置回显（未配置保持表单默认）
     await loadAIConfig();
+    // AI 技能清单（目录由 Go 侧注入；不可用时区块显示兜底文案）
+    await loadSkills();
     // 当前版本（关于 tab 展示；失败按开发构建兜底，检查按钮会置灰）
     try {
         appVersion.value = await api.AppVersion();
@@ -178,6 +181,46 @@ async function testAI() {
         toast(err instanceof Error ? err.message : String(err), "error");
     } finally {
         aiTesting.value = false;
+    }
+}
+
+// ---------- AI 技能（skills/ 目录 .md 文件，禁用清单存 skills.json）----------
+
+type AISkillInfo = { Name: string; Title: string; Enabled: boolean; Size: number; ModTime: number; Preview: string };
+const aiSkills = ref<{ Dir: string; Skills: AISkillInfo[] } | null>(null);
+const skillsLoading = ref(false);
+
+async function loadSkills() {
+    if (skillsLoading.value) return;
+    skillsLoading.value = true;
+    try {
+        aiSkills.value = await api.AISkills();
+    } catch {
+        aiSkills.value = null; // 技能功能不可用（极少发生），区块走空态文案
+    } finally {
+        skillsLoading.value = false;
+    }
+}
+
+// 开关即保存（skills.json 原子写）：乐观翻转，失败回滚。
+async function toggleSkill(sk: AISkillInfo) {
+    const want = !sk.Enabled;
+    sk.Enabled = want;
+    try {
+        await api.AISkillToggle(sk.Name, want);
+    } catch (err) {
+        sk.Enabled = !want;
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
+// 打开技能目录（Explorer），稍后自动刷新清单——新建的 .md 立即可见。
+async function openSkillsDir() {
+    try {
+        await api.AISkillsOpenDir();
+        setTimeout(loadSkills, 800);
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
     }
 }
 
@@ -432,6 +475,29 @@ function openReleasePage() {
                     <button class="primary small" :disabled="aiSaving" @click="saveAI">{{ aiSaving ? "保存中…" : "保存" }}</button>
                     <button class="small" :disabled="aiTesting" @click="testAI">{{ aiTesting ? "连接中…" : "测试连接" }}</button>
                     <span v-if="aiTestReply" class="ai-test-reply">模型回复：{{ aiTestReply }}</span>
+                </div>
+
+                <!-- 技能：目录里一个 .md 一条技能，默认全启用，开关存 skills.json -->
+                <div class="ai-skills">
+                    <div class="ai-skills-head">
+                        <h4>技能（可选）</h4>
+                        <div class="ai-skills-actions">
+                            <button class="small ghost" @click="openSkillsDir">打开技能目录</button>
+                            <button class="small ghost" :disabled="skillsLoading" @click="loadSkills">{{ skillsLoading ? "刷新中…" : "刷新" }}</button>
+                        </div>
+                    </div>
+                    <p class="section-hint">把 .md 提示词文件放进技能目录即生效（下次对话自动带上）；开关按文件记忆。</p>
+                    <div v-for="sk in aiSkills?.Skills ?? []" :key="sk.Name" class="ai-skill-row">
+                        <label class="ai-skill-name">
+                            <input type="checkbox" :checked="sk.Enabled" @change="toggleSkill(sk)" />
+                            <span>{{ sk.Title }}</span>
+                        </label>
+                        <span class="ai-skill-preview" :title="sk.Preview">{{ sk.Preview }}</span>
+                        <span class="ai-skill-time">{{ formatClock(sk.ModTime) }}</span>
+                    </div>
+                    <p v-if="aiSkills && (aiSkills.Skills?.length ?? 0) === 0" class="section-hint">
+                        还没有技能——点「打开技能目录」新建一个 .md，写上想让助手遵循的规则（如汇报风格、任务命名口径）。
+                    </p>
                 </div>
             </section>
 
@@ -805,6 +871,22 @@ function openReleasePage() {
 .ai-key-row input { flex: 1; min-width: 0; }
 /* 联网搜索：Tavily key 输入与分段保持节奏一致 */
 .ai-search-key { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+/* AI 技能区块：分隔线 + 行式清单（开关/标题/预览/时间） */
+.ai-skills {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.ai-skills-head { display: flex; align-items: center; justify-content: space-between; }
+.ai-skills-head h4 { margin: 0; font-size: 13px; }
+.ai-skills-actions { display: flex; gap: 6px; }
+.ai-skill-row { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; }
+.ai-skill-name { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-weight: 600; cursor: pointer; }
+.ai-skill-preview { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-skill-time { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .ai-key-toggle { flex-shrink: 0; align-self: stretch; }
 .ai-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .ai-test-reply { font-size: 12px; color: var(--ok); word-break: break-all; }

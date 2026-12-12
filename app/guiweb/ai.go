@@ -152,7 +152,7 @@ func (s *TaskService) AISend(sessionID, text string) (*store.AIMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := aiBegin(sessionID, s.repo, cfg, s.changed); err != nil {
+	if err := aiBegin(sessionID, s.repo, cfg, s.changed, s.skillsDir); err != nil {
 		return nil, err
 	}
 	return userMsg, nil
@@ -166,7 +166,7 @@ func (s *TaskService) AICancel() {
 // --- 引擎内部 ---
 
 // aiBegin 记录并启动一次生成回合；已有生成时返回冲突错误。
-func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterTool func()) error {
+func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterTool func(), skillsDir string) error {
 	aiGen.mu.Lock()
 	if aiGen.cancel != nil {
 		aiGen.mu.Unlock()
@@ -178,7 +178,7 @@ func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterT
 
 	go func() {
 		defer aiEnd()
-		aiGenerate(ctx, repo, cfg, sessionID, afterTool)
+		aiGenerate(ctx, repo, cfg, sessionID, afterTool, skillsDir)
 	}()
 	return nil
 }
@@ -213,7 +213,7 @@ func aiCancelSession(sessionID string) {
 //
 // 每轮的 assistant / tool 消息即时落库：中途取消或出错，已发生的工具调用
 // 与结果都保留在会话里（可追溯）；下一轮发送时作为历史完整回放。
-func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, sessionID string, afterTool func()) {
+func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, sessionID string, afterTool func(), skillsDir string) {
 	provider, err := ai.NewProvider(aiProviderConfig(cfg))
 	if err != nil {
 		aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
@@ -239,7 +239,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 	if searcher != nil {
 		tools = append(tools, ai.Tool{Name: ai.SearchToolName, Description: ai.SearchToolDesc, InputSchema: json.RawMessage(ai.SearchToolSchema)})
 	}
-	system := aiSystemPrompt(cfg) + aiToolDirective + aiSearchSystemPart(searcher)
+	system := aiSystemPrompt(cfg) + aiToolDirective + aiSearchSystemPart(searcher) + aiSkillsSystemPart(skillsDir)
 	if snap := aiContextSnapshot(repo); snap != "" {
 		system += "\n\n" + snap
 	}
@@ -377,6 +377,20 @@ func aiSearchSystemPart(searcher ai.SearchProvider) string {
 		return ""
 	}
 	return ai.SearchDirective
+}
+
+// aiSkillsSystemPart 读技能目录拼 system 片段（每回合现读，改文件立即生效）；
+// 目录未注入或加载失败返回空串并记日志——技能是增强能力，不阻断对话。
+func aiSkillsSystemPart(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	skills, err := ai.LoadSkills(dir, ai.LoadDisabled(dir))
+	if err != nil {
+		log.Printf("读取 AI 技能失败: %v", err)
+		return ""
+	}
+	return ai.SkillsPrompt(skills)
 }
 
 // aiRunSearch 执行一次 web_search：解析参数 → 调搜索后端 → 文本化回喂。

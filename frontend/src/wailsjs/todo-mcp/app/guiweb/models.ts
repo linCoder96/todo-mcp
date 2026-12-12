@@ -6,6 +6,104 @@
 import { Create as $Create } from "@wailsio/runtime";
 
 /**
+ * AISkillInfo 设置页的技能条目（wire 形状，字段名 = Go 字段名）。
+ */
+export class AISkillInfo {
+    /**
+     * 文件名（含 .md；开关键）
+     */
+    "Name": string;
+
+    /**
+     * 去扩展名展示名
+     */
+    "Title": string;
+    "Enabled": boolean;
+
+    /**
+     * 字节
+     */
+    "Size": number;
+
+    /**
+     * UnixMilli
+     */
+    "ModTime": number;
+
+    /**
+     * 首个非空行压平截断
+     */
+    "Preview": string;
+
+    /** Creates a new AISkillInfo instance. */
+    constructor($$source: Partial<AISkillInfo> = {}) {
+        if (!("Name" in $$source)) {
+            this["Name"] = "";
+        }
+        if (!("Title" in $$source)) {
+            this["Title"] = "";
+        }
+        if (!("Enabled" in $$source)) {
+            this["Enabled"] = false;
+        }
+        if (!("Size" in $$source)) {
+            this["Size"] = 0;
+        }
+        if (!("ModTime" in $$source)) {
+            this["ModTime"] = 0;
+        }
+        if (!("Preview" in $$source)) {
+            this["Preview"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AISkillInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AISkillInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new AISkillInfo($$parsedSource as Partial<AISkillInfo>);
+    }
+}
+
+/**
+ * AISkillsResult 技能目录 + 清单。
+ */
+export class AISkillsResult {
+    /**
+     * 技能目录绝对路径（空 = 技能功能不可用）
+     */
+    "Dir": string;
+    "Skills": AISkillInfo[];
+
+    /** Creates a new AISkillsResult instance. */
+    constructor($$source: Partial<AISkillsResult> = {}) {
+        if (!("Dir" in $$source)) {
+            this["Dir"] = "";
+        }
+        if (!("Skills" in $$source)) {
+            this["Skills"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new AISkillsResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): AISkillsResult {
+        const $$createField1_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("Skills" in $$parsedSource) {
+            $$parsedSource["Skills"] = $$createField1_0($$parsedSource["Skills"]);
+        }
+        return new AISkillsResult($$parsedSource as Partial<AISkillsResult>);
+    }
+}
+
+/**
  * FieldDTO 自定义字段的 wire 形状。store.Field.Options 是非导出类型
  * (*optionsJSON)，直接绑定会序列化成空对象，故此处展开为 Choices；
  * 与 app/mcp/dto.go 同一套「每个协议面一个 DTO」的模式。
@@ -43,7 +141,7 @@ export class FieldDTO {
      * Creates a new FieldDTO instance from a string or object.
      */
     static createFrom($$source: any = {}): FieldDTO {
-        const $$createField4_0 = $$createType0;
+        const $$createField4_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("choices" in $$parsedSource) {
             $$parsedSource["choices"] = $$createField4_0($$parsedSource["choices"]);
@@ -87,8 +185,8 @@ export class MobileInfoDTO {
      * Creates a new MobileInfoDTO instance from a string or object.
      */
     static createFrom($$source: any = {}): MobileInfoDTO {
-        const $$createField4_0 = $$createType0;
-        const $$createField5_0 = $$createType0;
+        const $$createField4_0 = $$createType2;
+        const $$createField5_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("urls" in $$parsedSource) {
             $$parsedSource["urls"] = $$createField4_0($$parsedSource["urls"]);
@@ -101,4 +199,6 @@ export class MobileInfoDTO {
 }
 
 // Private type creation functions
-const $$createType0 = $Create.Array($Create.Any);
+const $$createType0 = AISkillInfo.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+const $$createType2 = $Create.Array($Create.Any);

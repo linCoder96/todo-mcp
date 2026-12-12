@@ -7,6 +7,8 @@ export {
 };
 
 export {
+    AISkillInfo,
+    AISkillsResult,
     FieldDTO,
     MobileInfoDTO
 } from "./models.js";

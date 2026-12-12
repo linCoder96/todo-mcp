@@ -10,9 +10,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// resolveDBPath 解析 %APPDATA%\todo-mcp\todo.db（Windows）。
-// 使用标准库 os.UserConfigDir，不依赖任何 GUI API，两种模式结果一致。
-func resolveDBPath() (string, error) {
+// DataDir 数据目录 %APPDATA%\todo-mcp（不存在则创建）。数据库之外旁路文件
+// （AI 技能 skills/ 等）的家；MCP 与 GUI 模式结果一致。
+func DataDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("无法定位用户配置目录: %w", err)
@@ -20,6 +20,16 @@ func resolveDBPath() (string, error) {
 	dir := filepath.Join(base, "todo-mcp")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("创建数据目录失败: %w", err)
+	}
+	return dir, nil
+}
+
+// resolveDBPath 解析 %APPDATA%\todo-mcp\todo.db（Windows）。
+// 使用标准库 os.UserConfigDir，不依赖任何 GUI API，两种模式结果一致。
+func resolveDBPath() (string, error) {
+	dir, err := DataDir()
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(dir, "todo.db"), nil
 }

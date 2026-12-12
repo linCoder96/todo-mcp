@@ -70,6 +70,10 @@ type TaskService struct {
 	// appVersion 构建版本（-X main.version 注入；本地构建为空串）。
 	appVersion string
 
+	// skillsDir AI 技能目录（<数据目录>/skills；gui.Run 注入）。空串 = 技能
+	// 功能不可用（bindings 返回空清单、引擎不注入）。
+	skillsDir string
+
 	// 冷启动测量（M0）：第一次数据查询即首屏数据就绪。
 	bootMu   sync.Mutex
 	bootAt   time.Time
