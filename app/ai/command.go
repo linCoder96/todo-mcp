@@ -44,6 +44,9 @@ const (
 	commandMinTimeout     = time.Second
 	commandMaxTimeout     = 300 * time.Second
 	commandCaptureMax     = 64 << 10 // 原始捕获封顶 64KB（防止 GB 级输出撑爆内存）
+	// WaitDelay 兜底：即使有孙进程攥着输出管道不放（setsid 逃出进程组等），
+	// Wait 最多再等这么久就返回——超时/取消语义不能被孙进程拖穿。
+	commandWaitDelay = 2 * time.Second
 )
 
 // ClampCommandTimeout 把模型给的毫秒数钳制到 [1s, 300s]，<=0 用默认 60s。

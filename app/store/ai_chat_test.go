@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newAIChatRepo(t *testing.T) *TaskRepo {
@@ -37,7 +38,10 @@ func TestAISessionLifecycle(t *testing.T) {
 		t.Fatalf("长标题应截断到 %d，实际 %d", maxAISessionTitleLen, len(s2.Title))
 	}
 
-	// 追加消息刷新 updated_at → 列表倒序把 s1 顶到最前
+	// 追加消息刷新 updated_at → 列表倒序把 s1 顶到最前。
+	// updated_at 是 UnixMilli：CI 慢机上「建 s2」与「追加」可能落进同一毫秒，
+	// 打平后 ORDER BY 退化为 created_at DESC（s2 反超）——先隔 5ms 保证严格递增。
+	time.Sleep(5 * time.Millisecond)
 	if _, err := repo.AppendMessage(s1.ID, AIMessageInput{Role: AIRoleUser, Content: "帮我看看今天有什么任务"}); err != nil {
 		t.Fatalf("追加 user 消息失败: %v", err)
 	}
