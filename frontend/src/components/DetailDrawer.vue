@@ -70,6 +70,30 @@ async function onPaste(e: ClipboardEvent) {
 const images = computed(() => task.value?.Images ?? []);
 const files = computed(() => task.value?.Files ?? []);
 
+// ---------- 图片灯箱（点击缩略图全屏查看，左右切换） ----------
+// 仅前端展示层：索引按 images 的 position 序（store 已排好），循环切换。
+const viewerIdx = ref<number | null>(null);
+const viewerImage = computed(() => (viewerIdx.value === null ? null : images.value[viewerIdx.value] ?? null));
+
+function openViewer(i: number) {
+    if (images.value[i]) viewerIdx.value = i;
+}
+function closeViewer() {
+    viewerIdx.value = null;
+}
+function stepViewer(dir: 1 | -1) {
+    if (viewerIdx.value === null) return;
+    const n = images.value.length;
+    if (n === 0) return;
+    viewerIdx.value = (viewerIdx.value + dir + n) % n;
+}
+function onViewerKey(e: KeyboardEvent) {
+    if (viewerIdx.value === null) return;
+    if (e.key === "Escape") closeViewer();
+    else if (e.key === "ArrowLeft") stepViewer(-1);
+    else if (e.key === "ArrowRight") stepViewer(1);
+}
+
 function fileSize(n: number): string {
     if (n < 1024) return `${n} B`;
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -104,11 +128,21 @@ defineExpose({ taskId: detailTaskId });
                     <span class="muted hint">可粘贴截图或将文件拖入此区域</span>
                 </div>
                 <div v-if="images.length > 0" class="thumbs">
-                    <div v-for="img in images" :key="img.ID" class="thumb-card">
+                    <div
+                        v-for="(img, i) in images"
+                        :key="img.ID"
+                        class="thumb-card"
+                        role="button"
+                        tabindex="0"
+                        :aria-label="`查看图片 ${img.FileName}`"
+                        @click="openViewer(i)"
+                        @keydown.enter="openViewer(i)"
+                        @keydown.space.prevent="openViewer(i)"
+                    >
                         <img :src="attachmentURL('image', detailTaskId, img.StoredName)" :alt="img.FileName" loading="lazy" />
                         <div class="thumb-meta">
                             <span class="file-name" :title="img.FileName">{{ img.FileName }}</span>
-                            <button class="small ghost danger-text" @click="removeAttachment('image', detailTaskId, img.ID)">删除</button>
+                            <button class="small ghost danger-text" @click.stop="removeAttachment('image', detailTaskId, img.ID)">删除</button>
                         </div>
                     </div>
                 </div>
@@ -138,6 +172,32 @@ defineExpose({ taskId: detailTaskId });
             <textarea v-model="draft" rows="2" placeholder="写下评论，回车发送（Shift+回车换行）" @keydown.enter.exact.prevent="send" />
             <button class="primary small" :disabled="sending || !draft.trim()" @click="send">发送</button>
         </footer>
+
+        <!-- 图片灯箱：点击缩略图全屏查看，←/→ 或箭头按钮切换，Esc/✕/点背景关闭 -->
+        <div v-if="viewerImage" class="viewer" role="dialog" aria-modal="true" :aria-label="`查看图片：${viewerImage.FileName}`" @click.self="closeViewer" @keydown="onViewerKey">
+            <button class="viewer-close" title="关闭 (Esc)" aria-label="关闭" @click="closeViewer">✕</button>
+            <button
+                v-if="images.length > 1"
+                class="viewer-nav prev"
+                title="上一张 (←)"
+                aria-label="上一张"
+                @click.stop="stepViewer(-1)"
+            >‹</button>
+            <figure class="viewer-figure" @click.stop>
+                <img :src="attachmentURL('image', detailTaskId, viewerImage.StoredName)" :alt="viewerImage.FileName" />
+                <figcaption>
+                    <span class="viewer-name" :title="viewerImage.FileName">{{ viewerImage.FileName }}</span>
+                    <span class="viewer-count">{{ (viewerIdx ?? 0) + 1 }} / {{ images.length }}</span>
+                </figcaption>
+            </figure>
+            <button
+                v-if="images.length > 1"
+                class="viewer-nav next"
+                title="下一张 (→)"
+                aria-label="下一张"
+                @click.stop="stepViewer(1)"
+            >›</button>
+        </div>
     </div>
 </template>
 
@@ -163,8 +223,10 @@ defineExpose({ taskId: detailTaskId });
 .attachment-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hint { font-size: 11px; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.thumb-card { width: 130px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-.thumb-card img { width: 100%; height: 96px; object-fit: cover; display: block; background: var(--hover); }
+.thumb-card { width: 130px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; cursor: zoom-in; transition: border-color .12s, box-shadow .12s; }
+.thumb-card:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); box-shadow: var(--shadow-sm); }
+.thumb-card:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
+.thumb-card img { width: 100%; height: 96px; object-fit: cover; display: block; background: var(--hover); pointer-events: none; }
 .thumb-meta { display: flex; align-items: center; justify-content: space-between; padding: 3px 5px; gap: 4px; }
 .file-name { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); }
@@ -174,4 +236,53 @@ defineExpose({ taskId: detailTaskId });
 .drawer-footer textarea { flex: 1; min-width: 0; resize: vertical; }
 .muted { color: var(--muted); }
 .danger-text { color: var(--danger); }
+
+/* ---------- 图片灯箱 ---------- */
+.viewer {
+    position: fixed; inset: 0; z-index: 210;
+    background: rgba(5, 7, 14, 0.82);
+    backdrop-filter: blur(6px);
+    display: flex; align-items: center; justify-content: center;
+    animation: viewer-in .16s ease-out;
+}
+@keyframes viewer-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .viewer { animation: none; } }
+.viewer-close {
+    position: absolute; top: 16px; right: 18px;
+    width: 38px; height: 38px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.18);
+    background: rgba(255,255,255,0.08); color: #fff;
+    font-size: 17px; cursor: pointer;
+    display: grid; place-items: center;
+    transition: background .12s;
+}
+.viewer-close:hover { background: rgba(255,255,255,0.18); }
+.viewer-nav {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    width: 46px; height: 74px; border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.18);
+    background: rgba(255,255,255,0.08); color: #fff;
+    font-size: 30px; line-height: 1; cursor: pointer;
+    display: grid; place-items: center;
+    transition: background .12s;
+}
+.viewer-nav:hover { background: rgba(255,255,255,0.18); }
+.viewer-nav.prev { left: 18px; }
+.viewer-nav.next { right: 18px; }
+.viewer-figure {
+    margin: 0; max-width: calc(100vw - 160px); max-height: calc(100vh - 120px);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.viewer-figure img {
+    max-width: 100%; max-height: calc(100vh - 180px);
+    object-fit: contain; border-radius: 8px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+    background: rgba(255,255,255,0.04);
+}
+.viewer-figure figcaption {
+    display: flex; align-items: center; gap: 14px;
+    color: #e8eaf2; font-size: 12.5px;
+}
+.viewer-name { max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-count { color: rgba(232,234,242,0.6); font-variant-numeric: tabular-nums; }
 </style>
