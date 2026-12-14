@@ -22,6 +22,10 @@ func TestViewPrefsSaveLoadRoundTrip(t *testing.T) {
 		SortField: "due_at",
 		SortDesc:  true,
 		GroupBy:   "status",
+		// 外观（2026-12-14）：字体与缩放同样走 JSON 列，重启后回填。
+		ThemeMode:  "dark",
+		FontFamily: "TestFont",
+		FontScale:  1.1,
 	}
 	if err := repo.SaveViewPrefs(prefs); err != nil {
 		t.Fatalf("保存偏好失败: %v", err)
@@ -33,7 +37,8 @@ func TestViewPrefsSaveLoadRoundTrip(t *testing.T) {
 	if got == nil || got.StatusTab != "进行中" || got.SortField != "due_at" ||
 		!got.SortDesc || got.GroupBy != "status" || len(got.Conds) != 1 ||
 		got.Conds[0].Field != "priority" || got.Conds[0].Op != OpGt ||
-		string(got.Conds[0].Value) != "2" {
+		string(got.Conds[0].Value) != "2" ||
+		got.ThemeMode != "dark" || got.FontFamily != "TestFont" || got.FontScale != 1.1 {
 		t.Fatalf("往返不一致: %+v", got)
 	}
 

@@ -6,6 +6,7 @@ import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Field, Task } from "./format";
 import { buildListQuery, type QueryState, type Tab, TABS, type FilterCond } from "./query";
 import { initFromPrefs } from "./theme";
+import { fontFamily, fontScale, initAppearance } from "./appearance";
 import { LAST_CHECK_KEY, shouldCheckToday, updateDone, updateProgress } from "./updater";
 import { parseNL } from "./nlparse";
 import { bytesToBase64 } from "./clipboard";
@@ -107,6 +108,9 @@ function schedulePrefsSave() {
                 group_by: state.groupBy,
                 calendar_view: state.calendarView,
                 theme_mode: (document.documentElement.dataset.theme ?? "system"),
+                // 外观（2026-12-14）：字体/字号真源在 appearance.ts，与主题同一次全量落库。
+                font_family: fontFamily.value,
+                font_scale: fontScale.value,
             } as never);
         } catch (err) {
             report(err, "保存偏好失败");
@@ -477,10 +481,12 @@ export async function init() {
                 state.sortDesc = prefs.sort_desc === true;
             }
             if (prefs.group_by) state.groupBy = prefs.group_by;
-            const extra = prefs as { calendar_view?: string; theme_mode?: string };
+            const extra = prefs as { calendar_view?: string; theme_mode?: string; font_family?: string; font_scale?: number };
             if (extra.calendar_view === "day" || extra.calendar_view === "week" || extra.calendar_view === "month") state.calendarView = extra.calendar_view;
             // 主题回填走共享模块（2026-12-11-theme-quick-toggle）：与顶栏/设置页同一真源。
             initFromPrefs(extra.theme_mode);
+            // 字体与字号（2026-12-14）：损坏值在模块内兜底为默认。
+            initAppearance(extra.font_family, extra.font_scale);
             if (Array.isArray(prefs.conds)) state.conds = prefs.conds;
             // 旧偏好存的「归档」归一化为新五分口径的「已归档」（2026-12-10 tab 五分）。
             const savedTab = prefs.status_tab === "归档" ? "已归档" : prefs.status_tab;

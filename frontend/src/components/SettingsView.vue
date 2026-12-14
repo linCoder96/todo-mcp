@@ -10,8 +10,9 @@ import { computed, onMounted, ref } from "vue";
 import { Browser, Dialogs } from "@wailsio/runtime";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Status as UpdateStatus } from "../wailsjs/todo-mcp/app/update/models";
-import { state, toast } from "../state";
+import { toast, savePrefsSoon } from "../state";
 import { applyMode, mode, type ThemeMode } from "../theme";
+import { FONT_FAMILIES, FONT_SCALES, applyAppearance, fontFamily, fontScale } from "../appearance";
 import { displayVersion, formatBytes, progressPercent, updateDone, updateProgress } from "../updater";
 import { formatClock } from "../chat-logic";
 import { confirmAction } from "../confirm";
@@ -37,19 +38,41 @@ const activeTab = ref<SettingsTab>("appearance");
 
 async function choose(m: ThemeMode) {
     applyMode(m);
-    try {
-        await api.SavePrefs({
-            status_tab: state.tab === "全部" ? "" : state.tab,
-            conds: state.conds,
-            sort_field: state.sortField,
-            sort_desc: state.sortDesc && state.sortField !== "",
-            group_by: state.groupBy,
-            calendar_view: state.calendarView,
-            theme_mode: m,
-        } as never);
-    } catch (err) {
-        toast(err instanceof Error ? err.message : String(err), "error");
+    // 全量偏好由 state 统一落库（theme_mode 从 data-theme 读，字体/字号读共享 ref），
+    // 不再在本页手拼 ViewPrefs，避免新增外观字段时漏字段把旧值冲掉。
+    savePrefsSoon();
+}
+
+// ---------- 外观：字体与字号（2026-12-14，appearance.ts 共享真源） ----------
+const CUSTOM_FONT = "__custom__";
+// customMode 记录用户显式选了「自定义…」——此时 fontFamily 可能仍是空串
+// （等同系统默认），只看 fontFamily 无法区分，必须单独记一笔。
+const customMode = ref(false);
+const fontChoice = computed(() => {
+    if (customMode.value) return CUSTOM_FONT;
+    if (!fontFamily.value) return "";
+    return FONT_FAMILIES.some((f) => f.value === fontFamily.value) ? fontFamily.value : CUSTOM_FONT;
+});
+const customFont = ref(fontFamily.value);
+
+function pickFont(value: string) {
+    customMode.value = value === CUSTOM_FONT;
+    if (customMode.value) {
+        customFont.value = fontFamily.value;
+        return;
     }
+    applyAppearance(value, fontScale.value);
+    savePrefsSoon();
+}
+
+function applyCustomFont() {
+    applyAppearance(customFont.value, fontScale.value);
+    savePrefsSoon();
+}
+
+function pickScale(scale: number) {
+    applyAppearance(fontFamily.value, scale);
+    savePrefsSoon();
 }
 
 // ---------- 数据存放位置（location.json 指针，Go 侧快照 + 拷贝） ----------
@@ -494,6 +517,48 @@ function openReleasePage() {
                         <span class="theme-hint">{{ m.hint }}</span>
                     </button>
                 </div>
+
+                <h4 class="appearance-sub">字体</h4>
+                <p class="section-hint">选择界面字体；「自定义」可填本机已安装的字体名（如霞鹜文楷 LXGW WenKai）。</p>
+                <div class="appearance-row">
+                    <select
+                        class="appearance-select"
+                        :value="fontChoice"
+                        aria-label="界面字体"
+                        @change="pickFont(($event.target as HTMLSelectElement).value)"
+                    >
+                        <option v-for="f in FONT_FAMILIES" :key="f.value" :value="f.value">{{ f.label }}</option>
+                        <option :value="CUSTOM_FONT">自定义…</option>
+                    </select>
+                    <input
+                        v-if="fontChoice === CUSTOM_FONT"
+                        v-model="customFont"
+                        class="appearance-input"
+                        type="text"
+                        spellcheck="false"
+                        placeholder="字体名，如 LXGW WenKai"
+                        aria-label="自定义字体名"
+                        @change="applyCustomFont"
+                        @keydown.enter.prevent="applyCustomFont"
+                    />
+                </div>
+
+                <h4 class="appearance-sub">字号</h4>
+                <p class="section-hint">字号会整体等比缩放界面（文字、按钮、表格一起变化），当前 {{ Math.round(fontScale * 100) }}%。</p>
+                <div class="theme-seg" role="radiogroup" aria-label="字号">
+                    <button
+                        v-for="s in FONT_SCALES"
+                        :key="s.value"
+                        class="theme-seg-item"
+                        :class="{ active: fontScale === s.value }"
+                        role="radio"
+                        :aria-checked="fontScale === s.value"
+                        @click="pickScale(s.value)"
+                    >
+                        <span class="theme-name">{{ s.label }}</span>
+                        <span class="theme-hint">{{ s.hint }}</span>
+                    </button>
+                </div>
             </section>
 
             <section
@@ -891,6 +956,25 @@ function openReleasePage() {
 .theme-name { font-size: 13px; font-weight: 600; }
 .theme-hint { font-size: 11px; color: var(--muted); }
 .theme-seg-item.active .theme-hint { color: color-mix(in srgb, var(--primary-text) 75%, transparent); }
+
+/* 外观：字体选择行与字号分区 */
+.appearance-sub { font-size: 12.5px; font-weight: 600; margin: 16px 0 4px; color: var(--text); }
+.appearance-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 2px; }
+.appearance-select,
+.appearance-input {
+    font: inherit;
+    font-size: 12.5px;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 8px;
+    min-width: 220px;
+    outline: none;
+}
+.appearance-select:focus-visible,
+.appearance-input:focus-visible { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.appearance-input { flex: 1; min-width: 180px; }
 
 /* MCP 信息：左侧 key 用主色小标签，右侧 value 分行 */
 .intro-row {

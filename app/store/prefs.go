@@ -30,6 +30,11 @@ type ViewPrefs struct {
 	// ThemeMode 是设置页选定的外观（2026-12-07）："system" / "light" / "dark"；
 	// 空 = 旧偏好/首启，按跟随系统处理。
 	ThemeMode string `json:"theme_mode,omitempty"`
+	// FontFamily 是界面字体（2026-12-14）：CSS font-family 家族名；
+	// 空 = 系统默认（Segoe UI / 微软雅黑兜底）。
+	FontFamily string `json:"font_family,omitempty"`
+	// FontScale 是界面缩放（跟随字号档位）：0/1 = 标准，其余为 0.85~1.5 的倍数。
+	FontScale float64 `json:"font_scale,omitempty"`
 }
 
 const prefsID = 1 // 单行表固定主键

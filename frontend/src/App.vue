@@ -289,7 +289,8 @@ const footerStats = computed(() => {
 html, body { height: 100%; }
 body {
     margin: 0;
-    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    /* 字体可在设置页「外观」配置（appearance.ts 写 --app-font），空则系统默认栈 */
+    font-family: var(--app-font, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif);
     font-size: 13px;
     letter-spacing: 0;
     background:
@@ -302,8 +303,14 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 #app { height: 100vh; }
+/* 字号档位 = 整体缩放（appearance.ts 写 --ui-scale）：先按 1/scale 排版再用
+   transform 放大，视觉刚好铺满窗口；transform 同时把 fixed 浮层（抽屉/弹窗/
+   toast）的包含块收到 .app 上，遮罩与居中仍按缩放后的界面计算。 */
 .app {
-    height: 100%;
+    width: calc(100% / var(--ui-scale, 1));
+    height: calc(100% / var(--ui-scale, 1));
+    transform: scale(var(--ui-scale, 1));
+    transform-origin: top left;
     display: flex;
     flex-direction: row;
 }

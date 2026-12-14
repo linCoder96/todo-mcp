@@ -1311,6 +1311,17 @@ export class ViewPrefs {
      */
     "theme_mode"?: string;
 
+    /**
+     * FontFamily 是界面字体（2026-12-14）：CSS font-family 家族名；
+     * 空 = 系统默认（Segoe UI / 微软雅黑兜底）。
+     */
+    "font_family"?: string;
+
+    /**
+     * FontScale 是界面缩放（跟随字号档位）：0/1 = 标准，其余为 0.85~1.5 的倍数。
+     */
+    "font_scale"?: number;
+
     /** Creates a new ViewPrefs instance. */
     constructor($$source: Partial<ViewPrefs> = {}) {
         if (!("status_tab" in $$source)) {
