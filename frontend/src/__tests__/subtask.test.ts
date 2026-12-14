@@ -1,6 +1,6 @@
 // subtask 纯函数测试（nlparse/chat-logic 同款纪律：零 IO、确定性）。
 import { describe, expect, it } from "vitest";
-import { groupSubtaskRows } from "../subtask";
+import { groupSubtaskRows, childProgressByParent } from "../subtask";
 import type { Task } from "../format";
 
 function task(id: string, overrides: Partial<Task> = {}): Task {
@@ -51,5 +51,23 @@ describe("groupSubtaskRows", () => {
         const rows = groupSubtaskRows(tasks);
         expect(rows.map((r) => r.task.ID)).toEqual(["b", "a"]);
         expect(rows.every((r) => r.depth === 0 && r.parent === null && r.progress === null)).toBe(true);
+    });
+});
+
+describe("childProgressByParent", () => {
+    it("按父聚合完成数（分组模式父行徽标口径）", () => {
+        const stats = childProgressByParent([
+            task("p"),
+            task("c1", { ParentID: "p", Status: 2 }),
+            task("c2", { ParentID: "p" }),
+            task("other"),
+        ]);
+        expect(stats.get("p")).toEqual({ done: 1, total: 2 });
+        expect(stats.has("other")).toBe(false);
+    });
+
+    it("父不在结果集时不产生进度（孤儿口径与 groupSubtaskRows 一致）", () => {
+        const stats = childProgressByParent([task("c", { ParentID: "p" })]);
+        expect(stats.size).toBe(0);
     });
 });

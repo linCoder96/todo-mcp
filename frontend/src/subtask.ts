@@ -15,6 +15,22 @@ export interface SubtaskRow {
     progress: { done: number; total: number } | null;
 }
 
+// childProgressByParent 父任务 id → 子任务进度（2026-12-14 分组模式补入口）。
+// 分组视图不做嵌套，但父行仍要显示「子 n/m」徽标；口径与 groupSubtaskRows
+// 一致：父不在结果集时不计（孤儿不产生进度）。
+export function childProgressByParent(tasks: Task[]): Map<string, { done: number; total: number }> {
+    const byId = new Set(tasks.map((t) => t.ID));
+    const stats = new Map<string, { done: number; total: number }>();
+    for (const t of tasks) {
+        if (!t.ParentID || !byId.has(t.ParentID)) continue;
+        const cur = stats.get(t.ParentID) ?? { done: 0, total: 0 };
+        cur.total += 1;
+        if (t.Status === 2) cur.done += 1;
+        stats.set(t.ParentID, cur);
+    }
+    return stats;
+}
+
 export function groupSubtaskRows(tasks: Task[]): SubtaskRow[] {
     const byId = new Map(tasks.map((t) => [t.ID, t]));
     const childrenOf = new Map<string, Task[]>();
