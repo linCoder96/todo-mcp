@@ -506,14 +506,26 @@ function dueCellClass(row: Row): string {
                             />
                             <template v-else>{{ row.task.Description ?? "" }}</template>
                         </td>
-                        <!-- 自定义字段（可行内编辑） -->
+                        <!-- 自定义字段（可行内编辑；单选下拉，其余文本框/datetime） -->
                         <td v-else-if="col.custom" :data-col="col.key" class="custom-cell" @click="beginCellEdit(row.task, { kind: 'custom', field: col.custom })">
+                            <select
+                                v-if="isEditingCell(row.task.ID, 'custom', col.custom.name) && col.custom.type === 'single_select'"
+                                v-model="editing!.text"
+                                class="cell-editor"
+                                :placeholder="editorPlaceholder({ kind: 'custom', field: col.custom })"
+                                @change="commitEdit"
+                                @blur="commitEdit"
+                                @keydown="onEditKeydown"
+                                @click.stop
+                            >
+<option value="">{{ "（无）" }}</option>
+                            <option v-for="c in col.custom.choices ?? []" :key="c" :value="c">{{ c }}</option>
+                            </select>
                             <input
-                                v-if="isEditingCell(row.task.ID, 'custom', col.custom.name)"
+                                v-else-if="isEditingCell(row.task.ID, 'custom', col.custom.name)"
                                 v-model="editing!.text"
                                 class="cell-editor"
                                 :type="col.custom.type === 'date' ? 'datetime-local' : 'text'"
-                                :list="col.custom.type === 'single_select' ? `dl-${col.custom.id}` : undefined"
                                 :placeholder="editorPlaceholder({ kind: 'custom', field: col.custom })"
                                 @keydown="onEditKeydown"
                                 @blur="commitEdit"
@@ -523,9 +535,6 @@ function dueCellClass(row: Row): string {
                                 {{ fieldValueLabel(col.custom, row.task.Values?.[col.custom.name]) }}
                             </span>
                             <span v-else class="placeholder">—</span>
-                            <datalist v-if="col.custom.type === 'single_select'" :id="`dl-${col.custom.id}`">
-                                <option v-for="c in col.custom.choices" :key="c" :value="c" />
-                            </datalist>
                         </td>
                         <!-- 优先级（行内编辑：下拉选） -->
                         <td v-else-if="col.key === 'priority'" :data-col="col.key" class="editable-cell" @click="beginCellEdit(row.task, { kind: 'priority' })">

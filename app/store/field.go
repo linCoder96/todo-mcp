@@ -37,9 +37,12 @@ const (
 	DisplayProgress FieldDisplay = "progress"
 )
 
-// optionsJSON 缓存 fields.options 的解析结果（choices 或 nil）。
+// optionsJSON 缓存 fields.options 的解析结果（choices 或 nil）。Choices 是
+// 导出字段：Field 会被 JSON 序列化给 GUI 前端（wails bindings wire），未导出
+// 字段会被整个丢掉——2026-12-14 实测 datalist 因此恒空，单选行内编辑退化成
+// 文本框。
 type optionsJSON struct {
-	choices []string
+	Choices []string `json:"choices,omitempty"`
 }
 
 // Field 是 fields 表的存储层模型。
@@ -59,7 +62,7 @@ func (f *Field) Choices() []string {
 	if f.Options == nil {
 		return nil
 	}
-	return f.Options.choices
+	return f.Options.Choices
 }
 
 // builtinFields 是 list_fields 返回的内置字段（不可删改、不可作为自定义值键）。
@@ -138,7 +141,7 @@ func scanField(row scanner) (*Field, error) {
 	}
 	if options.Valid {
 		field.Options = &optionsJSON{}
-		if err := json.Unmarshal([]byte(options.String), &field.Options.choices); err != nil {
+		if err := json.Unmarshal([]byte(options.String), &field.Options.Choices); err != nil {
 			return nil, fmt.Errorf("解析字段选项失败: %w", err)
 		}
 	}
@@ -384,7 +387,7 @@ func (r *TaskRepo) UpdateField(id string, patch FieldPatch) (*Field, error) {
 		}
 		encodedStr := string(encoded)
 		if field.Options == nil || encodedStr != field.mustEncodeOptions() {
-			field.Options = &optionsJSON{choices: **patch.Options}
+			field.Options = &optionsJSON{Choices: **patch.Options}
 			changed = true
 		}
 	}
@@ -407,7 +410,7 @@ func (r *TaskRepo) UpdateField(id string, patch FieldPatch) (*Field, error) {
 	field.UpdatedAt = time.Now().UnixMilli()
 	var options any
 	if field.Options != nil {
-		encoded, _ := json.Marshal(field.Options.choices)
+		encoded, _ := json.Marshal(field.Options.Choices)
 		options = string(encoded)
 	}
 	_, err = r.db.Exec(
@@ -425,7 +428,7 @@ func (r *TaskRepo) UpdateField(id string, patch FieldPatch) (*Field, error) {
 
 // mustEncodeOptions 编码当前选项用于比较（仅 Options 比较分支调用）。
 func (f *Field) mustEncodeOptions() string {
-	encoded, _ := json.Marshal(f.Options.choices)
+	encoded, _ := json.Marshal(f.Options.Choices)
 	return string(encoded)
 }
 
