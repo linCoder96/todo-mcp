@@ -6,7 +6,7 @@ import { computed, ref } from "vue";
 import type { Field, Task } from "../format";
 import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, remainingLabel, toDatetimeLocal } from "../format";
 import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectIds, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask, clearSelection } from "../state";
-import { childProgressByParent, groupSubtaskRows } from "../subtask";
+import { childProgressByParent, groupSubtaskRows, groupSubtasksInGroup } from "../subtask";
 import { openDetail } from "../detail";
 
 // ---------- 列模型 ----------
@@ -124,21 +124,16 @@ interface Row {
     index: number;
     overdue: boolean;
     dueToday: boolean;
-    /** 缩进层级（2026-12-11 父子任务）：0=顶层 1=子任务；分组模式恒 0 */
+    /** 缩进层级：0=顶层 1=子任务 */
     depth: 0 | 1;
     hasChildren: boolean;
     progress: { done: number; total: number } | null;
 }
 
-// 分组模式不嵌套（既有语义），但父行仍显示子任务进度徽标、子行显示归属提示。
+// 父行子任务进度（平铺/分组共用；父不在结果集时不计，与 groupSubtaskRows 同口径）。
 // 2026-12-14：分组行补「＋子」入口——此前分组模式的模板没有该按钮，手动
 // 创建子任务无路可走（用户实测反馈）。
 const childStats = computed(() => childProgressByParent(flatTasks()));
-const taskById = computed(() => new Map(flatTasks().map((t) => [t.ID, t])));
-
-function parentTitle(id: string | null): string {
-    return (id && taskById.value.get(id)?.Title) || "";
-}
 
 // canAddChild 入口可见性对齐 store 挂靠校验（app/store/parent.go checkParentUsable）：
 // 只有「顶层 + 未完成 + 未归档」才给＋子，否则点击必然报错。
@@ -152,8 +147,8 @@ function taskRow(task: Task, index: number): Row {
     return { task, index: index + 1, overdue: flags.overdue, dueToday: flags.dueToday, depth: 0, hasChildren: progress !== null, progress };
 }
 
-// 子任务视图（2026-12-11 父子任务）：平铺序列重排为「父 + 子」，默认收起
-//（拍板语义②），expanded 记录已展开的父 id；分组模式不嵌套（保持既有语义）。
+// 子任务视图（2026-12-11 父子任务）：平铺/分组序列都重排为「父 + 子」，默认收起
+//（拍板语义②），expanded 记录已展开的父 id。
 const expanded = ref<Set<string>>(new Set());
 
 function toggleExpand(id: string) {
@@ -175,12 +170,22 @@ const rows = computed<Row[]>(() => {
 });
 
 // 分组模式：[组头, 行…] 交错序列，供模板 v-for。
+// 包含关系优先于分组维度：子任务跟随父所在的组，紧随父后并缩进，不独立参与
+// 组内排序（用户实测反馈：分组模式下父子包含关系丢失）。父不在结果集时子任务
+// 留在原组平铺（与平铺模式 groupSubtaskRows 的孤儿口径一致）。
 const groupedRows = computed(() => {
-    return groups.value.map((g) => ({
-        label: g.Label,
-        count: g.Tasks.length,
-        rows: g.Tasks.map((t, i) => taskRow(t, i)),
-    }));
+    return groups.value.map((g) => {
+        const ordered = groupSubtasksInGroup(g.Tasks);
+        const rows: Row[] = [];
+        for (const r of ordered) {
+            // 子行默认收起：仅展开的父才输出其子行；孤儿（父不在结果集）恒显示。
+            if (r.depth === 1 && !expanded.value.has(r.task.ParentID!)) continue;
+            const row = taskRow(r.task, r.index);
+            row.depth = r.depth;
+            rows.push(row);
+        }
+        return { label: g.Label, count: rows.length, rows };
+    });
 });
 
 // ---------- 选择 ----------
@@ -618,7 +623,7 @@ function dueCellClass(row: Row): string {
                     <td :colspan="cols.length">{{ group.label }} · {{ group.count }} 条</td>
                 </tr>
                 <template v-for="row in group.rows" :key="row.task.ID">
-                <tr :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID) }">                    <template v-for="col in cols" :key="col.key">
+                <tr :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID), 'row-child': row.depth === 1 }">                    <template v-for="col in cols" :key="col.key">
                         <td v-if="col.key === 'select'" class="ta-center">
                             <input
                                 type="checkbox"
@@ -652,8 +657,14 @@ function dueCellClass(row: Row): string {
                                 @click.stop="toggleDone(row.task.ID, false)"
                             >✓</button>
                         </td>
-                        <td v-else-if="col.key === 'title'" class="title-cell">
-                            <span v-if="row.task.ParentID" class="sub-parent" :title="`父任务：${parentTitle(row.task.ParentID)}`">↳ {{ parentTitle(row.task.ParentID) || "子任务" }}</span>
+                        <td v-else-if="col.key === 'title'" class="title-cell" :class="{ 'indent-1': row.depth === 1 }">
+                            <button
+                                v-if="row.hasChildren"
+                                class="expand-btn"
+                                :title="expanded.has(row.task.ID) ? '收起子任务' : '展开子任务'"
+                                :aria-label="`${expanded.has(row.task.ID) ? '收起' : '展开'} ${row.task.Title} 的子任务`"
+                                @click.stop="toggleExpand(row.task.ID)"
+                            >{{ expanded.has(row.task.ID) ? "▾" : "▸" }}</button>
                             <button class="title-text title-link" title="查看详情（动态与附件）" @click="openDetail(row.task)">{{ row.task.Title }}</button>
                             <span v-if="row.progress" class="badge sub-progress" :class="{ 'sub-done': row.progress.done === row.progress.total }" title="子任务进度">子{{ row.progress.done }}/{{ row.progress.total }}</span>
                             <button
@@ -920,6 +931,13 @@ input[type="checkbox"].done-check { accent-color: var(--primary); }
 
 /* 父子任务（2026-12-11）：子行缩进、展开箭头、进度徽标、行内添加子任务 */
 .row-child .title-cell { padding-left: 34px; }
+/* 子行归属感：浅底 + 标题左侧引导线（缩进处），呈现「包含」而非仅位移 */
+.row-child td { background: color-mix(in srgb, var(--hover) 45%, transparent); }
+.row-child .title-cell {
+    position: relative;
+    border-left: 2px solid color-mix(in srgb, var(--primary) 35%, transparent);
+}
+.row-child:hover td { background: color-mix(in srgb, var(--primary) 8%, var(--hover)); }
 .expand-btn {
     border: none;
     background: none;
@@ -947,17 +965,6 @@ input[type="checkbox"].done-check { accent-color: var(--primary); }
 tr:hover .add-child-btn,
 .add-child-btn:focus-visible { opacity: 1; }
 .add-child-btn:hover { color: var(--primary); border-color: var(--primary); }
-/* 分组模式不嵌套：子行用「↳ 父标题」提示归属（超长截断，title 看全名）。 */
-.sub-parent {
-    font-size: 11px;
-    color: var(--faint);
-    margin-right: 6px;
-    max-width: 10em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    vertical-align: middle;
-}
 .child-add-row td { padding: 4px 10px 8px 42px; }
 .child-add-input { width: 100%; }
 </style>

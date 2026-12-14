@@ -15,9 +15,8 @@ export interface SubtaskRow {
     progress: { done: number; total: number } | null;
 }
 
-// childProgressByParent 父任务 id → 子任务进度（2026-12-14 分组模式补入口）。
-// 分组视图不做嵌套，但父行仍要显示「子 n/m」徽标；口径与 groupSubtaskRows
-// 一致：父不在结果集时不计（孤儿不产生进度）。
+// childProgressByParent 父任务 id → 子任务进度（平铺视图父行徽标口径）。
+// 口径与 groupSubtaskRows 一致：父不在结果集时不计（孤儿不产生进度）。
 export function childProgressByParent(tasks: Task[]): Map<string, { done: number; total: number }> {
     const byId = new Set(tasks.map((t) => t.ID));
     const stats = new Map<string, { done: number; total: number }>();
@@ -29,6 +28,35 @@ export function childProgressByParent(tasks: Task[]): Map<string, { done: number
         stats.set(t.ParentID, cur);
     }
     return stats;
+}
+
+export interface GroupSubtaskRow {
+    task: Task;
+    /** 父在原结果集中的序号（组内排序与显示序号复用） */
+    index: number;
+    /** 0 = 顶层，1 = 子任务缩进行 */
+    depth: 0 | 1;
+}
+
+// groupSubtasksInGroup 把单个分组的平铺任务序列重排为「父 + 紧随其子」的包含序列。
+// 分组模式下父在哪个组，子就跟到哪个组——子任务不按分组字段独立成行、不参与
+// 组内排序（用户实测反馈：子任务独立参与父级排序，包含关系丢失）。父不在结果集
+// 的子任务视作孤儿，留在原组按原序平铺（与 groupSubtaskRows 的孤儿口径一致）。
+// 入参已按 store 排序规则排好；子按 id（创建序）输出，父保持其原有位置。
+export function groupSubtasksInGroup(tasks: Task[]): GroupSubtaskRow[] {
+    const byId = new Set(tasks.map((t) => t.ID));
+    const rows: GroupSubtaskRow[] = [];
+    for (let i = 0; i < tasks.length; i++) {
+        const t = tasks[i];
+        // 有父且父在当前结果集 → 由父那一行负责输出，本轮跳过。
+        if (t.ParentID && byId.has(t.ParentID)) continue;
+        rows.push({ task: t, index: i, depth: 0 });
+        const kids = tasks
+            .filter((k) => k.ParentID === t.ID)
+            .sort((a, b) => (a.ID < b.ID ? -1 : 1));
+        for (const k of kids) rows.push({ task: k, index: i, depth: 1 });
+    }
+    return rows;
 }
 
 export function groupSubtaskRows(tasks: Task[]): SubtaskRow[] {
