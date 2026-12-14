@@ -16,6 +16,8 @@ export {
     ListQuery,
     ListResult,
     SortKey,
+    StorageDirState,
+    StorageInfo,
     Task,
     TaskComment,
     TaskFile,

@@ -259,6 +259,7 @@ npx @modelcontextprotocol/inspector
 | Linux | `~/.config/todo-mcp/` |
 
 数据库为 `todo.db`(SQLite),附件在同级 `images/`、`files/`、`docs/` 目录;首次启动自动建库建表。
+- **自定义数据位置**(2026-12-14):GUI 设置页「存储」分区可把数据根目录改到任意本地目录(数据库、图片、文件、归档文档、AI 技能一起搬迁)。指针固定写在默认目录的 `location.json` 里;搬家采用「快照 + 拷贝」,原位置数据保留。切换后 GUI 自动重启;MCP 进程需重启 AI 客户端(或重新加载 MCP 服务)后才会读到新位置。
 - **并发安全**:数据库以 WAL 模式打开(busy_timeout=5000ms),GUI 与 MCP 两进程同时读写安全;GUI 每 2 秒探测外部写入并自动刷新,因此 **AI 建的任务约 2 秒内出现在 GUI**;GUI 的改动对 AI 的下一次调用即时可见。
 - **想给 MCP 一个隔离的测试库**:在服务器配置里加环境变量重定向数据目录即可,例如 ZCode 里 Windows 配 `"env": {"APPDATA": "D:\\tmp\\todo-test"}`、Linux 配 `"env": {"XDG_CONFIG_HOME": "/tmp/todo-test"}`,库落在测试目录下的 `todo-mcp/todo.db`;macOS 配 `"env": {"HOME": "/tmp/todo-test"}`,库落在测试目录下的 `Library/Application Support/todo-mcp/todo.db`(`os.UserConfigDir()` 在 macOS 固定取 `$HOME/Library/Application Support`)。与 GUI 的库互不干扰。同一客户端配多个不同名的服务器条目即可同时连真实库与测试库。
 - **升级**:重新 `viva build` 后用新 exe 覆盖安装目录里的旧文件;客户端配置不用动。GUI 与 MCP 版本永远一致(同一个 exe)。

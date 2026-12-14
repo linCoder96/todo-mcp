@@ -653,6 +653,121 @@ export class SortKey {
 }
 
 /**
+ * StorageDirState 是「选择目录」后的探测结果，供前端决定复制还是直接采用。
+ */
+export class StorageDirState {
+    "path": string;
+    "exists": boolean;
+    "empty": boolean;
+
+    /**
+     * 目录里已有 todo.db
+     */
+    "has_database": boolean;
+
+    /**
+     * 已有 images/files/docs/skills 之一
+     */
+    "has_data": boolean;
+
+    /** Creates a new StorageDirState instance. */
+    constructor($$source: Partial<StorageDirState> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("exists" in $$source)) {
+            this["exists"] = false;
+        }
+        if (!("empty" in $$source)) {
+            this["empty"] = false;
+        }
+        if (!("has_database" in $$source)) {
+            this["has_database"] = false;
+        }
+        if (!("has_data" in $$source)) {
+            this["has_data"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StorageDirState instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StorageDirState {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StorageDirState($$parsedSource as Partial<StorageDirState>);
+    }
+}
+
+/**
+ * StorageInfo 是设置页展示的存储概况。
+ */
+export class StorageInfo {
+    /**
+     * 当前生效的数据根目录
+     */
+    "dir": string;
+
+    /**
+     * 默认位置（指针文件所在目录）
+     */
+    "default_dir": string;
+
+    /**
+     * 当前数据库文件
+     */
+    "db_path": string;
+
+    /**
+     * AI 技能目录
+     */
+    "skills_dir": string;
+
+    /**
+     * 是否用户配置的位置
+     */
+    "custom": boolean;
+
+    /**
+     * 数据库文件字节数
+     */
+    "db_size": number;
+
+    /** Creates a new StorageInfo instance. */
+    constructor($$source: Partial<StorageInfo> = {}) {
+        if (!("dir" in $$source)) {
+            this["dir"] = "";
+        }
+        if (!("default_dir" in $$source)) {
+            this["default_dir"] = "";
+        }
+        if (!("db_path" in $$source)) {
+            this["db_path"] = "";
+        }
+        if (!("skills_dir" in $$source)) {
+            this["skills_dir"] = "";
+        }
+        if (!("custom" in $$source)) {
+            this["custom"] = false;
+        }
+        if (!("db_size" in $$source)) {
+            this["db_size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StorageInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StorageInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StorageInfo($$parsedSource as Partial<StorageInfo>);
+    }
+}
+
+/**
  * Task 是 tasks 表的存储层模型。
  * 
  * 时间列为 UTC epoch 毫秒整数；可空列用指针表达，nil → 序列化为 JSON null。

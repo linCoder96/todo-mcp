@@ -256,12 +256,22 @@ export function CalendarRange(fromMs: number, toMs: number): $CancellablePromise
 }
 
 /**
+ * ChangeStorage 切换数据存放位置。useExisting=false 时复制当前数据到空目录；
+ * true 时直接采用目标目录已有的 todo.db。调用成功后必须重启应用。
+ */
+export function ChangeStorage(dir: string, useExisting: boolean): $CancellablePromise<store$0.StorageInfo | null> {
+    return $Call.ByID(290640111, dir, useExisting).then(($result: any) => {
+        return $$createType18($result);
+    });
+}
+
+/**
  * CheckUpdate 检查 GitHub Releases 最新版本。开发构建直接返回
  * update.ErrDevBuild，不发网络请求；同步 RPC（单次 GET，前端 await 即可）。
  */
 export function CheckUpdate(): $CancellablePromise<update$0.Status | null> {
     return $Call.ByID(3426789495).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType20($result);
     });
 }
 
@@ -270,7 +280,7 @@ export function CheckUpdate(): $CancellablePromise<update$0.Status | null> {
  */
 export function Comments(taskID: string): $CancellablePromise<(store$0.TaskComment | null)[]> {
     return $Call.ByID(872022144, taskID).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType23($result);
     });
 }
 
@@ -279,7 +289,7 @@ export function Comments(taskID: string): $CancellablePromise<(store$0.TaskComme
  */
 export function CreateField($in: store$0.FieldInput): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(4079904878, $in).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType25($result);
     });
 }
 
@@ -302,6 +312,15 @@ export function GetTask(id: string): $CancellablePromise<store$0.Task | null> {
 }
 
 /**
+ * InspectStorageDir 探测候选目录：是否已有 todo.db / 侧路数据、是否为空。
+ */
+export function InspectStorageDir(dir: string): $CancellablePromise<store$0.StorageDirState | null> {
+    return $Call.ByID(3776391046, dir).then(($result: any) => {
+        return $$createType27($result);
+    });
+}
+
+/**
  * ListAllTasks 仪表盘分维度图表用：按内置固定排序取全部未归档任务
  * （与 Viva 版 refreshDashboard 的 repo.List(TaskFilter{}, RowCeiling, 0) 同源）。
  */
@@ -316,7 +335,7 @@ export function ListAllTasks(): $CancellablePromise<(store$0.Task | null)[]> {
  */
 export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
     return $Call.ByID(1977936567).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType28($result);
     });
 }
 
@@ -325,7 +344,7 @@ export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
  */
 export function LoadPrefs(): $CancellablePromise<store$0.ViewPrefs | null> {
     return $Call.ByID(2287485520).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType30($result);
     });
 }
 
@@ -343,7 +362,7 @@ export function Log(line: string): $CancellablePromise<void> {
  */
 export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(2964619052).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType32($result);
     });
 }
 
@@ -354,8 +373,15 @@ export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> 
  */
 export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(1698338566).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType32($result);
     });
+}
+
+/**
+ * OpenStorageDir 用资源管理器打开当前数据目录，返回目录路径。
+ */
+export function OpenStorageDir(): $CancellablePromise<string> {
+    return $Call.ByID(2975762474);
 }
 
 /**
@@ -364,7 +390,7 @@ export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | 
  */
 export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.ListResult | null> {
     return $Call.ByID(792409300, q).then(($result: any) => {
-        return $$createType30($result);
+        return $$createType34($result);
     });
 }
 
@@ -389,7 +415,7 @@ export function Remove(id: string): $CancellablePromise<void> {
  */
 export function RemoveField(id: string): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(1939078382, id).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType25($result);
     });
 }
 
@@ -405,6 +431,14 @@ export function RemoveFile(taskID: string, fileID: string): $CancellablePromise<
  */
 export function RemoveImage(taskID: string, imageID: string): $CancellablePromise<void> {
     return $Call.ByID(4284964047, taskID, imageID);
+}
+
+/**
+ * RestartApp 拉起新进程并退出当前进程（切换存储位置后生效）。
+ * 单实例锁要求旧进程先退出，重启实现有约 2 秒延迟（见 restart_windows.go）。
+ */
+export function RestartApp(): $CancellablePromise<void> {
+    return $Call.ByID(1249208800);
 }
 
 /**
@@ -430,7 +464,16 @@ export function StartTask(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
     return $Call.ByID(2148665317).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType36($result);
+    });
+}
+
+/**
+ * StorageInfo 当前数据存放概况（路径、是否自定义、数据库大小）。
+ */
+export function StorageInfo(): $CancellablePromise<store$0.StorageInfo | null> {
+    return $Call.ByID(4076453807).then(($result: any) => {
+        return $$createType18($result);
     });
 }
 
@@ -454,7 +497,7 @@ export function Unarchive(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function UpdateField(id: string, patch: store$0.FieldPatch): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(2541969817, id, patch).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType25($result);
     });
 }
 
@@ -485,19 +528,23 @@ const $$createType13 = $Create.Nullable($$createType12);
 const $$createType14 = store$0.Task.createFrom;
 const $$createType15 = $Create.Nullable($$createType14);
 const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = update$0.Status.createFrom;
+const $$createType17 = store$0.StorageInfo.createFrom;
 const $$createType18 = $Create.Nullable($$createType17);
-const $$createType19 = store$0.TaskComment.createFrom;
+const $$createType19 = update$0.Status.createFrom;
 const $$createType20 = $Create.Nullable($$createType19);
-const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = $models.FieldDTO.createFrom;
-const $$createType23 = $Create.Nullable($$createType22);
-const $$createType24 = $Create.Array($$createType23);
-const $$createType25 = store$0.ViewPrefs.createFrom;
-const $$createType26 = $Create.Nullable($$createType25);
-const $$createType27 = $models.MobileInfoDTO.createFrom;
-const $$createType28 = $Create.Nullable($$createType27);
-const $$createType29 = store$0.ListResult.createFrom;
+const $$createType21 = store$0.TaskComment.createFrom;
+const $$createType22 = $Create.Nullable($$createType21);
+const $$createType23 = $Create.Array($$createType22);
+const $$createType24 = $models.FieldDTO.createFrom;
+const $$createType25 = $Create.Nullable($$createType24);
+const $$createType26 = store$0.StorageDirState.createFrom;
+const $$createType27 = $Create.Nullable($$createType26);
+const $$createType28 = $Create.Array($$createType25);
+const $$createType29 = store$0.ViewPrefs.createFrom;
 const $$createType30 = $Create.Nullable($$createType29);
-const $$createType31 = store$0.TaskStats.createFrom;
+const $$createType31 = $models.MobileInfoDTO.createFrom;
 const $$createType32 = $Create.Nullable($$createType31);
+const $$createType33 = store$0.ListResult.createFrom;
+const $$createType34 = $Create.Nullable($$createType33);
+const $$createType35 = store$0.TaskStats.createFrom;
+const $$createType36 = $Create.Nullable($$createType35);

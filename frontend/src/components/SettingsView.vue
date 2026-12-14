@@ -1,18 +1,20 @@
 <script setup lang="ts">
 // 设置页：主题（跟随系统/浅色/深色，写 ViewPrefs.ThemeMode 持久化）+
+// 数据存放位置（数据库/图片/文件/技能，写 location.json 指针）+
 // AI 模型接入（协议/base_url/key/model/人设，写 ai_config 单行表）+
 // 移动端扫码 + MCP 接入介绍（24 工具、--mcp stdio 双模式、AI 协作回路）。
 // 主题以 data-theme 覆盖 CSS 变量；"system" 移除覆盖、由 prefers-color-scheme 决定。
 // 2026-12-11-theme-quick-toggle：主题状态与顶栏快捷按钮共用 theme.ts 的
 // mode 真源（双向同步零额外代码），本页不再维护本地副本。
 import { computed, onMounted, ref } from "vue";
-import { Browser } from "@wailsio/runtime";
+import { Browser, Dialogs } from "@wailsio/runtime";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Status as UpdateStatus } from "../wailsjs/todo-mcp/app/update/models";
 import { state, toast } from "../state";
 import { applyMode, mode, type ThemeMode } from "../theme";
 import { displayVersion, formatBytes, progressPercent, updateDone, updateProgress } from "../updater";
 import { formatClock } from "../chat-logic";
+import { confirmAction } from "../confirm";
 
 const MODES: { value: ThemeMode; label: string; hint: string }[] = [
     { value: "system", label: "跟随系统", hint: "随 Windows 外观实时切换" },
@@ -22,9 +24,10 @@ const MODES: { value: ThemeMode; label: string; hint: string }[] = [
 
 // 左侧分区导航：一次只显示一个分区的卡片（v-show 保留已取数据与未保存草稿，
 // 切走再切回不丢表单）。
-type SettingsTab = "appearance" | "ai" | "mobile" | "mcp" | "about";
+type SettingsTab = "appearance" | "storage" | "ai" | "mobile" | "mcp" | "about";
 const TABS: { id: SettingsTab; label: string }[] = [
     { id: "appearance", label: "外观" },
+    { id: "storage", label: "存储" },
     { id: "ai", label: "AI 模型" },
     { id: "mobile", label: "移动端访问" },
     { id: "mcp", label: "MCP 接入" },
@@ -49,8 +52,93 @@ async function choose(m: ThemeMode) {
     }
 }
 
+// ---------- 数据存放位置（location.json 指针，Go 侧快照 + 拷贝） ----------
+type StorageInfo = {
+    dir: string;
+    default_dir: string;
+    db_path: string;
+    skills_dir: string;
+    custom: boolean;
+    db_size: number;
+};
+
+const storageInfo = ref<StorageInfo | null>(null);
+const storageBusy = ref(false);
+
+async function loadStorage() {
+    try {
+        storageInfo.value = await api.StorageInfo();
+    } catch {
+        storageInfo.value = null;
+    }
+}
+
+async function openStorageDir() {
+    try {
+        await api.OpenStorageDir();
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
+async function changeStorage() {
+    if (storageBusy.value) return;
+    let picked: string | string[];
+    try {
+        picked = await Dialogs.OpenFile({
+            Title: "选择数据存放位置",
+            CanChooseDirectories: true,
+            CanChooseFiles: false,
+            CanCreateDirectories: true,
+            Directory: storageInfo.value?.dir ?? "",
+        });
+    } catch {
+        return; // 用户取消
+    }
+    const dir = (Array.isArray(picked) ? picked[0] : picked) ?? "";
+    if (!dir) return;
+
+    storageBusy.value = true;
+    try {
+        const st = await api.InspectStorageDir(dir);
+        if (!st) throw new Error("无法读取目标目录信息");
+        let useExisting = false;
+        if (st.has_database) {
+            useExisting = true;
+            const ok = await confirmAction(
+                `该目录里已有 todo.db。切换后将直接使用该目录里的数据（不会复制当前数据）。\n\n${dir}\n\n原数据位置会保留，可用于从备份恢复。确认切换？`,
+                "使用该目录",
+            );
+            if (!ok) return;
+        } else if (!st.empty) {
+            toast("该目录非空：请选择空目录（复制当前数据），或选择包含 todo.db 的目录（直接使用）", "error");
+            return;
+        } else {
+            const ok = await confirmAction(
+                `将把当前全部数据（数据库、图片、文件附件、技能）复制到：\n\n${dir}\n\n复制完成后应用会自动重启。原位置数据保留，可自行删除。是否继续？`,
+                "复制并切换",
+            );
+            if (!ok) return;
+        }
+
+        await api.ChangeStorage(dir, useExisting);
+        toast("存储位置已切换，正在重启…", "ok");
+        try {
+            await api.RestartApp();
+        } catch {
+            toast("存储位置已切换，请手动重启应用生效（重启前请勿继续编辑）", "error");
+        }
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        storageBusy.value = false;
+    }
+}
+
 onMounted(async () => {
     // 主题回填已由 state.init() 经 theme.ts 完成（启动早于本页挂载），无需重复读。
+    // 数据存放位置（当前路径与数据库大小）
+    await loadStorage();
     // 移动端连接信息（扫码卡片）：失败时静默，按未启用兜底。
     try {
         const info = await api.MobileInfo();
@@ -291,7 +379,7 @@ function pickMobile(i: number) {
 const intro = computed(() => [
     { k: "双模式", v: "同一个 exe：无参数启动 GUI；加 --mcp 以 stdio 运行 MCP server，共享同一 SQLite。" },
     { k: "AI 协作", v: "AI 客户端通过 MCP 工具创建/更新任务与写动态；GUI 每 2 秒探测外部写入并自动刷新。" },
-    { k: "数据位置", v: "%APPDATA%\\todo-mcp\\todo.db（图片/文件附件在同目录 images/、files/ 下）。" },
+    { k: "数据位置", v: "默认 %APPDATA%\\todo-mcp\\todo.db（图片/文件附件在同目录 images/、files/ 下）；可在「存储」分区改为任意本地目录，GUI 与 MCP 共用新位置。" },
 ]);
 
 // 本地接入：可复制的 MCP 客户端配置（Claude Desktop / ZCode 通用形状）。
@@ -406,6 +494,43 @@ function openReleasePage() {
                         <span class="theme-hint">{{ m.hint }}</span>
                     </button>
                 </div>
+            </section>
+
+            <section
+                v-show="activeTab === 'storage'"
+                id="settings-panel-storage"
+                class="card"
+                role="tabpanel"
+                aria-labelledby="settings-tab-storage"
+            >
+                <h3 class="section-title">数据存放位置</h3>
+                <p class="section-hint">
+                    任务数据库（含 AI 对话记录）、图片与文件附件、归档文档、AI 技能都保存在同一个目录。更改位置会复制数据并自动重启应用；原位置数据保留，可自行删除。
+                </p>
+
+                <div class="storage-row">
+                    <span class="storage-label">当前位置</span>
+                    <code class="storage-path">{{ storageInfo?.dir ?? "读取中…" }}</code>
+                    <span class="storage-badge" :class="{ custom: storageInfo?.custom }">
+                        {{ storageInfo?.custom ? "自定义" : "默认位置" }}
+                    </span>
+                </div>
+                <div v-if="storageInfo" class="storage-meta">
+                    <span>数据库大小：{{ formatBytes(storageInfo.db_size) }}</span>
+                    <span>默认位置：{{ storageInfo.default_dir }}</span>
+                </div>
+
+                <div class="update-actions">
+                    <button class="small ghost" @click="openStorageDir">打开目录</button>
+                    <button class="small primary" :disabled="storageBusy" @click="changeStorage">
+                        {{ storageBusy ? "处理中…" : "更改位置…" }}
+                    </button>
+                </div>
+
+                <p class="section-hint storage-note">
+                    切换后 GUI 与 MCP 共用新位置。若 AI 客户端已连接 MCP，切换后请重启该客户端（或重新加载 MCP 服务），让新的 MCP 进程读到新位置。
+                    目标目录已有 <code>todo.db</code> 时将直接采用该目录的数据（可用于从备份恢复），不会覆盖它。
+                </p>
             </section>
 
             <section
@@ -787,6 +912,32 @@ function openReleasePage() {
 .intro-value { font-size: 12px; color: var(--text); }
 .intro-value code, .intro-value { font-variant-numeric: tabular-nums; }
 .card .section-hint:last-child { margin-bottom: 0; margin-top: 8px; color: var(--faint); }
+
+/* 数据存放位置：路径行 + 状态徽章 */
+.storage-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0 6px; }
+.storage-label { font-size: 12px; color: var(--faint); flex-shrink: 0; }
+.storage-path {
+    font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    font-size: 12px;
+    color: var(--text);
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    word-break: break-all;
+    line-height: 1.45;
+}
+.storage-badge {
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: var(--faint);
+    background: var(--hover);
+}
+.storage-badge.custom { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.storage-meta { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--faint); margin-bottom: 10px; word-break: break-all; }
+.storage-note code { font-size: 11.5px; }
 
 /* 本地接入安装说明：步骤编号 + 可复制 JSON 配置块 */
 .install { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }

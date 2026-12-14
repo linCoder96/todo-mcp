@@ -10,9 +10,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// DataDir 数据目录 %APPDATA%\todo-mcp（不存在则创建）。数据库之外旁路文件
-// （AI 技能 skills/ 等）的家；MCP 与 GUI 模式结果一致。
-func DataDir() (string, error) {
+// DefaultDataDir 默认数据目录 %APPDATA%\todo-mcp（不存在则创建）。
+// 无论用户是否改了存储位置，这个目录始终存在：自定义位置时它只承载
+// location.json 指针文件（见 storage.go），默认位置时才是数据本体。
+func DefaultDataDir() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("无法定位用户配置目录: %w", err)
@@ -24,7 +25,28 @@ func DataDir() (string, error) {
 	return dir, nil
 }
 
-// resolveDBPath 解析 %APPDATA%\todo-mcp\todo.db（Windows）。
+// DataDir 当前生效的数据目录（默认目录或用户在设置页配置的位置）。
+// 数据库之外旁路文件（AI 技能 skills/、归档文档 docs/ 等）的家；
+// MCP 与 GUI 模式读同一个 location.json，结果一致。
+func DataDir() (string, error) {
+	custom, err := configuredDataDir()
+	if err != nil {
+		return "", err
+	}
+	dir := custom
+	if dir == "" {
+		dir, err = DefaultDataDir()
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("创建数据目录失败: %w", err)
+	}
+	return dir, nil
+}
+
+// resolveDBPath 解析当前数据目录下的 todo.db。
 // 使用标准库 os.UserConfigDir，不依赖任何 GUI API，两种模式结果一致。
 func resolveDBPath() (string, error) {
 	dir, err := DataDir()
