@@ -1,6 +1,6 @@
 // chat-logic 纯函数测试（nlparse.test.ts 同款纪律：零 IO、确定性）。
 import { describe, expect, it } from "vitest";
-import { appendDelta, deriveTitle, formatClock, formatDuration, mergeWireMessages, STREAMING_ID, toolCallNames } from "../chat-logic";
+import { appendDelta, deriveTitle, formatClock, formatDuration, mergeWireMessages, STREAMING_ID, toolCallNames, bottomGap, CHAT_BOTTOM_SNAP_PX } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
 
 describe("appendDelta", () => {
@@ -125,5 +125,25 @@ describe("formatClock", () => {
     it("0/无效返回空串", () => {
         expect(formatClock(0)).toBe("");
         expect(formatClock(null)).toBe("");
+    });
+});
+
+describe("bottomGap", () => {
+    it("返回内容底与可视底的距离（scrollHeight - scrollTop - clientHeight）", () => {
+        expect(bottomGap({ scrollHeight: 1000, scrollTop: 200, clientHeight: 300 })).toBe(500);
+    });
+    it("贴底（差值为 0）按 0 处理", () => {
+        expect(bottomGap({ scrollHeight: 600, scrollTop: 300, clientHeight: 300 })).toBe(0);
+    });
+    it("负差值（滚动越界，不可能但防御）归零", () => {
+        expect(bottomGap({ scrollHeight: 100, scrollTop: 50, clientHeight: 200 })).toBe(0);
+    });
+    it("null / 非有限值按 0（元素未挂载时不该亮回底按钮）", () => {
+        expect(bottomGap(null)).toBe(0);
+        expect(bottomGap(undefined)).toBe(0);
+        expect(bottomGap({ scrollHeight: Number.NaN, scrollTop: 0, clientHeight: 100 })).toBe(0);
+    });
+    it("贴底阈值常量为 120（与流式跟随共用口径）", () => {
+        expect(CHAT_BOTTOM_SNAP_PX).toBe(120);
     });
 });

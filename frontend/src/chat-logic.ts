@@ -46,6 +46,21 @@ export function deriveTitle(text: string, max = 20): string {
 // 视图层的流式占位消息 id（持久化消息不会与其冲突：Go 侧是 UUIDv7）。
 export const STREAMING_ID = "__streaming__";
 
+// CHAT_BOTTOM_SNAP_PX 「贴底」阈值：距内容底部该像素数内视为贴底。流式增量
+// 自动跟随滚动与「回到底部」按钮的显隐共用同一口径，两处判断不会打架。
+export const CHAT_BOTTOM_SNAP_PX = 120;
+
+// bottomGap 元素内容底与可视底的距离（px）。入参只取三个可读属性的最小形状，
+// 便于测试；null/undefined 或任一值非有限数按 0 处理（元素未挂载时不该亮
+// 回底按钮）。
+export function bottomGap(
+    el: { scrollHeight: number; scrollTop: number; clientHeight: number } | null | undefined,
+): number {
+    if (!el) return 0;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    return Number.isFinite(gap) ? Math.max(0, gap) : 0;
+}
+
 // toolCallNames 从 assistant 消息的 ToolCallsJSON 解出工具名列表（渲染
 // 「调用 list_tasks、complete_task」 announcing 行用）；非法 JSON 返回空。
 export function toolCallNames(json: string | undefined | null): string[] {
