@@ -8,7 +8,7 @@ import { dueFlags, PRIORITY_LABELS } from "../format";
 import { formatClock } from "../chat-logic";
 import { CalendarRange } from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import {
-    CAL_VIEWS, CAL_VIEW_LABELS, WEEKDAYS, bucketTasks, monthTitle, rangeMs, rangeTitle,
+    CAL_VIEWS, CAL_VIEW_LABELS, WEEKDAYS, bucketTasks, dateKey, monthTitle, rangeMs, rangeTitle,
     visibleDays, type CalView,
 } from "../calendar";
 import { openDetail } from "../detail";
@@ -158,6 +158,30 @@ const isToday = (d: Date) => d.toDateString() === new Date().toDateString();
 const isSelected = (d: Date) => d.toDateString() === selected.value.toDateString();
 const inMonth = (d: Date) => d.getMonth() === month.value.getMonth() && d.getFullYear() === month.value.getFullYear();
 
+// ---------- 周视图时刻定位 ----------
+// 周视图格子纵向按一天 24h 排：任务条用其「当天时刻」算 top%，让任务在
+// 格子里按时间先后错位（周历语义）。当天无时刻的（跨天但当天非起止）落顶。
+// 时刻源按 开始 → 到期 → 完成 顺序取第一个落在当天的（完成日上历的任务
+// 只有 CompletedAt，也要按完成时刻排）。
+function dayMoment(t: Task, day: Date): number | null {
+    const key = dateKey(day);
+    for (const src of [t.StartAt, t.DueAt, t.CompletedAt]) {
+        if (src && dateKey(new Date(src)) === key) return src;
+    }
+    return null;
+}
+function dayTop(t: Task, day: Date): number {
+    const ms = dayMoment(t, day);
+    if (ms === null) return 0;
+    const d = new Date(ms);
+    return Math.round(((d.getHours() * 60 + d.getMinutes()) / (24 * 60)) * 100);
+}
+// 时间标注：与定位同源（周视图任务条右侧显示）。
+function chipTime(t: Task, day: Date): string {
+    const ms = dayMoment(t, day);
+    return ms ? formatClock(ms) : "";
+}
+
 onMounted(() => {
     void load();
 });
@@ -242,6 +266,11 @@ onMounted(() => {
                 <div class="day-head">
                     <span class="day-num">{{ d.getDate() }}</span>
                     <span v-if="isToday(d)" class="today-tag">今天</span>
+                    <!-- 负荷角标上移与日期同排：闲/一般/忙碌像素图标 + 未完成数 -->
+                    <span class="day-load" :title="`${dayLoads[i].label}：${dayLoads[i].count} 个未完成`">
+                        <span class="load-icon" :class="`load-${dayLoads[i].level}`" />
+                        <span v-if="dayLoads[i].count > 0" class="day-load-n">{{ dayLoads[i].count }}</span>
+                    </span>
                 </div>
                 <div class="day-tasks">
                     <button
@@ -249,19 +278,15 @@ onMounted(() => {
                         :key="t.ID"
                         class="task-chip"
                         :class="{ done: t.Status === 2, overdue: t.DueAt !== null && t.DueAt < Date.now() && t.Status !== 2 }"
+                        :style="view === 'week' ? { top: dayTop(t, d) + '%' } : undefined"
                         :title="t.Title"
                         @click.stop="openDetail(t)"
-                    >{{ t.Title }}</button>
+                    >
+                        <i class="chip-dot" :class="`cd-${t.Status === 2 ? 'done' : t.Status === 1 ? 'active' : 'pending'}`" aria-hidden="true"></i>
+                        <span class="chip-label">{{ t.Title }}</span>
+                        <span v-if="view === 'week' && chipTime(t, d)" class="chip-time">{{ chipTime(t, d) }}</span>
+                    </button>
                     <button v-if="buckets[i].length > MAX_PER_CELL" class="more" @click.stop="gotoDay(d)">+{{ buckets[i].length - MAX_PER_CELL }} 更多</button>
-                </div>
-                <!-- 右下角：当天任务数 + 闲/一般/忙碌像素图标 -->
-                <div class="day-foot">
-                    <span
-                        class="load-icon"
-                        :class="`load-${dayLoads[i].level}`"
-                        :title="`${dayLoads[i].label}：${dayLoads[i].count} 个未完成`"
-                    />
-                    <span class="load-text">{{ dayLoads[i].label }} · {{ dayLoads[i].count }}</span>
                 </div>
             </div>
         </div>
@@ -277,26 +302,53 @@ onMounted(() => {
 .view-tabs .active { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
 .loading { padding: 20px; color: var(--muted); }
 .cal-grid { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); }
-.cal-grid.view-month { grid-template-columns: repeat(7, minmax(120px, 1fr)); grid-auto-rows: minmax(90px, 1fr); }
-.cal-grid.view-week { grid-template-columns: repeat(7, minmax(120px, 1fr)); grid-auto-rows: minmax(300px, 1fr); }
+.cal-grid.view-month { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: minmax(96px, 1fr); }
+.cal-grid.view-week { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: minmax(320px, 1fr); }
 .weekday-head { background: var(--card); padding: 5px 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
 .day-cell { background: var(--card); padding: 5px 6px; cursor: pointer; overflow: hidden; display: flex; flex-direction: column; }
 .day-cell:hover { background: var(--hover); }
 .day-cell.other-month { background: color-mix(in srgb, var(--card) 85%, var(--bg)); }
 .day-cell.is-today { box-shadow: inset 0 0 0 2px var(--primary); }
 .day-cell.is-selected { background: var(--selection); }
+/* 周视图：格子内任务条按时刻绝对定位（时间轴语义） */
+.cal-grid.view-week .day-cell { position: relative; }
+.cal-grid.view-week .day-tasks { position: absolute; inset: 28px 4px 4px; }
+.cal-grid.view-week .task-chip {
+    position: absolute; left: 2px; right: 2px;
+    width: auto; max-width: calc(100% - 4px);
+    box-shadow: 0 1px 3px rgba(16, 20, 40, 0.08);
+}
+.cal-grid.view-week .more { position: absolute; left: 4px; bottom: 2px; }
+.chip-time { margin-left: auto; font-size: 9.5px; color: var(--faint); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .day-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
 .day-num { font-size: 12px; font-weight: 600; }
 .today-tag { font-size: 10px; color: var(--primary); }
 .day-tasks { display: flex; flex-direction: column; gap: 2px; }
-.task-chip { display: block; width: 100%; text-align: left; font-size: 11px; padding: 2px 5px; border: none; border-radius: 3px; background: var(--hover); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 任务条：状态色点 + 标题；逾期红左边框强调 */
+.task-chip {
+    display: flex; align-items: center; gap: 5px; width: 100%; text-align: left;
+    font-size: 11px; padding: 2px 5px; border: none; border-radius: 3px;
+    background: var(--hover);
+    overflow: hidden; white-space: nowrap;
+    transition: background .12s;
+}
+.task-chip:hover { background: color-mix(in srgb, var(--primary) 10%, var(--hover)); }
 .task-chip.done { color: var(--muted); }
-.task-chip.overdue { color: var(--danger); }
+.task-chip.overdue { color: var(--danger); border-left: 2px solid var(--danger); border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: 4px; }
+.chip-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
+.chip-dot.cd-pending { background: var(--faint); }
+.chip-dot.cd-active { background: var(--primary); }
+.chip-dot.cd-done { background: var(--ok); }
+.chip-label { overflow: hidden; text-overflow: ellipsis; }
 .more { border: none; background: transparent; color: var(--primary); font-size: 11px; text-align: left; padding: 1px 5px; }
 
-/* 右下角负荷角标：数量 + 闲/一般/忙碌像素图标（沉底靠右） */
-.day-foot { margin-top: auto; padding-top: 3px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-.load-text { font-size: 10px; color: var(--muted); line-height: 1; }
+/* 负荷角标：与日期号同排（像素图标 + 未完成数），不再孤悬右下角 */
+.day-load {
+    margin-left: auto;
+    display: inline-flex; align-items: center; gap: 4px;
+    color: var(--muted);
+}
+.day-load-n { font-size: 10px; font-variant-numeric: tabular-nums; }
 /* 像素图标：一个 3px 点阵，用 box-shadow 在 4x4 网格上点亮像素拼出图标。
    闲=单点（空） 一般=横条 中 忙碌=堆叠满（满） */
 .load-icon {
