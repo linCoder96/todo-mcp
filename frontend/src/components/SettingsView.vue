@@ -98,6 +98,14 @@ const SEARCH_PROVIDERS: { value: SearchProvider; label: string; hint: string }[]
 ];
 const searchProviderMeta = computed(() => SEARCH_PROVIDERS.find((p) => p.value === aiForm.value.search_provider) ?? SEARCH_PROVIDERS[0]);
 
+// 可执行命令（2026-12-14）：助手可执行本机命令（Windows cmd），无白名单——
+// 用户拍板；工程底线（超时/截断/不弹窗）在引擎侧硬约束。
+const COMMAND_TOGGLE: { value: boolean; label: string; hint: string }[] = [
+    { value: true, label: "开启", hint: "助手可执行本机命令（cmd）：打开应用、系统操作等；破坏性命令模型会先复述再执行。超时与输出量有硬上限。" },
+    { value: false, label: "关闭", hint: "不给助手暴露命令执行能力（默认开启）。" },
+];
+const commandToggleMeta = computed(() => COMMAND_TOGGLE.find((p) => p.value === aiForm.value.run_command_enabled) ?? COMMAND_TOGGLE[0]);
+
 const aiForm = ref({
     protocol: "openai" as AIProtocol,
     base_url: "",
@@ -106,6 +114,7 @@ const aiForm = ref({
     persona: "",
     search_provider: "" as SearchProvider,
     search_api_key: "",
+    run_command_enabled: true,
 });
 const aiSaving = ref(false);
 const aiTesting = ref(false);
@@ -123,6 +132,7 @@ function aiWire() {
         ParamsJSON: "{}",
         SearchProvider: aiForm.value.search_provider,
         SearchAPIKey: aiForm.value.search_api_key.trim(),
+        RunCommandEnabled: aiForm.value.run_command_enabled,
     };
 }
 
@@ -138,6 +148,7 @@ async function loadAIConfig() {
             persona: cfg.Persona ?? "",
             search_provider: (cfg.SearchProvider as SearchProvider) || "",
             search_api_key: cfg.SearchAPIKey ?? "",
+            run_command_enabled: cfg.RunCommandEnabled ?? true,
         };
     } catch {
         // 读不到按未配置处理（首次使用是常态）
@@ -464,6 +475,22 @@ function openReleasePage() {
                             <span class="ai-label">Tavily API Key</span>
                             <input v-model="aiForm.search_api_key" type="password" placeholder="tvly-…" spellcheck="false" autocomplete="off" />
                         </label>
+                    </div>
+                    <div class="ai-field">
+                        <span class="ai-label">可执行命令</span>
+                        <div class="theme-seg ai-seg" role="radiogroup" aria-label="可执行命令开关">
+                            <button
+                                v-for="p in COMMAND_TOGGLE"
+                                :key="String(p.value)"
+                                class="theme-seg-item ai-seg-item"
+                                :class="{ active: aiForm.run_command_enabled === p.value }"
+                                role="radio"
+                                :aria-checked="aiForm.run_command_enabled === p.value"
+                                :title="p.hint"
+                                @click="aiForm.run_command_enabled = p.value"
+                            >{{ p.label }}</button>
+                        </div>
+                        <p class="section-hint ai-proto-hint">{{ commandToggleMeta.hint }}</p>
                     </div>
                     <label class="ai-field">
                         <span class="ai-label">助手人设（可选）</span>

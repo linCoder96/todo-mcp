@@ -44,6 +44,11 @@ export class AIConfig {
     "SearchAPIKey": string;
 
     /**
+     * 是否给助手叠加 run_command 工具（v16 默认开）
+     */
+    "RunCommandEnabled": boolean;
+
+    /**
      * 由 store 写入（UnixMilli），调用方无需设置
      */
     "UpdatedAt": number;
@@ -73,6 +78,9 @@ export class AIConfig {
         }
         if (!("SearchAPIKey" in $$source)) {
             this["SearchAPIKey"] = "";
+        }
+        if (!("RunCommandEnabled" in $$source)) {
+            this["RunCommandEnabled"] = false;
         }
         if (!("UpdatedAt" in $$source)) {
             this["UpdatedAt"] = 0;

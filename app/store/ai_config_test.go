@@ -131,3 +131,28 @@ func TestAISearchProviderNormalization(t *testing.T) {
 		t.Fatalf("关闭后搜索字段应为空: %+v", got)
 	}
 }
+
+// TestRunCommandToggle 回路：v16 run_command_enabled 布尔落库读回。
+func TestRunCommandToggle(t *testing.T) {
+	db, err := OpenAt(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("打开临时库失败: %v", err)
+	}
+	defer db.Close()
+	repo := NewTaskRepo(db)
+
+	// 关闭落库读回
+	if err := repo.SaveAIConfig(&AIConfig{Protocol: AIProtocolOpenAI, Model: "m", RunCommandEnabled: false}); err != nil {
+		t.Fatalf("保存失败: %v", err)
+	}
+	if got, _ := repo.LoadAIConfig(); got == nil || got.RunCommandEnabled {
+		t.Fatalf("关闭态应读回 false: %+v", got)
+	}
+	// 开启落库读回
+	if err := repo.SaveAIConfig(&AIConfig{Protocol: AIProtocolOpenAI, Model: "m", RunCommandEnabled: true}); err != nil {
+		t.Fatalf("保存失败: %v", err)
+	}
+	if got, _ := repo.LoadAIConfig(); got == nil || !got.RunCommandEnabled {
+		t.Fatalf("开启态应读回 true: %+v", got)
+	}
+}

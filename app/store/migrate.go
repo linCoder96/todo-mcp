@@ -215,8 +215,14 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 //     其余源恒空串。明文存储，与 api_key 同一安全水位（DPAPI 加密同为
 //     后续项）。
 
+// v16（2026-12-14，可执行命令）：ai_config 增加 run_command_enabled 列。
+//   - 1 = 给 GUI 内置 AI 助手叠加 run_command 工具（执行本机命令，Windows
+//     cmd），0 = 不暴露。用户 2026-12-14 拍板不做白名单/确认弹窗（工程底线
+//     仍保留：超时杀死、输出截断），开关是整体逃生口。默认 1（用户点名要
+//     该能力）。GUI 专属能力，MCP 的 24 工具口径不变。
+
 // 当前最新 schema 版本。
-const latestVersion = 15
+const latestVersion = 16
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -251,6 +257,7 @@ var migrationSteps = []migrationStep{
 	{version: 13, alter: &alterStep{"ai_messages", "duration_ms", "INTEGER"}},
 	{version: 14, alter: &alterStep{"ai_config", "search_provider", "TEXT NOT NULL DEFAULT ''"}},
 	{version: 15, alter: &alterStep{"ai_config", "search_api_key", "TEXT NOT NULL DEFAULT ''"}},
+	{version: 16, alter: &alterStep{"ai_config", "run_command_enabled", "INTEGER NOT NULL DEFAULT 1"}},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

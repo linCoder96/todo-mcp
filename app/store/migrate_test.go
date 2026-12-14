@@ -261,3 +261,36 @@ func TestMigrateV14V15SearchColumns(t *testing.T) {
 		t.Fatalf("search_provider 列应可写: %v", err)
 	}
 }
+
+// TestMigrateV16RunCommandColumn：v16 给 ai_config 加 run_command_enabled
+// （可执行命令，2026-12-14）。默认值 1=开——存量配置直接获得该能力（用户
+// 点名要），开关关闭是主动选择而非静默缺失。
+func TestMigrateV16RunCommandColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "todo.db")
+	buildDBAt(t, path, 15) // 搭一个 v15 库并写入存量配置行
+	old := rawOpen(t, path)
+	if _, err := old.Exec(`INSERT INTO ai_config (id, protocol, model, updated_at)
+		VALUES (1, 'openai', 'deepseek-chat', 1765000000000)`); err != nil {
+		t.Fatalf("搭存量配置失败: %v", err)
+	}
+	_ = old.Close()
+
+	db, err := OpenAt(path)
+	if err != nil {
+		t.Fatalf("打开应完成迁移: %v", err)
+	}
+	defer db.Close()
+	if got := userVersion(t, db); got != latestVersion {
+		t.Fatalf("应升到 v%d，得到 v%d", latestVersion, got)
+	}
+	var runCmd int
+	if err := db.QueryRow(`SELECT run_command_enabled FROM ai_config WHERE id = 1`).Scan(&runCmd); err != nil {
+		t.Fatalf("读 run_command_enabled 失败（列缺失?）: %v", err)
+	}
+	if runCmd != 1 {
+		t.Fatalf("存量配置应默认开启（1）: %d", runCmd)
+	}
+	if _, err := db.Exec(`UPDATE ai_config SET run_command_enabled = 0 WHERE id = 1`); err != nil {
+		t.Fatalf("列应可写: %v", err)
+	}
+}

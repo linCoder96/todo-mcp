@@ -2,9 +2,11 @@
 package guiweb
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -127,5 +129,120 @@ func TestAIEngineSkillsInjected(t *testing.T) {
 	}
 	if strings.Contains(sys, "不该注入的内容") {
 		t.Fatalf("禁用技能不应注入: %q", sys)
+	}
+}
+
+// TestAIAgentRunCommand 端到端：开关开启 → run_command 进工具清单 → 模型
+// 调用（echo 中文验证 GBK 解码归一）→ 结果文本化回喂（命令本体+退出码+输出）。
+// 命令不碰任务库，不广播 tasks:changed。
+func TestAIAgentRunCommand(t *testing.T) {
+	var bodies []map[string]any
+	srv := scriptedOpenAI(t, []func(body map[string]any) []string{
+		func(body map[string]any) []string { // 第 1 轮：模型要执行命令
+			bodies = append(bodies, body)
+			return []string{toolCallChunk("call_1", "run_command", `{"command":"echo 引擎命令探针"}`)}
+		},
+		func(body map[string]any) []string { // 第 2 轮：拿到输出总结
+			bodies = append(bodies, body)
+			return []string{textChunk("命令跑完了")}
+		},
+	})
+	defer srv.Close()
+
+	svc, repo := newTestService(t)
+	var mu sync.Mutex
+	notifyCount := 0
+	svc.notify = func() { mu.Lock(); notifyCount++; mu.Unlock() }
+	_, done, failed := aiCaptureEvents(t)
+
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
+		RunCommandEnabled: true,
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	if _, err := svc.AISend(sess.ID, "跑个命令试试"); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+	select {
+	case payload := <-done:
+		if payload["cancelled"] == true {
+			t.Fatalf("不应被取消: %+v", payload)
+		}
+	case p := <-failed:
+		t.Fatalf("生成报错: %+v", p)
+	case <-time.After(15 * time.Second):
+		t.Fatalf("等待 ai:done 超时")
+	}
+
+	toolsJSON, _ := json.Marshal(bodies[0]["tools"])
+	if !strings.Contains(string(toolsJSON), `"run_command"`) {
+		t.Fatalf("第 1 轮请求应声明 run_command 工具: %s", toolsJSON)
+	}
+	sysMsg := bodies[0]["messages"].([]any)[0].(map[string]any)
+	if !strings.Contains(sysMsg["content"].(string), "执行本机命令") {
+		t.Fatalf("system 应含命令使用说明: %+v", sysMsg)
+	}
+
+	msgs, err := repo.ListMessages(sess.ID)
+	if err != nil || len(msgs) != 4 {
+		t.Fatalf("应有 4 条消息: %v %+v", err, msgs)
+	}
+	if msgs[2].Role != store.AIRoleTool || msgs[2].ToolName != "run_command" || msgs[2].ToolCallID != "call_1" {
+		t.Fatalf("tool 消息关联不对: %+v", msgs[2])
+	}
+	for _, want := range []string{"命令: echo 引擎命令探针", "退出码 0", "引擎命令探针"} {
+		if !strings.Contains(msgs[2].Content, want) {
+			t.Fatalf("命令回喂缺 %q: %s", want, msgs[2].Content)
+		}
+	}
+	if msgs[2].DurationMs == nil {
+		t.Fatalf("tool 消息应带执行耗时: %+v", msgs[2])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if notifyCount != 0 {
+		t.Fatalf("run_command 不应广播 tasks:changed: %d", notifyCount)
+	}
+}
+
+// TestAIRunCommandDisabled 开关关闭时：工具不进清单，硬调按未知工具失败回喂。
+func TestAIRunCommandDisabled(t *testing.T) {
+	srv := scriptedOpenAI(t, []func(map[string]any) []string{
+		func(map[string]any) []string {
+			return []string{toolCallChunk("call_1", "run_command", `{"command":"echo x"}`)}
+		},
+		func(map[string]any) []string {
+			return []string{textChunk("命令能力未开启")}
+		},
+	})
+	defer srv.Close()
+
+	svc, repo := newTestService(t)
+	_, done, failed := aiCaptureEvents(t)
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
+		RunCommandEnabled: false,
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	if _, err := svc.AISend(sess.ID, "跑个命令"); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+	select {
+	case <-done:
+	case p := <-failed:
+		t.Fatalf("生成报错: %+v", p)
+	case <-time.After(15 * time.Second):
+		t.Fatalf("等待 ai:done 超时")
+	}
+	msgs, err := repo.ListMessages(sess.ID)
+	if err != nil || len(msgs) != 4 {
+		t.Fatalf("应有 4 条消息: %v %+v", err, msgs)
+	}
+	if msgs[2].ToolName != "run_command" || !strings.Contains(msgs[2].Content, "未知工具") {
+		t.Fatalf("关闭时硬调应按未知工具回喂: %+v content=%s", msgs[2], msgs[2].Content)
 	}
 }

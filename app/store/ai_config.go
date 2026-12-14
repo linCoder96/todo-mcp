@@ -32,15 +32,16 @@ const (
 // AIConfig 是模型接入配置。允许部分字段为空（设置页可分步保存）；是否
 // 「配置完整可用」由调用方判断（Protocol/Model/APIKey 齐备，见 Ready）。
 type AIConfig struct {
-	Protocol       string
-	BaseURL        string // 空 = 用协议默认端点
-	APIKey         string
-	Model          string
-	Persona        string // 个性化 agent 人设（空 = 用内置默认）
-	ParamsJSON     string // 预留扩展参数（temperature 等），恒为合法 JSON（空补 {}）
-	SearchProvider string // 联网搜索源（空 = 不启用；AISearch* 之一）
-	SearchAPIKey   string // 搜索源 API key（bing 免 key，恒空；tavily 必填）
-	UpdatedAt      int64  // 由 store 写入（UnixMilli），调用方无需设置
+	Protocol          string
+	BaseURL           string // 空 = 用协议默认端点
+	APIKey            string
+	Model             string
+	Persona           string // 个性化 agent 人设（空 = 用内置默认）
+	ParamsJSON        string // 预留扩展参数（temperature 等），恒为合法 JSON（空补 {}）
+	SearchProvider    string // 联网搜索源（空 = 不启用；AISearch* 之一）
+	SearchAPIKey      string // 搜索源 API key（bing 免 key，恒空；tavily 必填）
+	RunCommandEnabled bool   // 是否给助手叠加 run_command 工具（v16 默认开）
+	UpdatedAt         int64  // 由 store 写入（UnixMilli），调用方无需设置
 }
 
 // Ready 报告配置是否齐备到可以发起请求。OpenAI 兼容端点允许空 key
@@ -61,17 +62,19 @@ const aiConfigID = 1 // 单行表固定主键
 // （哪怕字段不全——设置页要能回显半成品继续编辑），其余库错误原样上抛。
 func (r *TaskRepo) LoadAIConfig() (*AIConfig, error) {
 	var c AIConfig
+	var runCmd int
 	err := r.db.QueryRow(
-		`SELECT protocol, base_url, api_key, model, persona, params_json, search_provider, search_api_key, updated_at
+		`SELECT protocol, base_url, api_key, model, persona, params_json, search_provider, search_api_key, run_command_enabled, updated_at
 		 FROM ai_config WHERE id = ?`, aiConfigID,
 	).Scan(&c.Protocol, &c.BaseURL, &c.APIKey, &c.Model, &c.Persona, &c.ParamsJSON,
-		&c.SearchProvider, &c.SearchAPIKey, &c.UpdatedAt)
+		&c.SearchProvider, &c.SearchAPIKey, &runCmd, &c.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("读取 AI 配置失败: %w", err)
 	}
+	c.RunCommandEnabled = runCmd != 0
 	if strings.TrimSpace(c.Protocol) == "" {
 		return nil, nil
 	}
@@ -127,16 +130,21 @@ func (r *TaskRepo) SaveAIConfig(c *AIConfig) error {
 	}
 
 	c.UpdatedAt = time.Now().UnixMilli()
+	runCmd := 0
+	if c.RunCommandEnabled {
+		runCmd = 1
+	}
 	_, err := r.db.ExecContext(context.Background(),
-		`INSERT INTO ai_config (id, protocol, base_url, api_key, model, persona, params_json, search_provider, search_api_key, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO ai_config (id, protocol, base_url, api_key, model, persona, params_json, search_provider, search_api_key, run_command_enabled, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   protocol = excluded.protocol, base_url = excluded.base_url, api_key = excluded.api_key,
 		   model = excluded.model, persona = excluded.persona, params_json = excluded.params_json,
 		   search_provider = excluded.search_provider, search_api_key = excluded.search_api_key,
+		   run_command_enabled = excluded.run_command_enabled,
 		   updated_at = excluded.updated_at`,
 		aiConfigID, c.Protocol, c.BaseURL, c.APIKey, c.Model, c.Persona, c.ParamsJSON,
-		c.SearchProvider, c.SearchAPIKey, c.UpdatedAt)
+		c.SearchProvider, c.SearchAPIKey, runCmd, c.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("保存 AI 配置失败: %w", err)
 	}

@@ -239,7 +239,12 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 	if searcher != nil {
 		tools = append(tools, ai.Tool{Name: ai.SearchToolName, Description: ai.SearchToolDesc, InputSchema: json.RawMessage(ai.SearchToolSchema)})
 	}
-	system := aiSystemPrompt(cfg) + aiToolDirective + aiSearchSystemPart(searcher) + aiSkillsSystemPart(skillsDir)
+	// 本机命令（2026-12-14，用户拍板不做白名单）：开关开启即叠加 run_command
+	// （GUI 专属，不进 MCP 口径；工程底线=超时杀死+输出截断，见 app/ai/command.go）。
+	if cfg.RunCommandEnabled {
+		tools = append(tools, ai.Tool{Name: ai.CommandToolName, Description: ai.CommandToolDesc, InputSchema: json.RawMessage(ai.CommandToolSchema)})
+	}
+	system := aiSystemPrompt(cfg) + aiToolDirective + aiSearchSystemPart(searcher) + aiCommandSystemPart(cfg) + aiSkillsSystemPart(skillsDir)
 	if snap := aiContextSnapshot(repo); snap != "" {
 		system += "\n\n" + snap
 	}
@@ -287,7 +292,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 		// 逐个执行工具调用：结果作为 tool 消息落库并回喂（失败也回喂，
 		// 模型可自行修正参数重试，不中断回合）。工具耗时记在 tool 消息上。
 		for _, call := range msg.ToolCalls {
-			resultText, elapsedMs, _ := aiInvokeTool(ctx, toolDefs, call, sessionID, afterTool, searcher)
+			resultText, elapsedMs, _ := aiInvokeTool(ctx, toolDefs, call, sessionID, afterTool, searcher, cfg.RunCommandEnabled)
 			if _, err := repo.AppendMessage(sessionID, store.AIMessageInput{
 				Role: store.AIRoleTool, Content: resultText,
 				ToolCallID: call.ID, ToolName: call.Name,
@@ -326,9 +331,9 @@ func aiGenerateFail(ctx context.Context, sessionID string, err error) {
 // 截断 → ai:tool end 事件 → 广播 tasks:changed（模型改了任务，列表要联动）。
 // 返回（回喂文本, 执行毫秒, 是否成功）。参数错误与业务失败都以失败文本回喂，
 // 模型可据此修正重试——不中断回合。耗时同时落库到 tool 消息（DurationMs）。
-// web_search（searcher 非 nil 时）走搜索后端而非任务工具：只读外部信息、
-// 不碰任务库，不广播 tasks:changed。
-func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, sessionID string, afterTool func(), searcher ai.SearchProvider) (string, int64, bool) {
+// web_search / run_command 是 GUI 专属叠加工具：走各自后端而非任务工具，
+// 只读外部信息/执行命令、不碰任务库，不广播 tasks:changed。
+func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, sessionID string, afterTool func(), searcher ai.SearchProvider, runCommand bool) (string, int64, bool) {
 	start := time.Now()
 	aiEmit("ai:tool", map[string]any{
 		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
@@ -336,9 +341,12 @@ func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, se
 	})
 	var text string
 	ok := false
-	if call.Name == ai.SearchToolName && searcher != nil {
+	switch {
+	case call.Name == ai.SearchToolName && searcher != nil:
 		text, ok = aiRunSearch(ctx, searcher, call)
-	} else {
+	case call.Name == ai.CommandToolName && runCommand:
+		text, ok = aiRunCommandTool(ctx, call)
+	default:
 		out, err := mcp.InvokeTool(ctx, defs, call.Name, json.RawMessage(call.Arguments))
 		ok = err == nil
 		if err != nil {
@@ -353,7 +361,7 @@ func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, se
 		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
 		"phase": "end", "ok": ok, "result": truncateToolResult(text, 300), "elapsedMs": elapsed,
 	})
-	if call.Name != ai.SearchToolName && afterTool != nil {
+	if call.Name != ai.SearchToolName && call.Name != ai.CommandToolName && afterTool != nil {
 		afterTool() // 与 TaskService 写路径同源：前端列表按 tasks:changed 刷新
 	}
 	return text, elapsed, ok
@@ -377,6 +385,42 @@ func aiSearchSystemPart(searcher ai.SearchProvider) string {
 		return ""
 	}
 	return ai.SearchDirective
+}
+
+// aiCommandSystemPart 命令工具开启时给 system 追加使用说明。
+func aiCommandSystemPart(cfg *store.AIConfig) string {
+	if cfg == nil || !cfg.RunCommandEnabled {
+		return ""
+	}
+	return ai.CommandDirective
+}
+
+// aiRunCommandTool 执行一次 run_command：解析参数 → 跑命令 → 结果文本化
+// 回喂。命令本体写进回喂文本（tool 卡片展开可见、落库可追溯）；超时与
+// 非零退出码都按正常结果回喂（模型要看输出自行诊断），只有启动失败才按
+// 「工具执行失败」回喂。
+func aiRunCommandTool(ctx context.Context, call ai.ToolCall) (string, bool) {
+	var args struct {
+		Command   string `json:"command"`
+		TimeoutMs int    `json:"timeout_ms"`
+	}
+	if err := json.Unmarshal([]byte(call.Arguments), &args); err != nil || strings.TrimSpace(args.Command) == "" {
+		return "工具执行失败: run_command 需要字符串参数 command（命令行），timeout_ms 可选（1000-300000）", false
+	}
+	res, err := ai.RunCommand(ctx, args.Command, ai.ClampCommandTimeout(args.TimeoutMs))
+	if err != nil {
+		return fmt.Sprintf("工具执行失败: %v", err), false
+	}
+	status := fmt.Sprintf("退出码 %d", res.ExitCode)
+	if res.Timeout {
+		status = "超时强制终止"
+	}
+	output := res.Output
+	if strings.TrimSpace(output) == "" {
+		output = "（空）"
+	}
+	out := fmt.Sprintf("命令: %s\n%s\n输出:\n%s", args.Command, status, output)
+	return truncateToolResult(out, aiToolResultMax), true
 }
 
 // aiSkillsSystemPart 读技能目录拼 system 片段（每回合现读，改文件立即生效）；
