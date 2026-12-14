@@ -105,13 +105,20 @@ onBeforeUnmount(() => {
     document.removeEventListener("paste", onPaste);
 });
 
-const footerText = computed(() => {
-    const parts: string[] = [];
-    const overdue = flatTasks().filter((t) => t.DueAt !== null && t.Status !== 2 && t.DueAt < Date.now()).length;
-    if (overdue > 0) parts.push(`${overdue} 项已逾期`);
-    if (state.conds.length > 0) parts.push(`已按 ${state.conds.length} 个条件筛选`);
-    if (state.search.trim() !== "") parts.push(`搜索 "${state.search.trim()}"`);
-    return parts.length > 0 ? `共 ${result.value.Total} 条任务，${parts.join("，")}` : `共 ${result.value.Total} 条任务`;
+// 底部状态条数据：当前视图（筛选后 flatTasks 同一口径）的状态构成 + 右侧上下文。
+// 三态用色与表格三态按钮一致（faint=待开始 / primary=进行中 / ok=已完成），逾期用 danger。
+const footerStats = computed(() => {
+    const tasks = flatTasks();
+    const now = Date.now();
+    return {
+        total: result.value.Total,
+        pending: tasks.filter((t) => t.Status === 0).length,
+        active: tasks.filter((t) => t.Status === 1).length,
+        done: tasks.filter((t) => t.Status === 2).length,
+        overdue: tasks.filter((t) => t.DueAt !== null && t.Status !== 2 && t.DueAt < now).length,
+        conds: state.conds.length,
+        search: state.search.trim(),
+    };
 });
 </script>
 
@@ -166,8 +173,20 @@ const footerText = computed(() => {
         <QuickAdd />
         <TaskTable class="table-area" />
         <footer class="statusbar">
-            <span v-if="loading">加载中…</span>
-            <span v-else>{{ footerText }}</span>
+            <span v-if="loading" class="sb-loading">加载中…</span>
+            <template v-else>
+                <div class="sb-left">
+                    <span class="sb-total">共 {{ footerStats.total }} 条</span>
+                    <span v-if="footerStats.pending > 0" class="sb-stat"><i class="dot d-pending" aria-hidden="true"></i>待开始 {{ footerStats.pending }}</span>
+                    <span v-if="footerStats.active > 0" class="sb-stat"><i class="dot d-active" aria-hidden="true"></i>进行中 {{ footerStats.active }}</span>
+                    <span v-if="footerStats.done > 0" class="sb-stat"><i class="dot d-done" aria-hidden="true"></i>已完成 {{ footerStats.done }}</span>
+                    <span v-if="footerStats.overdue > 0" class="sb-stat sb-overdue"><i class="dot" aria-hidden="true"></i>{{ footerStats.overdue }} 逾期</span>
+                </div>
+                <div class="sb-right">
+                    <span v-if="footerStats.conds > 0" class="sb-chip">已按 {{ footerStats.conds }} 个条件筛选</span>
+                    <span v-if="footerStats.search" class="sb-chip">搜索 “{{ footerStats.search }}”</span>
+                </div>
+            </template>
         </footer>
         <BatchBar />
         </div>
@@ -357,6 +376,34 @@ body {
 }
 .nav-btn.ai-btn.active::before { display: none; }
 .main-panel { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+/* 底部状态条：当前视图（筛选后）的任务构成 + 右侧上下文 chips。
+   玻璃细条与顶栏页签同语言；三态用色对齐表格三态按钮。 */
+.statusbar {
+    flex-shrink: 0;
+    display: flex; align-items: center; gap: 8px;
+    min-height: 32px; padding: 4px 16px;
+    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--card) 82%, transparent);
+    backdrop-filter: var(--blur);
+    font-size: 11.5px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.sb-left { display: flex; align-items: center; gap: 14px; min-width: 0; flex-wrap: wrap; }
+.sb-total { color: var(--text); font-weight: 600; }
+.sb-stat { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.dot.d-pending { background: var(--faint); }
+.dot.d-active { background: var(--primary); }
+.dot.d-done { background: var(--ok); }
+.sb-overdue { color: var(--danger); font-weight: 500; }
+.sb-overdue .dot { background: var(--danger); }
+.sb-right { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sb-chip {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px;
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 1px 9px; background: var(--hover);
+}
 button {
     font: inherit;
     color: var(--text);

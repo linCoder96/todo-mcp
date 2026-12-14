@@ -2,6 +2,8 @@
 // AI 聊天面板：抽屉（drawer）/ 左右分栏（split）/ 全屏（fullscreen）三形态。
 // 仅全屏把会话管理放到左侧列表栏（空间充裕）；抽屉与左右分栏宽度有限，
 // 都在顶部下拉管理会话。消息展示发送时间，助手与工具消息另标生成/执行耗时。
+// 视觉口径：沿用 App 的靛蓝玻璃 token；助手回复不带气泡盒（正文直出），
+// 工具活动收敛为状态点 chip；图标统一 20 viewBox 线性 SVG（禁字形/emoji）。
 import { computed, nextTick, ref, watch } from "vue";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -27,6 +29,20 @@ function renderMD(text: string): string {
     const html = marked.parse(text, { async: false }) as string;
     return DOMPurify.sanitize(html);
 }
+
+// 线性图标公共属性（stroke 继承 currentColor）；填色图形单独在 path 上覆盖。
+const svgAttrs = {
+    viewBox: "0 0 20 20", fill: "none", stroke: "currentColor",
+    "stroke-width": "1.5", "stroke-linecap": "round", "stroke-linejoin": "round",
+    "aria-hidden": true,
+} as const;
+
+// 空会话引导：点击即发送。措辞用任务板真实口径（查询/统计），不发明功能。
+const suggestions = [
+    "今天有什么到期任务？",
+    "未完成的任务有哪些",
+    "统计一下各状态的任务数",
+] as const;
 
 const view = computed(() => chatViewMessages());
 const currentSession = computed(() => chatSessions.value.find((s) => s.ID === chatSessionId.value) ?? null);
@@ -84,15 +100,15 @@ watch(
 
 const draft = ref("");
 const footerEl = ref<HTMLTextAreaElement | null>(null);
+async function sendText(text: string): Promise<boolean> {
+    if (!text.trim() || isStreamingHere() || chatSending.value) return false;
+    const ok = await send(text);
+    if (ok) void nextTick(() => autoGrow());
+    return ok;
+}
 async function doSend(e?: KeyboardEvent) {
     if (e?.isComposing) return; // 中文输入法选词回车不发送
-    const text = draft.value;
-    if (!text.trim() || isStreamingHere() || chatSending.value) return;
-    if (await send(text)) {
-        draft.value = "";
-        // 发送后把高度收敛回默认（auto-grow 由 onInput 负责）
-        void nextTick(() => autoGrow());
-    }
+    if (await sendText(draft.value)) draft.value = "";
 }
 
 // 输入框随内容增高（上限 6 行），避免固定两行浪费空间。
@@ -135,6 +151,11 @@ function onSessionChange(e: Event) {
     <div v-if="chatOpen" class="chat-panel" :class="`layout-${chatLayout}`">
         <header class="chat-header">
             <div class="chat-title-row">
+                <div class="chat-mark" aria-hidden="true">
+                    <svg v-bind="svgAttrs" :width="13" :height="13">
+                        <path d="M10 2.8c.7 4 2.7 6 6.7 6.7-4 .7-6 2.7-6.7 6.7-.7-4-2.7-6-6.7-6.7 4-.7 6-2.7 6.7-6.7Z" fill="currentColor" stroke="none" />
+                    </svg>
+                </div>
                 <h2>AI 助手</h2>
                 <!-- 布局切换：抽屉 / 左右分栏 / 全屏 -->
                 <div class="chat-layout-switch" role="group" aria-label="面板布局">
@@ -144,23 +165,39 @@ function onSessionChange(e: Event) {
                         title="右侧抽屉"
                         aria-label="右侧抽屉"
                         @click="setChatLayout('drawer')"
-                    >▭</button>
+                    >
+                        <svg v-bind="svgAttrs" :width="15" :height="15">
+                            <rect x="2.75" y="4.25" width="14.5" height="11.5" rx="2" />
+                            <path d="M12.5 4.25v11.5" />
+                        </svg>
+                    </button>
                     <button
                         class="layout-btn"
                         :class="{ on: chatLayout === 'split' }"
                         title="左右分栏"
                         aria-label="左右分栏"
                         @click="setChatLayout('split')"
-                    >◫</button>
+                    >
+                        <svg v-bind="svgAttrs" :width="15" :height="15">
+                            <rect x="2.75" y="4.25" width="14.5" height="11.5" rx="2" />
+                            <path d="M10 4.25v11.5" />
+                        </svg>
+                    </button>
                     <button
                         class="layout-btn"
                         :class="{ on: chatLayout === 'fullscreen' }"
                         title="全屏"
                         aria-label="全屏"
                         @click="setChatLayout('fullscreen')"
-                    >⛶</button>
+                    >
+                        <svg v-bind="svgAttrs" :width="15" :height="15">
+                            <path d="M7.5 4H5a1 1 0 0 0-1 1v2.5M12.5 4H15a1 1 0 0 1 1 1v2.5M7.5 16H5a1 1 0 0 1-1-1v-2.5M12.5 16H15a1 1 0 0 0 1-1v-2.5" />
+                        </svg>
+                    </button>
                 </div>
-                <button class="icon-btn" title="关闭" aria-label="关闭" @click="closeChat">✕</button>
+                <button class="icon-btn" title="关闭" aria-label="关闭" @click="closeChat">
+                    <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M6 6l8 8M14 6l-8 8" /></svg>
+                </button>
             </div>
             <!-- 抽屉与分栏（宽度有限）：顶部下拉选会话；全屏用左侧列表栏，此行为空 -->
             <div v-if="!fullscreen" class="chat-session-row">
@@ -178,9 +215,17 @@ function onSessionChange(e: Event) {
                     <select class="session-select" :value="chatSessionId" @change="onSessionChange">
                         <option v-for="s in chatSessions" :key="s.ID" :value="s.ID">{{ s.Title }}</option>
                     </select>
-                    <button class="icon-btn" title="新建会话" aria-label="新建会话" @click="newSession">＋</button>
-                    <button class="icon-btn" title="重命名" aria-label="重命名" :disabled="!currentSession" @click="startRename">✎</button>
-                    <button class="icon-btn danger-text" title="删除会话" aria-label="删除会话" :disabled="!currentSession" @click="removeSession">🗑</button>
+                    <button class="icon-btn" title="新建会话" aria-label="新建会话" @click="newSession">
+                        <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M10 5v10M5 10h10" /></svg>
+                    </button>
+                    <button class="icon-btn" title="重命名" aria-label="重命名" :disabled="!currentSession" @click="startRename">
+                        <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M4.5 15.5l.8-3 7.2-7.2a1.6 1.6 0 0 1 2.2 2.2L7.5 14.7l-3 .8Z" /></svg>
+                    </button>
+                    <button class="icon-btn danger-text" title="删除会话" aria-label="删除会话" :disabled="!currentSession" @click="removeSession">
+                        <svg v-bind="svgAttrs" :width="15" :height="15">
+                            <path d="M4 6h12M8.5 6V4.5h3V6M6 6l.7 10h6.6L14 6M9 9.5v4M11 9.5v4" />
+                        </svg>
+                    </button>
                 </template>
             </div>
         </header>
@@ -190,7 +235,9 @@ function onSessionChange(e: Event) {
             <aside v-if="fullscreen" class="chat-rail">
                 <div class="rail-head">
                     <span class="rail-label">会话</span>
-                    <button class="icon-btn" title="新建会话" aria-label="新建会话" @click="newSession">＋</button>
+                    <button class="icon-btn" title="新建会话" aria-label="新建会话" @click="newSession">
+                        <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M10 5v10M5 10h10" /></svg>
+                    </button>
                 </div>
                 <div class="rail-list">
                     <button
@@ -217,8 +264,14 @@ function onSessionChange(e: Event) {
                         />
                     </template>
                     <template v-else>
-                        <button class="rail-action" :disabled="!currentSession" @click="startRename">✎ 重命名</button>
-                        <button class="rail-action danger-text" :disabled="!currentSession" @click="removeSession">🗑 删除</button>
+                        <button class="rail-action" :disabled="!currentSession" @click="startRename">
+                            <svg v-bind="svgAttrs" :width="13" :height="13"><path d="M4.5 15.5l.8-3 7.2-7.2a1.6 1.6 0 0 1 2.2 2.2L7.5 14.7l-3 .8Z" /></svg>
+                            重命名
+                        </button>
+                        <button class="rail-action danger-text" :disabled="!currentSession" @click="removeSession">
+                            <svg v-bind="svgAttrs" :width="13" :height="13"><path d="M4 6h12M8.5 6V4.5h3V6M6 6l.7 10h6.6L14 6M9 9.5v4M11 9.5v4" /></svg>
+                            删除
+                        </button>
                     </template>
                 </div>
             </aside>
@@ -228,27 +281,41 @@ function onSessionChange(e: Event) {
                     <p v-if="chatReady === false" class="chat-banner">
                         尚未配置 AI 模型：请到「设置 → AI 模型」填好协议与密钥后再对话。
                     </p>
-                    <p v-if="view.length === 0 && !chatLoading" class="chat-empty">
-                        问点什么，比如「今天有什么到期任务？」
-                    </p>
+                    <!-- 空态 hero：身份标记 + 一句能力说明 + 建议问法（点击即发） -->
+                    <div v-if="view.length === 0 && !chatLoading && chatReady !== false" class="chat-empty">
+                        <div class="chat-mark hero" aria-hidden="true">
+                            <svg v-bind="svgAttrs" :width="22" :height="22">
+                                <path d="M10 2.8c.7 4 2.7 6 6.7 6.7-4 .7-6 2.7-6.7 6.7-.7-4-2.7-6-6.7-6.7 4-.7 6-2.7 6.7-6.7Z" fill="currentColor" stroke="none" />
+                            </svg>
+                        </div>
+                        <p class="empty-title">AI 助手</p>
+                        <p class="empty-sub">我可以查任务、改状态、新建任务</p>
+                        <div class="empty-chips">
+                            <button v-for="s in suggestions" :key="s" class="chip" @click="sendText(s)">{{ s }}</button>
+                        </div>
+                    </div>
                     <div v-for="m in view" :key="m.ID" class="msg" :class="m.Role">
                         <template v-if="m.Role === 'user'">
                             <div class="bubble user-bubble">{{ m.Content }}</div>
                         </template>
                         <template v-else-if="m.Role === 'assistant'">
-                            <div class="bubble assistant-bubble" :class="{ streaming: m.ID === STREAMING_ID }">
+                            <div class="assistant-body" :class="{ streaming: m.ID === STREAMING_ID }">
                                 <div v-if="toolCallNames(m.ToolCallsJSON).length" class="tool-announce">
-                                    ⚙ 调用 {{ toolCallNames(m.ToolCallsJSON).join("、") }}
+                                    调用 {{ toolCallNames(m.ToolCallsJSON).join("、") }}
                                 </div>
                                 <div v-if="m.Reasoning" class="reasoning">{{ m.Reasoning }}</div>
                                 <div v-if="m.Content" class="md" v-html="renderMD(m.Content)"></div>
-                                <span v-if="m.ID === STREAMING_ID" class="cursor">▌</span>
+                                <span v-if="m.ID === STREAMING_ID && !m.Content" class="cursor" aria-hidden="true"></span>
                             </div>
                         </template>
                         <div v-else class="tool-block">
                             <button class="tool-card" :class="{ failed: isToolFailed(m) }" @click="toggleTool(m.ToolCallID)">
-                                <span>⚙ {{ m.ToolName }} · {{ isToolFailed(m) ? "失败" : "完成" }}</span>
-                                <span class="chev">{{ expandedTools.has(m.ToolCallID ?? "") ? "▾" : "▸" }}</span>
+                                <span class="tool-dot" :class="isToolFailed(m) ? 'bad' : 'ok'" aria-hidden="true"></span>
+                                <span class="tool-name">{{ m.ToolName }}</span>
+                                <span class="tool-state">{{ isToolFailed(m) ? "失败" : "完成" }}</span>
+                                <svg v-bind="svgAttrs" class="chev" :class="{ open: expandedTools.has(m.ToolCallID ?? '') }" :width="12" :height="12">
+                                    <path d="M6.5 8.5l3.5 3.5 3.5-3.5" />
+                                </svg>
                             </button>
                             <pre v-if="m.ToolCallID && expandedTools.has(m.ToolCallID)" class="tool-detail">{{ m.Content }}</pre>
                         </div>
@@ -260,34 +327,47 @@ function onSessionChange(e: Event) {
                     <!-- 进行中的工具调用（ai:tool 事件；落库后转持久化卡片） -->
                     <div v-for="run in liveTools" :key="run.callId" class="msg assistant">
                         <div class="tool-card live" :class="{ failed: run.phase === 'end' && !run.ok }">
-                            <span>⚙ {{ run.name }} · {{ run.phase === "start" ? "执行中…" : run.ok ? "完成" : "失败" }}</span>
+                            <span class="tool-dot" :class="run.phase === 'start' ? 'run' : run.ok ? 'ok' : 'bad'" aria-hidden="true"></span>
+                            <span class="tool-name">{{ run.name }}</span>
+                            <span class="tool-state">{{ run.phase === "start" ? "执行中…" : run.ok ? "完成" : "失败" }}</span>
                             <span v-if="run.elapsedMs != null" class="tool-ms">{{ formatDuration(run.elapsedMs) }}</span>
                         </div>
                     </div>
-                    <p v-if="chatLoading && view.length === 0" class="chat-empty">加载中…</p>
+                    <p v-if="chatLoading && view.length === 0" class="chat-loading">加载中…</p>
                 </div>
 
                 <footer class="chat-footer">
-                    <textarea
-                        ref="footerEl"
-                        v-model="draft"
-                        rows="1"
-                        placeholder="问点什么…（回车发送，Shift+回车换行）"
-                        @input="autoGrow"
-                        @keydown.enter.exact.prevent="doSend($event)"
-                    />
-                    <button
-                        v-if="isStreamingHere()"
-                        class="primary small stop-btn"
-                        title="停止生成"
-                        @click="cancelChat"
-                    >停止</button>
-                    <button
-                        v-else
-                        class="primary small"
-                        :disabled="chatSending || chatStreaming || !draft.trim()"
-                        @click="doSend()"
-                    >发送</button>
+                    <div class="composer">
+                        <textarea
+                            ref="footerEl"
+                            v-model="draft"
+                            rows="1"
+                            placeholder="问点什么…（回车发送，Shift+回车换行）"
+                            @input="autoGrow"
+                            @keydown.enter.exact.prevent="doSend($event)"
+                        />
+                        <button
+                            v-if="isStreamingHere()"
+                            class="send-btn stop"
+                            title="停止生成"
+                            aria-label="停止生成"
+                            @click="cancelChat"
+                        >
+                            <svg v-bind="svgAttrs" :width="14" :height="14">
+                                <rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />
+                            </svg>
+                        </button>
+                        <button
+                            v-else
+                            class="send-btn"
+                            title="发送"
+                            aria-label="发送"
+                            :disabled="chatSending || chatStreaming || !draft.trim()"
+                            @click="doSend()"
+                        >
+                            <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M10 15.5V4.5M5.5 9L10 4.5 14.5 9" /></svg>
+                        </button>
+                    </div>
                 </footer>
             </div>
         </div>
@@ -307,21 +387,30 @@ function onSessionChange(e: Event) {
     position: fixed; right: 0; top: 0; bottom: 0;
     width: min(420px, 94vw); z-index: 125;
     border-left: 1px solid var(--border);
-    box-shadow: -8px 0 30px rgba(0,0,0,0.18);
+    box-shadow: -12px 0 36px rgba(8, 10, 24, 0.16);
+    animation: chat-drawer-in .18s ease-out;
 }
 .chat-panel.layout-split {
     position: static; flex: 0 0 min(460px, 46vw); height: 100%;
     border-left: 1px solid var(--border);
     box-shadow: none;
+    animation: chat-fade-in .18s ease-out;
 }
 .chat-panel.layout-fullscreen {
     position: fixed; inset: 0; z-index: 125;
     border: none; box-shadow: none;
+    animation: chat-fullscreen-in .18s ease-out;
+}
+@keyframes chat-drawer-in { from { opacity: 0; transform: translateX(14px); } }
+@keyframes chat-fade-in { from { opacity: 0; } }
+@keyframes chat-fullscreen-in { from { opacity: 0; transform: scale(0.988); } }
+@media (prefers-reduced-motion: reduce) {
+    .chat-panel { animation: none; }
 }
 
 /* ---------- 头部 ---------- */
 .chat-header {
-    padding: 10px 14px 10px 16px;
+    padding: 10px 14px 10px 14px;
     border-bottom: 1px solid var(--border);
     display: flex; flex-direction: column; gap: 8px;
     background: color-mix(in srgb, var(--card) 86%, transparent);
@@ -331,15 +420,23 @@ function onSessionChange(e: Event) {
 .chat-title-row h2 {
     font-size: 14px; margin: 0; font-weight: 650; letter-spacing: -0.01em;
 }
+/* 助手身份标记：靛蓝渐变圆角块 + 四角星（与侧栏头像同一渐变语言） */
+.chat-mark {
+    display: grid; place-items: center; flex-shrink: 0;
+    width: 22px; height: 22px; border-radius: 7px;
+    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+    color: #fff;
+}
 .chat-layout-switch {
     display: inline-flex; align-items: center; gap: 2px; margin-left: auto;
     padding: 2px; border-radius: 9px;
     background: var(--hover); border: 1px solid var(--border);
 }
 .layout-btn {
+    display: grid; place-items: center;
     border: none; background: none; cursor: pointer;
-    color: var(--faint); font-size: 13px; line-height: 1;
-    padding: 3px 7px; border-radius: 7px;
+    color: var(--faint); line-height: 1;
+    padding: 4px 7px; border-radius: 7px;
     transition: color .15s, background .15s;
 }
 .layout-btn:hover { color: var(--text); }
@@ -348,12 +445,13 @@ function onSessionChange(e: Event) {
     box-shadow: var(--shadow-sm);
 }
 .icon-btn {
-    flex-shrink: 0;
+    display: grid; place-items: center; flex-shrink: 0;
     border: none; background: none; cursor: pointer;
-    color: var(--muted); font-size: 13px; line-height: 1;
+    color: var(--muted); line-height: 1;
     padding: 4px 6px; border-radius: 7px;
     transition: color .15s, background .15s;
 }
+.icon-btn svg { display: block; }
 .icon-btn:hover:not(:disabled) { color: var(--text); background: var(--hover); }
 .icon-btn:disabled { opacity: .4; cursor: default; }
 
@@ -415,6 +513,7 @@ function onSessionChange(e: Event) {
     display: flex; flex-direction: column; gap: 2px;
 }
 .rail-action {
+    display: flex; align-items: center; gap: 7px;
     text-align: left; border: none; background: none; cursor: pointer;
     color: var(--muted); font-size: 12px; padding: 6px 10px; border-radius: 8px;
 }
@@ -422,34 +521,77 @@ function onSessionChange(e: Event) {
 .rail-action:disabled { opacity: .4; cursor: default; }
 
 /* ---------- 对话区 ---------- */
-.chat-body { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.chat-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
 .chat-banner {
     font-size: 12px; color: var(--primary); background: var(--primary-soft);
     border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
-    border-radius: 8px; padding: 8px 10px; margin: 0; line-height: 1.5;
+    border-radius: 10px; padding: 9px 12px; margin: 0; line-height: 1.5;
 }
-.chat-empty { color: var(--faint); font-size: 12.5px; text-align: center; margin: auto 0; }
+
+/* 空态 hero：面板的门面——标记、一句能力说明、建议问法 */
+.chat-empty {
+    margin: auto; padding: 24px;
+    display: flex; flex-direction: column; align-items: center;
+    text-align: center;
+}
+.chat-mark.hero {
+    width: 44px; height: 44px; border-radius: 13px;
+    box-shadow: 0 6px 20px color-mix(in srgb, var(--primary) 32%, transparent);
+    margin-bottom: 10px;
+}
+.empty-title { margin: 0; font-size: 14px; font-weight: 650; color: var(--text); }
+.empty-sub { margin: 5px 0 0; font-size: 12.5px; color: var(--muted); }
+.empty-chips {
+    display: flex; flex-wrap: wrap; justify-content: center;
+    gap: 8px; max-width: 320px; margin-top: 18px;
+}
+.chip {
+    border-radius: 999px; padding: 6px 14px;
+    font-size: 12.5px; color: var(--muted);
+    background: var(--card); border: 1px solid var(--border);
+    transition: color .15s, border-color .15s, background .15s;
+}
+.chip:hover {
+    color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 40%, transparent);
+    background: var(--primary-soft);
+}
+.chat-loading { color: var(--faint); font-size: 12.5px; text-align: center; margin: auto 0; }
 
 .msg { display: flex; flex-direction: column; max-width: 100%; }
 .msg.user { align-items: flex-end; }
 .msg.assistant { align-items: flex-start; }
 .bubble {
-    max-width: 92%; border-radius: 13px; padding: 9px 12px;
+    max-width: 92%; border-radius: 14px; padding: 9px 13px;
     font-size: 13px; line-height: 1.6;
 }
 .user-bubble {
-    background: var(--primary); color: var(--primary-text);
+    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+    color: var(--primary-text);
     white-space: pre-wrap; word-break: break-word;
     border-bottom-right-radius: 5px;
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 22%, transparent);
 }
-.assistant-bubble {
-    background: var(--hover); border: 1px solid var(--border);
-    border-bottom-left-radius: 5px; word-break: break-word;
+/* 助手不带气泡盒：正文直出，安静衬托工具 chip 与用户胶囊 */
+.assistant-body {
+    max-width: 92%; min-width: 0;
+    font-size: 13px; line-height: 1.65; word-break: break-word;
 }
-.assistant-bubble.streaming { border-color: color-mix(in srgb, var(--primary) 28%, var(--border)); }
-.cursor { display: inline-block; color: var(--primary); animation: blink 1s steps(2) infinite; }
+.assistant-body.streaming .md > :last-child::after {
+    content: ""; display: inline-block;
+    width: 3px; height: 13px; margin-left: 2px; vertical-align: -2px;
+    border-radius: 2px; background: var(--primary);
+    animation: blink 1s steps(2) infinite;
+}
+.cursor {
+    display: inline-block; width: 3px; height: 14px;
+    border-radius: 2px; background: var(--primary);
+    animation: blink 1s steps(2) infinite;
+}
 @keyframes blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .cursor, .assistant-body.streaming .md > :last-child::after { animation: none; }
+}
 
 /* 消息尾注：时间 + 耗时。安静的信息，不抢内容。 */
 .msg-meta {
@@ -474,20 +616,33 @@ function onSessionChange(e: Event) {
     padding-left: 8px; margin-bottom: 6px;
 }
 
-/* 工具调用卡片（M3）：收起的 pill，点开看结果原文；失败红色调 */
+/* 工具调用卡片：状态点 + 工具名的小 pill；点开看结果原文，失败红色调 */
 .tool-block { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 92%; }
 .tool-card {
-    display: inline-flex; align-items: center; gap: 8px;
+    display: inline-flex; align-items: center; gap: 7px;
     font-size: 11.5px; color: var(--muted);
     background: var(--hover); border: 1px solid var(--border);
-    border-radius: 999px; padding: 3px 10px;
+    border-radius: 999px; padding: 4px 10px 4px 8px;
     cursor: pointer; text-align: left;
+    transition: color .15s, border-color .15s;
 }
 .tool-card:hover { color: var(--text); border-color: color-mix(in srgb, var(--primary) 35%, transparent); }
 .tool-card.failed { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .tool-card.live { cursor: default; color: var(--primary); border-color: color-mix(in srgb, var(--primary) 35%, transparent); }
-.chev { font-size: 10px; }
-.tool-ms { font-variant-numeric: tabular-nums; font-size: 10.5px; }
+.tool-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--faint); }
+.tool-dot.bad { background: var(--danger); }
+.tool-dot.run { background: var(--primary); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .tool-dot.run { animation: none; } }
+.tool-name {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 11px;
+}
+.tool-state { color: inherit; }
+.tool-card.failed .tool-state { color: var(--danger); }
+.chev { transition: transform .15s ease; }
+.chev.open { transform: rotate(180deg); }
+.tool-ms { font-variant-numeric: tabular-nums; font-size: 10.5px; color: var(--faint); }
 .tool-detail {
     width: 100%; max-height: 220px; overflow: auto;
     margin: 0; padding: 8px 10px;
@@ -497,39 +652,85 @@ function onSessionChange(e: Event) {
     font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
     color: var(--muted);
 }
-.tool-announce { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.tool-announce { font-size: 11px; color: var(--faint); margin-bottom: 4px; }
 
 /* Markdown 内容排版（助手回复） */
 .md :first-child { margin-top: 0; }
 .md :last-child { margin-bottom: 0; }
 .md p { margin: 0.4em 0; }
+.md h1, .md h2, .md h3, .md h4 {
+    margin: 0.8em 0 0.3em; font-weight: 650; letter-spacing: -0.01em;
+    font-size: 1.05em;
+}
+.md h1 { font-size: 1.15em; }
 .md ul, .md ol { margin: 0.4em 0; padding-left: 1.4em; }
 .md li { margin: 0.15em 0; }
-.md code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; background: color-mix(in srgb, var(--card) 70%, transparent); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
-.md pre { background: color-mix(in srgb, var(--card) 70%, transparent); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow-x: auto; margin: 0.5em 0; }
+.md code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; background: color-mix(in srgb, var(--hover) 72%, transparent); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+.md pre { background: color-mix(in srgb, var(--hover) 72%, transparent); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow-x: auto; margin: 0.5em 0; }
 .md pre code { background: none; border: none; padding: 0; font-size: 11.5px; }
 .md a { color: var(--primary); }
-.md blockquote { margin: 0.5em 0; padding: 2px 10px; border-left: 3px solid var(--border); color: var(--muted); }
+.md blockquote { margin: 0.5em 0; padding: 2px 10px; border-left: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); color: var(--muted); }
 .md table { border-collapse: collapse; margin: 0.5em 0; font-size: 12px; }
 .md th, .md td { border: 1px solid var(--border); padding: 3px 8px; }
+.md th { background: var(--hover); font-weight: 600; }
+.md tbody tr:nth-child(2n) { background: color-mix(in srgb, var(--hover) 45%, transparent); }
+.md hr { border: none; border-top: 1px solid var(--border); margin: 0.6em 0; }
 
-/* ---------- 底部输入 ---------- */
+/* ---------- 底部输入：composer 卡片，聚焦起主色光环 ---------- */
 .chat-footer {
-    padding: 10px 14px; border-top: 1px solid var(--border);
-    display: flex; align-items: flex-end; gap: 8px;
+    padding: 10px 14px 12px; border-top: 1px solid var(--border);
     background: color-mix(in srgb, var(--card) 86%, transparent);
     backdrop-filter: var(--blur);
 }
-.chat-footer textarea {
-    flex: 1; min-width: 0; resize: none;
-    max-height: 132px; overflow-y: auto;
-    line-height: 1.5;
+.composer {
+    display: flex; align-items: flex-end; gap: 8px;
+    padding: 7px 7px 7px 12px;
+    background: var(--card);
+    border: 1px solid var(--border); border-radius: 14px;
+    transition: border-color .15s, box-shadow .15s;
 }
-.stop-btn { background: var(--danger); border-color: var(--danger); color: #fff; }
-.danger-text { color: var(--danger); }
+.composer:focus-within {
+    border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.composer textarea {
+    flex: 1; min-width: 0; resize: none;
+    border: none; background: none; outline: none;
+    color: var(--text); font: inherit;
+    line-height: 1.5; padding: 5px 0;
+    max-height: 132px; overflow-y: auto;
+}
+.composer textarea::placeholder { color: var(--faint); }
+.send-btn {
+    display: grid; place-items: center; flex-shrink: 0;
+    width: 32px; height: 32px; border-radius: 10px;
+    padding: 0;
+    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+    border: none; color: #fff; cursor: pointer;
+    transition: filter .15s, background .15s, opacity .15s;
+}
+.send-btn:hover:not(:disabled) { filter: brightness(1.08); }
+.send-btn:disabled {
+    background: var(--hover); color: var(--faint); cursor: default;
+}
+.send-btn.stop { background: var(--danger); }
+.chat-body::-webkit-scrollbar,
+.rail-list::-webkit-scrollbar,
+.tool-detail::-webkit-scrollbar,
+.reasoning::-webkit-scrollbar,
+.composer textarea::-webkit-scrollbar { width: 8px; height: 8px; }
+.chat-body::-webkit-scrollbar-thumb,
+.rail-list::-webkit-scrollbar-thumb,
+.tool-detail::-webkit-scrollbar-thumb,
+.reasoning::-webkit-scrollbar-thumb,
+.composer textarea::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--faint) 40%, transparent);
+    border-radius: 4px; border: 2px solid transparent; background-clip: content-box;
+}
 
-/* 平铺形态（分栏/全屏）空间更宽：气泡放宽、留白加大 */
-.layout-split .bubble, .layout-fullscreen .bubble { max-width: min(680px, 88%); }
+/* 平铺形态（分栏/全屏）空间更宽：正文放宽、留白加大 */
+.layout-split .bubble, .layout-split .assistant-body, .layout-split .tool-block,
+.layout-fullscreen .bubble, .layout-fullscreen .assistant-body, .layout-fullscreen .tool-block { max-width: min(680px, 88%); }
 .layout-fullscreen .chat-body { padding: 22px; gap: 16px; }
 .layout-fullscreen .chat-rail { flex-basis: 232px; }
 </style>

@@ -1,8 +1,11 @@
 <script setup lang="ts">
 // 日历三视图（日/周/月）：按 [开始, 到期] 闭区间上历 + 完成日额外上历。
-// 点日期格 → 日视图；点任务块 → 详情抽屉（编辑/动态/附件）。
+// 点日期格 → 日视图；点任务块/议程行 → 详情抽屉（编辑/动态/附件）。
+// 日视图是专门的议程版式（日期栏 + 分状态列表，不限条数）；月/周沿用格子。
 import { computed, onMounted, ref } from "vue";
 import type { Task } from "../format";
+import { dueFlags, PRIORITY_LABELS } from "../format";
+import { formatClock } from "../chat-logic";
 import { CalendarRange } from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import {
     CAL_VIEWS, CAL_VIEW_LABELS, WEEKDAYS, bucketTasks, monthTitle, rangeMs, rangeTitle,
@@ -40,7 +43,11 @@ async function load() {
 }
 
 const buckets = computed(() => bucketTasks(days.value, tasks.value));
-const title = computed(() => (view.value === "month" ? monthTitle(month.value) : rangeTitle(days.value)));
+const title = computed(() => {
+    if (view.value === "week") return rangeTitle(days.value);
+    // 月/日都以月为标题：日视图的具体日期由议程版式的日期栏承载，标题不重复念一遍。
+    return monthTitle(view.value === "month" ? month.value : day.value);
+});
 
 // 当天负荷：按未完成任务数分三档 → 闲/一般/忙碌（像素风图标 + 数量角标）。
 // 未完成 = 待开始(0) 或 进行中(1)，即 Status !== 2；阈值 0-2 闲 / 3-5 一般 / 6+ 忙碌。
@@ -54,6 +61,68 @@ const dayLoads = computed<DayLoad[]>(() =>
         return { level, label: LOAD_LABEL[level], count };
     }),
 );
+
+// ---------- 日视图议程 ----------
+
+// 三态字形与用色，对齐任务表的三态按钮（○ 待开始 / ◐ 进行中 / ✓ 已完成）。
+const ST_GLYPH = ["○", "◐", "✓"] as const;
+const ST_CLS = ["pending", "active", "done"] as const;
+
+const day = computed(() => days.value[0] ?? new Date());
+const dayTasks = computed(() => buckets.value[0] ?? []);
+
+// 行元信息：到期口径同 dueFlags——逾期红、今天靛蓝、未来灰、完成行显示完成时刻。
+function dueMeta(t: Task): { text: string; cls: "danger" | "primary" | "muted" | "faint" } {
+    if (t.Status === 2) return { text: t.CompletedAt ? formatClock(t.CompletedAt) : "", cls: "faint" };
+    if (t.DueAt == null) return { text: "无到期", cls: "faint" };
+    const { overdue, dueToday } = dueFlags(t);
+    if (overdue) return { text: `已逾期 · ${formatClock(t.DueAt)}`, cls: "danger" };
+    if (dueToday) return { text: `今天 · ${formatClock(t.DueAt)}`, cls: "primary" };
+    return { text: formatClock(t.DueAt), cls: "muted" };
+}
+
+interface AgendaRow {
+    task: Task;
+    glyph: string;
+    stCls: string;
+    metaText: string;
+    metaCls: string;
+}
+function rowsOf(status: number): AgendaRow[] {
+    return dayTasks.value
+        .filter((t) => t.Status === status)
+        .map((t) => {
+            const meta = dueMeta(t);
+            return {
+                task: t,
+                glyph: ST_GLYPH[t.Status] ?? "",
+                stCls: ST_CLS[t.Status] ?? "",
+                metaText: meta.text,
+                metaCls: meta.cls,
+            };
+        });
+}
+// 议程分组：进行中 → 待开始 → 已完成（空组不渲染）。
+const dayGroups = computed(() => ([
+    { key: "active", label: "进行中", rows: rowsOf(1) },
+    { key: "pending", label: "待开始", rows: rowsOf(0) },
+    { key: "done", label: "已完成", rows: rowsOf(2) },
+]));
+// 顶部状态构成（与底部状态条同一套点色语言）。
+const dayStats = computed(() => {
+    const list = dayTasks.value;
+    const now = Date.now();
+    return {
+        pending: list.filter((t) => t.Status === 0).length,
+        active: list.filter((t) => t.Status === 1).length,
+        done: list.filter((t) => t.Status === 2).length,
+        overdue: list.filter((t) => t.DueAt !== null && t.Status !== 2 && t.DueAt < now).length,
+    };
+});
+
+function priorityClass(priority: number): string {
+    return ["", "low", "mid", "high"][priority] ?? "";
+}
 
 function switchView(v: CalView) {
     view.value = v; // setter 写 state + 持久化偏好
@@ -114,6 +183,53 @@ onMounted(() => {
         </div>
 
         <div v-if="loading" class="loading">加载中…</div>
+
+        <!-- 日视图：日期栏 + 议程列表 -->
+        <div v-else-if="view === 'day'" class="day-agenda">
+            <aside class="agenda-rail" :class="{ 'is-today': isToday(day) }">
+                <span v-if="isToday(day)" class="rail-today">今天</span>
+                <div class="rail-date">{{ day.getDate() }}</div>
+                <div class="rail-wd">周{{ WEEKDAYS[(day.getDay() + 6) % 7] }}</div>
+                <div class="rail-month">{{ day.getMonth() + 1 }} 月</div>
+                <div class="rail-load" :title="`${dayLoads[0].label}：${dayLoads[0].count} 个未完成`">
+                    <span class="load-icon" :class="`load-${dayLoads[0].level}`" />
+                    <span class="rail-load-text">{{ dayLoads[0].label }} · {{ dayLoads[0].count }}</span>
+                </div>
+            </aside>
+            <div class="agenda-main">
+                <div v-if="dayTasks.length > 0" class="agenda-stats">
+                    <span class="agenda-total">共 {{ dayTasks.length }} 条</span>
+                    <span v-if="dayStats.pending > 0" class="agenda-stat"><i class="dot d-pending" aria-hidden="true"></i>待开始 {{ dayStats.pending }}</span>
+                    <span v-if="dayStats.active > 0" class="agenda-stat"><i class="dot d-active" aria-hidden="true"></i>进行中 {{ dayStats.active }}</span>
+                    <span v-if="dayStats.done > 0" class="agenda-stat"><i class="dot d-done" aria-hidden="true"></i>已完成 {{ dayStats.done }}</span>
+                    <span v-if="dayStats.overdue > 0" class="agenda-stat agenda-overdue"><i class="dot d-danger" aria-hidden="true"></i>{{ dayStats.overdue }} 逾期</span>
+                </div>
+                <template v-else>
+                    <div class="agenda-empty">
+                        <span class="load-icon load-idle" aria-hidden="true" />
+                        这天没有任务
+                    </div>
+                </template>
+                <section v-for="g in dayGroups" :key="g.key">
+                    <template v-if="g.rows.length > 0">
+                        <h3 class="sec-head"><i class="dot" :class="`d-${g.key === 'done' ? 'done' : g.key === 'active' ? 'active' : 'pending'}`" aria-hidden="true"></i>{{ g.label }}<em>{{ g.rows.length }}</em></h3>
+                        <button
+                            v-for="r in g.rows"
+                            :key="r.task.ID"
+                            class="agenda-row"
+                            :title="r.task.Title"
+                            @click="openDetail(r.task)"
+                        >
+                            <span class="row-st" :class="`st-${r.stCls}`" aria-hidden="true">{{ r.glyph }}</span>
+                            <span class="row-title" :class="{ done: r.task.Status === 2 }">{{ r.task.Title }}</span>
+                            <span v-if="r.metaText" class="row-meta" :class="`m-${r.metaCls}`">{{ r.metaText }}</span>
+                            <span v-if="r.task.Priority > 0" class="pill" :class="priorityClass(r.task.Priority)">{{ PRIORITY_LABELS[r.task.Priority] }}</span>
+                        </button>
+                    </template>
+                </section>
+            </div>
+        </div>
+
         <div v-else class="cal-grid" :class="`view-${view}`">
             <div v-if="view === 'month'" v-for="w in WEEKDAYS" :key="w" class="weekday-head">周{{ w }}</div>
             <div
@@ -163,7 +279,6 @@ onMounted(() => {
 .cal-grid { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); }
 .cal-grid.view-month { grid-template-columns: repeat(7, minmax(120px, 1fr)); grid-auto-rows: minmax(90px, 1fr); }
 .cal-grid.view-week { grid-template-columns: repeat(7, minmax(120px, 1fr)); grid-auto-rows: minmax(300px, 1fr); }
-.cal-grid.view-day { grid-template-columns: 1fr; grid-auto-rows: 1fr; }
 .weekday-head { background: var(--card); padding: 5px 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
 .day-cell { background: var(--card); padding: 5px 6px; cursor: pointer; overflow: hidden; display: flex; flex-direction: column; }
 .day-cell:hover { background: var(--hover); }
@@ -200,4 +315,95 @@ onMounted(() => {
     0 3px 0 currentColor, 3px 3px 0 currentColor, 6px 3px 0 currentColor,
     0 6px 0 currentColor, 3px 6px 0 currentColor, 6px 6px 0 currentColor; color: var(--danger); }
 .load-busy.load-icon { color: var(--danger); }
+
+/* ---------- 日视图：日期栏 + 议程列表 ---------- */
+.day-agenda {
+    flex: 1; min-height: 0;
+    display: flex;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+.agenda-rail {
+    flex: 0 0 138px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; padding: 16px 10px;
+    border-right: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 55%, var(--card));
+}
+.rail-today {
+    font-size: 10.5px; color: var(--primary);
+    background: var(--primary-soft);
+    border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+    border-radius: 999px; padding: 1px 9px; margin-bottom: 4px;
+}
+.rail-date {
+    font-size: 42px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+.agenda-rail.is-today .rail-date { color: var(--primary); }
+.rail-wd { font-size: 13px; font-weight: 600; color: var(--text); }
+.rail-month { font-size: 11.5px; color: var(--faint); }
+.rail-load {
+    display: inline-flex; align-items: center; gap: 6px;
+    margin-top: 14px; padding: 3px 10px;
+    border: 1px solid var(--border); border-radius: 999px;
+    background: var(--hover);
+    font-size: 10.5px; color: var(--muted);
+}
+.rail-load-text { line-height: 1; }
+.agenda-main { flex: 1; min-width: 0; overflow-y: auto; padding: 12px 16px 16px; display: flex; flex-direction: column; }
+.agenda-stats {
+    display: flex; align-items: center; gap: 14px;
+    font-size: 11.5px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    padding: 2px 2px 10px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 4px;
+}
+.agenda-total { color: var(--text); font-weight: 600; }
+.agenda-stat { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+/* d-* 点色复用 App 全局 .dot 系列；逾期红是本页补的档位 */
+.dot.d-danger { background: var(--danger); }
+.agenda-overdue { color: var(--danger); font-weight: 500; }
+.sec-head {
+    display: flex; align-items: center; gap: 6px;
+    margin: 12px 2px 4px;
+    font-size: 11.5px; font-weight: 600; color: var(--muted);
+}
+.sec-head:first-of-type { margin-top: 8px; }
+.sec-head em { font-style: normal; color: var(--faint); font-variant-numeric: tabular-nums; }
+.agenda-row {
+    display: flex; align-items: center; gap: 10px;
+    width: 100%; text-align: left;
+    padding: 8px 10px; border-radius: 9px;
+    border: 1px solid transparent; background: none; cursor: pointer;
+    transition: background .12s ease, border-color .12s ease;
+}
+.agenda-row:hover { background: var(--hover); border-color: var(--border); }
+.row-st { width: 18px; text-align: center; font-size: 14px; line-height: 1; flex-shrink: 0; color: var(--faint); }
+.row-st.st-active { color: var(--primary); }
+.row-st.st-done { color: var(--ok); }
+.row-title {
+    flex: 1; min-width: 0;
+    font-size: 13px; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.row-title.done { color: var(--muted); }
+.row-meta { font-size: 11.5px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.m-danger { color: var(--danger); font-weight: 500; }
+.m-primary { color: var(--primary); }
+.m-muted { color: var(--muted); }
+.m-faint { color: var(--faint); }
+.pill.high { background: var(--danger-bg); color: var(--danger); }
+.pill.mid { background: var(--warn-bg); color: var(--warn-text); }
+.pill.low { background: var(--primary-soft); color: var(--primary); }
+.agenda-empty {
+    margin: auto;
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    color: var(--faint); font-size: 12.5px;
+}
+@media (max-width: 620px) { .agenda-rail { display: none; } }
 </style>
