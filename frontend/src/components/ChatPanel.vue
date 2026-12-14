@@ -13,7 +13,7 @@ import {
     isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
     renameSession, deleteSession, chatLayout, setChatLayout,
 } from "../chat";
-import { STREAMING_ID, toolCallNames, formatClock, formatDuration } from "../chat-logic";
+import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
 import { confirmAction } from "../confirm";
 
@@ -81,22 +81,66 @@ function hasMeta(m: ChatMessage): boolean {
 }
 
 // 自动滚动到底部：新消息或流式增量时（用户手动上滚时不打扰——简化处理：
-// 仅当本来就贴近底部时跟随）。
+// 仅当本来就贴近底部时跟随）。贴底口径与「回到底部」按钮共用 bottomGap 阈值。
 const bodyEl = ref<HTMLElement | null>(null);
+// atBottom 用户是否贴近内容底部；false 时亮出回底按钮。
+const atBottom = ref(true);
+// pendingBottom 会话切换/面板打开后强制回底标记：此时消息可能还没加载完，
+// 由下方 view 长度 watch 在内容到达时消费（避免停留在旧滚动位置）。
+let pendingBottom = false;
+
+function forceScrollToBottom() {
+    void nextTick(() => {
+        const el = bodyEl.value;
+        if (!el) return;
+        el.scrollTop = el.scrollHeight;
+        atBottom.value = true;
+    });
+}
+// 面板打开（组件常驻，不随开关重挂载）：直接定位到底部；消息若仍在异步
+// 拉取，下方 chatMessages 替换时会再滚一次。
+watch(chatOpen, (open) => { if (open) { pendingBottom = true; forceScrollToBottom(); } });
+// 切换会话（含新建）：消息先清空再异步拉取，同样可能未就绪——置标记待消费。
+watch(chatSessionId, () => { pendingBottom = true; forceScrollToBottom(); });
+// 会话消息列表整体替换（reload 完成 / 新消息落库）：消息已就绪，强制回底。
+// 兜住「两个会话条数相同」导致 view.length 不变、pending 无法消费的边界。
+watch(chatMessages, () => { pendingBottom = false; forceScrollToBottom(); });
+
 watch(
     () => [view.value.length, chatStreamingText.value, chatReasoningText.value, Object.keys(chatToolRuns.value).length],
     () => {
         void nextTick(() => {
             const el = bodyEl.value;
             if (!el) return;
-            const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-            if (nearBottom) el.scrollTop = el.scrollHeight;
+            if (pendingBottom) {
+                // 会话切换/打开后首次内容到达：无条件定位底部，消费标记。
+                pendingBottom = false;
+                el.scrollTop = el.scrollHeight;
+                atBottom.value = true;
+            } else if (bottomGap(el) < CHAT_BOTTOM_SNAP_PX) {
+                el.scrollTop = el.scrollHeight;
+            }
             // 思考块限高内滚，增量到达时跟随最新内容
             const reasoning = el.querySelector(".reasoning");
             if (reasoning) reasoning.scrollTop = reasoning.scrollHeight;
         });
     },
 );
+
+// onBodyScroll 跟踪用户手动滚动位置：滚离底部（超过贴底阈值）时亮出回底按钮；
+// scroll 事件只读，无需阻止默认。
+function onBodyScroll() {
+    atBottom.value = bottomGap(bodyEl.value) < CHAT_BOTTOM_SNAP_PX;
+}
+// scrollToBottom 快速回到最新回答：prefers-reduced-motion 用户退化为直接跳底
+//（不做平滑动画）。
+function scrollToBottom() {
+    const el = bodyEl.value;
+    if (!el) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+    atBottom.value = true;
+}
 
 const draft = ref("");
 const footerEl = ref<HTMLTextAreaElement | null>(null);
@@ -277,7 +321,8 @@ function onSessionChange(e: Event) {
             </aside>
 
             <div class="chat-col">
-                <div ref="bodyEl" class="chat-body">
+                <div class="chat-body-wrap">
+                <div ref="bodyEl" class="chat-body" @scroll.passive="onBodyScroll">
                     <p v-if="chatReady === false" class="chat-banner">
                         尚未配置 AI 模型：请到「设置 → AI 模型」填好协议与密钥后再对话。
                     </p>
@@ -334,6 +379,19 @@ function onSessionChange(e: Event) {
                         </div>
                     </div>
                     <p v-if="chatLoading && view.length === 0" class="chat-loading">加载中…</p>
+                </div>
+                <!-- 滚离底部后亮出：一键回最新回答；流式中带脉冲点提示下方有新内容 -->
+                <button
+                    v-if="!atBottom && view.length > 0"
+                    class="jump-bottom"
+                    :class="{ live: isStreamingHere() }"
+                    title="回到底部"
+                    aria-label="回到底部"
+                    @click="scrollToBottom"
+                >
+                    <svg v-bind="svgAttrs" :width="14" :height="14"><path d="M10 4.5v11M5.5 11L10 15.5 14.5 11" /></svg>
+                    <span v-if="isStreamingHere()" class="live-dot" aria-hidden="true"></span>
+                </button>
                 </div>
 
                 <footer class="chat-footer">
@@ -521,7 +579,41 @@ function onSessionChange(e: Event) {
 .rail-action:disabled { opacity: .4; cursor: default; }
 
 /* ---------- 对话区 ---------- */
+/* 消息滚动区包裹层：为「回到底部」悬浮按钮提供定位锚点（随消息区，不碰输入框）。 */
+.chat-body-wrap { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .chat-body { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+/* 「回到底部」悬浮按钮：滚离底部后亮出，点击平滑回最新回答；流式中加脉冲点。 */
+.jump-bottom {
+    position: absolute; right: 16px; bottom: 12px;
+    display: grid; place-items: center;
+    width: 34px; height: 34px; border-radius: 50%;
+    padding: 0;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--muted); cursor: pointer;
+    box-shadow: 0 4px 14px rgba(8, 10, 24, 0.16);
+    transition: color .15s, border-color .15s;
+    z-index: 5;
+}
+.jump-bottom:hover {
+    color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+}
+.jump-bottom.live {
+    color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+}
+.live-dot {
+    position: absolute; top: -2px; right: -2px;
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--primary);
+    animation: jump-dot-pulse 1.2s ease-in-out infinite;
+}
+@keyframes jump-dot-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+    .jump-bottom { transition: none; }
+    .live-dot { animation: none; }
+}
 .chat-banner {
     font-size: 12px; color: var(--primary); background: var(--primary-soft);
     border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
