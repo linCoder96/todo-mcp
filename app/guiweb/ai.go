@@ -28,9 +28,6 @@ const aiDefaultPersona = "你是桌面待办应用「待办」的内置 AI 助�
 // aiTestTimeout 测试连接的最长等待（非流式小请求，30 秒足够宽裕）。
 const aiTestTimeout = 30 * time.Second
 
-// aiMaxAgentSteps 单回合工具调用轮数上限（防模型死循环；var 供测试调小）。
-var aiMaxAgentSteps = 12
-
 // aiToolResultMax 工具结果回喂/落库前的截断上限（字符）。list_tasks 全量
 // JSON 可能很大，超出截断并标注——模型拿摘要足够决策，上下文也不爆。
 const aiToolResultMax = 16000
@@ -209,7 +206,8 @@ func aiCancelSession(sessionID string) {
 //
 //	读历史 → [流式请求 → 落库 assistant（含工具调用数组）→ 无调用则结束；
 //	有调用则逐个执行（ai:tool 事件 + 结果落库 + 广播 tasks:changed）→ 回喂
-//	模型进入下一轮]× aiMaxAgentSteps。
+//	模型进入下一轮]× 无上限（2026-12-14 用户拍板去掉轮数限制，靠手动停止：
+//	停止按钮 → ctx 取消 → 连带杀请求/子进程）。
 //
 // 每轮的 assistant / tool 消息即时落库：中途取消或出错，已发生的工具调用
 // 与结果都保留在会话里（可追溯）；下一轮发送时作为历史完整回放。
@@ -250,7 +248,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 	}
 	messages := aiTrimMessages(aiConvertMessages(history))
 
-	for step := 0; step < aiMaxAgentSteps; step++ {
+	for {
 		req := ai.ChatRequest{System: system, Messages: messages, Tools: tools}
 		stepStart := time.Now()
 		msg, _, err := provider.StreamChat(ctx, req, func(d ai.StreamDelta) error {
@@ -307,13 +305,6 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 			})
 		}
 	}
-
-	// 轮数耗尽仍未给出最终回答
-	log.Printf("AI 工具调用轮数耗尽 session=%s steps=%d", sessionID, aiMaxAgentSteps)
-	aiEmit("ai:error", map[string]any{
-		"sessionId": sessionID,
-		"error":     fmt.Sprintf("工具调用超过 %d 轮仍未完成，已停止；可换个问法或拆小任务重试", aiMaxAgentSteps),
-	})
 }
 
 // aiGenerateFail 统一的回合失败出口：取消 → ai:done(cancelled)；其余 → ai:error。

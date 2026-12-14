@@ -48,7 +48,7 @@ type SearchProvider interface {
 }
 
 // bingSearchBase / tavilySearchBase 搜索端点基址（var 供测试指向 httptest
-// 服务，与 aiMaxAgentSteps 同一手法）。
+// 服务，环境变量注入之外的测试开关手法）。
 var (
 	bingSearchBase   = "https://cn.bing.com"
 	tavilySearchBase = "https://api.tavily.com"

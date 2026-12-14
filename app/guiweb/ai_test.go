@@ -508,45 +508,6 @@ func TestAIAgentToolErrorFeedsBack(t *testing.T) {
 	}
 }
 
-func TestAIAgentMaxSteps(t *testing.T) {
-	alwaysCall := scriptedOpenAI(t, []func(map[string]any) []string{
-		func(map[string]any) []string { return []string{toolCallChunk("call_1", "get_stats", `{}`)} },
-		func(map[string]any) []string { return []string{toolCallChunk("call_2", "get_stats", `{}`)} },
-	})
-	defer alwaysCall.Close()
-
-	prev := aiMaxAgentSteps
-	aiMaxAgentSteps = 2
-	t.Cleanup(func() { aiMaxAgentSteps = prev })
-
-	svc, repo := newTestService(t)
-	_, done, failed := aiCaptureEvents(t)
-	if _, err := svc.AISaveConfig(store.AIConfig{
-		Protocol: store.AIProtocolOpenAI, BaseURL: alwaysCall.URL, Model: "m",
-	}); err != nil {
-		t.Fatalf("存配置失败: %v", err)
-	}
-	sess, _ := svc.AINewSession("")
-	if _, err := svc.AISend(sess.ID, "统计一下"); err != nil {
-		t.Fatalf("发送失败: %v", err)
-	}
-	select {
-	case p := <-failed:
-		if !strings.Contains(fmt.Sprint(p["error"]), "轮") {
-			t.Fatalf("应报轮数耗尽: %+v", p)
-		}
-	case payload := <-done:
-		t.Fatalf("不该正常结束: %+v", payload)
-	case <-time.After(10 * time.Second):
-		t.Fatalf("超时")
-	}
-	// 每轮的 assistant+tool 都已落库：user + (assistant,tool)×2 = 5
-	msgs, _ := repo.ListMessages(sess.ID)
-	if len(msgs) != 5 {
-		t.Fatalf("2 轮调用应落 5 条消息: %d", len(msgs))
-	}
-}
-
 // stubSearcher 搜索后端桩：记录请求参数、返回固定结果（Bing/Tavily 的真实
 // HTTP 行为已在 app/ai 包测试，这里只验引擎装配与派发分支）。
 type stubSearcher struct {
@@ -705,5 +666,60 @@ func TestAIWebSearchDisabled(t *testing.T) {
 	defer mu.Unlock()
 	if notifyCount != 0 {
 		t.Fatalf("未知工具失败路径也不应广播 tasks:changed: %d", notifyCount)
+	}
+}
+
+// TestAIAgentCancelMidLoop 工具循环无上限（2026-12-14 用户拍板去掉轮数限制），
+// 靠手动停止兜底：模型无限调工具 → 跑出两轮后手动取消 → ai:done(cancelled)，
+// 已发生的轮次全部落库、取消路径不报 error。
+func TestAIAgentCancelMidLoop(t *testing.T) {
+	round := 0
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		round++
+		n := round
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: %s\n\n", toolCallChunk(fmt.Sprintf("call_%d", n), "get_stats", `{}`))
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	svc, repo := newTestService(t)
+	_, done, failed := aiCaptureEvents(t)
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISend(sess.ID, "统计一下"); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+
+	// 等循环跑出至少两轮（user + (assistant,tool)×2 = 5 条）
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		msgs, _ := repo.ListMessages(sess.ID)
+		if len(msgs) >= 5 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等两轮工具调用超时")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	svc.AICancel()
+
+	select {
+	case payload := <-done:
+		if payload["cancelled"] != true {
+			t.Fatalf("取消应带 cancelled 标记: %+v", payload)
+		}
+	case p := <-failed:
+		t.Fatalf("取消路径不应报错: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待取消超时")
 	}
 }
