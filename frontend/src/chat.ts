@@ -39,6 +39,9 @@ export const chatStreamingSession = ref(""); // 正在生成的会话 id
 export const chatStreamingText = ref(""); // 当前会话的流式缓冲（跨会话切换时各自独立渲染）
 export const chatReasoningText = ref(""); // 当前会话的思考流缓冲（推理模型「思考中」暗色块）
 export const chatReady = ref<boolean | null>(null); // 模型配置是否齐备（null=未知）
+// chatUnread 未读回复提醒：面板关闭时收到 AI 回复/出错即 +1，打开面板清零。
+// App 侧 AI 入口按钮据此亮徽标 + 脉冲——回复就绪/出错不再无人知晓。
+export const chatUnread = ref(0);
 
 // ToolRun 是一次工具调用的实时状态（ai:tool 事件；持久化后的卡片以消息
 // 为准，live 卡片只负责「执行中」的即时反馈）。
@@ -131,6 +134,8 @@ export function initChat() {
         chatStreaming.value = false;
         chatStreamingSession.value = "";
         if (ev?.data?.cancelled) return; // 取消：不落 assistant 消息，无需刷新
+        // 面板关着时回复就绪：入口按钮亮未读提醒（打开面板即清零）。
+        if (!chatOpen.value) chatUnread.value += 1;
         void reloadMessages(sid);
         void refreshSessionOrder();
     });
@@ -145,6 +150,8 @@ export function initChat() {
         }
         chatStreaming.value = false;
         chatStreamingSession.value = "";
+        // 面板关着时出错同样计数提醒——toast 稍纵即逝，徽标持久可点。
+        if (!chatOpen.value) chatUnread.value += 1;
         toast(`AI 回复出错：${ev?.data?.error ?? "未知错误"}`, "error");
     });
 }
@@ -186,6 +193,7 @@ async function loadConfig() {
 // openChat 打开面板：拉会话列表与配置；无任何会话时建一个「新会话」。
 export async function openChat() {
     chatOpen.value = true;
+    chatUnread.value = 0; // 打开面板即视为已读，提醒徽标退场
     void loadConfig();
     try {
         const list = await api.AISessions();

@@ -1,6 +1,6 @@
 // chat-logic 纯函数测试（nlparse.test.ts 同款纪律：零 IO、确定性）。
 import { describe, expect, it } from "vitest";
-import { appendDelta, deriveTitle, formatClock, formatDuration, mergeWireMessages, STREAMING_ID, toolCallNames } from "../chat-logic";
+import { appendDelta, deriveTitle, badgeText, formatClock, formatDuration, mergeWireMessages, STREAMING_ID, toolCallNames } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
 
 describe("appendDelta", () => {
@@ -125,5 +125,21 @@ describe("formatClock", () => {
     it("0/无效返回空串", () => {
         expect(formatClock(0)).toBe("");
         expect(formatClock(null)).toBe("");
+    });
+});
+
+describe("badgeText", () => {
+    it("0 与负数隐藏（空串，不渲染徽标）", () => {
+        expect(badgeText(0)).toBe("");
+        expect(badgeText(-1)).toBe("");
+        expect(badgeText(Number.NaN)).toBe("");
+    });
+    it("1~9 显示数字", () => {
+        expect(badgeText(1)).toBe("1");
+        expect(badgeText(9)).toBe("9");
+    });
+    it("超过 9 折叠为 9+，防止撑破按钮", () => {
+        expect(badgeText(10)).toBe("9+");
+        expect(badgeText(99)).toBe("9+");
     });
 });
