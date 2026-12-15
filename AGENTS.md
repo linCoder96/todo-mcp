@@ -9,7 +9,7 @@ cd frontend && npm run build   # 前端（vue-tsc 类型检查 + vite build → 
 cd frontend && npm run test    # 前端单测（vitest）
 ```
 
-Go 侧日常构建不依赖 node：前端产物已入库（`app/guiweb/dist`，go:embed）。改了前端源码才需要 `npm run build`（再提交 dist）。
+前端产物**不入库**：`app/guiweb/dist` 已 gitignore（仅 `.gitkeep` 占位满足 `go:embed all:dist`），CI release 打包前现构前端（release.yml）。改前端源码后须先 `cd frontend && npm run build` 再 `go build` / 运行 GUI，否则 GUI 白屏；dist 不再提交。
 
 ## 架构与红线
 
