@@ -107,6 +107,13 @@ export function formatDuration(ms: number | null | undefined): string {
     return `${m}m${String(s).padStart(2, "0")}s`;
 }
 
+// badgeText 未读回复徽标的展示文本：0/无效隐藏（空串）、1~9 显示数字、
+// 超过 9 折叠为「9+」，避免长数字撑破 AI 入口按钮。
+export function badgeText(count: number): string {
+    if (!Number.isFinite(count) || count <= 0) return "";
+    return count > 9 ? "9+" : String(count);
+}
+
 // formatClock 消息时间戳 → 当天时钟「14:32」，非当天补日期「12-10 14:32」，
 // 跨年补年份「2025-12-10 14:32」。now 可注入便于测试。0/无效返回空串。
 export function formatClock(ms: number | null | undefined, now = Date.now()): string {
