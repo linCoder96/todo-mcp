@@ -340,6 +340,14 @@ function editorPlaceholder(target: EditTarget): string {
     return "";
 }
 
+// 多选下拉：change 时把选中项累积成逗号分隔文本，由 Enter/失焦统一提交；
+// 若每次 change 都 commit，选第一项就关闭编辑态，无法继续选多项。
+function onMultiSelectChange(e: Event) {
+    const select = e.target as HTMLSelectElement;
+    if (!editing.value) return;
+    editing.value.text = Array.from(select.selectedOptions).map((option) => option.value).join(",");
+}
+
 function onEditKeydown(e: KeyboardEvent) {
     if (e.key === "Enter") {
         e.preventDefault();
@@ -582,8 +590,25 @@ async function setRecurrence(task: Task, value: string) {
                                 @keydown="onEditKeydown"
                                 @click.stop
                             >
-<option value="">{{ "（无）" }}</option>
-                            <option v-for="c in col.custom.choices ?? []" :key="c" :value="c">{{ c }}</option>
+                                <option value="">（无）</option>
+                                <option v-for="c in col.custom.choices ?? []" :key="c" :value="c">{{ c }}</option>
+                            </select>
+                            <select
+                                v-else-if="isEditingCell(row.task.ID, 'custom', col.custom.name) && col.custom.type === 'multi_select'"
+                                class="cell-editor"
+                                size="3"
+                                multiple
+                                @change="onMultiSelectChange"
+                                @blur="commitEdit"
+                                @keydown="onEditKeydown"
+                                @click.stop
+                            >
+                                <option
+                                    v-for="c in col.custom.choices ?? []"
+                                    :key="c"
+                                    :value="c"
+                                    :selected="editing!.text.split(',').map((s) => s.trim()).includes(c)"
+                                >{{ c }}</option>
                             </select>
                             <input
                                 v-else-if="isEditingCell(row.task.ID, 'custom', col.custom.name)"
@@ -748,12 +773,41 @@ async function setRecurrence(task: Task, value: string) {
                             <template v-else>{{ row.task.Description ?? "" }}</template>
                         </td>
                         <td v-else-if="col.custom" :data-col="col.key" class="custom-cell" @click="beginCellEdit(row.task, { kind: 'custom', field: col.custom })">
+                            <select
+                                v-if="isEditingCell(row.task.ID, 'custom', col.custom.name) && col.custom.type === 'single_select'"
+                                v-model="editing!.text"
+                                class="cell-editor"
+                                :placeholder="editorPlaceholder({ kind: 'custom', field: col.custom })"
+                                @change="commitEdit"
+                                @blur="commitEdit"
+                                @keydown="onEditKeydown"
+                                @click.stop
+                            >
+                                <option value="">（无）</option>
+                                <option v-for="c in col.custom.choices ?? []" :key="c" :value="c">{{ c }}</option>
+                            </select>
+                            <select
+                                v-else-if="isEditingCell(row.task.ID, 'custom', col.custom.name) && col.custom.type === 'multi_select'"
+                                class="cell-editor"
+                                size="3"
+                                multiple
+                                @change="onMultiSelectChange"
+                                @blur="commitEdit"
+                                @keydown="onEditKeydown"
+                                @click.stop
+                            >
+                                <option
+                                    v-for="c in col.custom.choices ?? []"
+                                    :key="c"
+                                    :value="c"
+                                    :selected="editing!.text.split(',').map((s) => s.trim()).includes(c)"
+                                >{{ c }}</option>
+                            </select>
                             <input
-                                v-if="isEditingCell(row.task.ID, 'custom', col.custom.name)"
+                                v-else-if="isEditingCell(row.task.ID, 'custom', col.custom.name)"
                                 v-model="editing!.text"
                                 class="cell-editor"
                                 :type="col.custom.type === 'date' ? 'datetime-local' : 'text'"
-                                :list="col.custom.type === 'single_select' ? `dl-${col.custom.id}` : undefined"
                                 :placeholder="editorPlaceholder({ kind: 'custom', field: col.custom })"
                                 @keydown="onEditKeydown"
                                 @blur="commitEdit"
@@ -956,7 +1010,9 @@ td.ta-center input[type="checkbox"] { margin: 0 3px; vertical-align: middle; }
 .pill.low { background: var(--primary-soft); color: var(--primary); }
 .custom-cell { cursor: text; min-width: 80px; }
 .editable-cell { cursor: text; }
-.editable-cell select.cell-editor { cursor: pointer; }
+.editable-cell select.cell-editor,
+.custom-cell select.cell-editor { cursor: pointer; }
+select.cell-editor[multiple] { height: auto; padding: 2px 4px; }
 .cell-editor { width: 100%; min-width: 100px; }
 .action-cell { white-space: nowrap; }
 .group-head td {
