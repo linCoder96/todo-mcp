@@ -61,17 +61,208 @@ export function bottomGap(
     return Number.isFinite(gap) ? Math.max(0, gap) : 0;
 }
 
-// toolCallNames 从 assistant 消息的 ToolCallsJSON 解出工具名列表（渲染
-// 「调用 list_tasks、complete_task」 announcing 行用）；非法 JSON 返回空。
-export function toolCallNames(json: string | undefined | null): string[] {
+// ToolCallInfo 是 assistant 消息 ToolCallsJSON 里的一次调用。
+export interface ToolCallInfo {
+    id: string;
+    name: string;
+    arguments: string;
+}
+
+// toolCalls 从 ToolCallsJSON 解出调用数组（id / name / arguments）；非法
+// JSON 或非数组返回空。
+export function toolCalls(json: string | undefined | null): ToolCallInfo[] {
     if (!json) return [];
     try {
-        const calls = JSON.parse(json) as { name?: unknown }[];
-        if (!Array.isArray(calls)) return [];
-        return calls.map((c) => (typeof c?.name === "string" ? c.name : "")).filter(Boolean);
+        const raw = JSON.parse(json) as { id?: unknown; name?: unknown; arguments?: unknown }[];
+        if (!Array.isArray(raw)) return [];
+        const out: ToolCallInfo[] = [];
+        for (const c of raw) {
+            const name = typeof c?.name === "string" ? c.name : "";
+            if (!name) continue;
+            out.push({
+                id: typeof c?.id === "string" ? c.id : "",
+                name,
+                arguments: typeof c?.arguments === "string" ? c.arguments : "",
+            });
+        }
+        return out;
     } catch {
         return [];
     }
+}
+
+// toolCallNames 从 assistant 消息的 ToolCallsJSON 解出工具名列表（渲染
+// 「调用 list_tasks、complete_task」 announcing 行用）；非法 JSON 返回空。
+export function toolCallNames(json: string | undefined | null): string[] {
+    return toolCalls(json).map((c) => c.name);
+}
+
+// foldLine 展示用单行折叠：首尾空白去掉、连续空白（含换行）压成单空格。
+function foldLine(text: string): string {
+    return text.trim().split(/\s+/).filter(Boolean).join(" ");
+}
+
+// toolCallDescription 由工具名与参数 JSON 推导一行展示文案：run_command
+// 用命令行本身，web_search 用查询词，其余同 title 参数拼接，兜底工具名。
+export function toolCallDescription(name: string, argsJSON: string): string {
+    let args: Record<string, unknown> = {};
+    try {
+        const parsed = JSON.parse(argsJSON) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            args = parsed as Record<string, unknown>;
+        }
+    } catch {
+        // 参数不是合法 JSON：回落工具名
+    }
+    if (name === "run_command" && typeof args.command === "string" && args.command.trim()) {
+        return foldLine(args.command);
+    }
+    if (name === "web_search" && typeof args.query === "string" && args.query.trim()) {
+        return `搜索 ${foldLine(args.query)}`;
+    }
+    if (typeof args.title === "string" && args.title.trim()) {
+        return `${name} · ${foldLine(args.title)}`;
+    }
+    return name;
+}
+
+// ToolState 单次工具调用的展示状态。
+export type ToolState = "running" | "ok" | "failed";
+
+// ToolActivityItem 折叠组里的一行工具调用（持久化 tool 消息或进行中的事件）。
+export interface ToolActivityItem {
+    callId: string;
+    name: string;
+    description: string;
+    state: ToolState;
+    result?: string;
+    elapsedMs?: number | null;
+    /** 持久化 tool 消息（渲染时间/尾注用）；live 事件项无 */
+    message?: ChatMessage;
+}
+
+// LiveToolActivity 与 chat.ts 的 ToolRun 结构兼容的最小 live 事件形状。
+export interface LiveToolActivity {
+    callId: string;
+    name: string;
+    args: string;
+    phase: "start" | "end";
+    ok?: boolean;
+    result?: string;
+    elapsedMs?: number;
+}
+
+// ChatEntry 聊天视图的渲染单元：普通消息，或连续工具调用折叠组。
+export type ChatEntry =
+    | { kind: "message"; key: string; message: ChatMessage }
+    | { kind: "tools"; key: string; title: string; items: ToolActivityItem[] };
+
+// isAnnouncementOnly 仅含工具调用数组、无正文无思考的 assistant 消息
+//（「调用 xxx」announce 行），有后续工具结果时并入折叠组不再单独渲染。
+function isAnnouncementOnly(m: ChatMessage): boolean {
+    if (m.Role !== "assistant") return false;
+    if ((m.Content ?? "").trim() !== "") return false;
+    if ((m.Reasoning ?? "").trim() !== "") return false;
+    return toolCalls(m.ToolCallsJSON).length > 0;
+}
+
+// hasToolResultAfter 该消息之后、下一个普通消息之前是否存在 tool 消息
+//（中间允许夹着其他 announce-only assistant 消息）。
+function hasToolResultAfter(list: ChatMessage[], idx: number): boolean {
+    for (let j = idx + 1; j < list.length; j++) {
+        const n = list[j];
+        if (n.Role === "tool") return true;
+        if (isAnnouncementOnly(n)) continue;
+        return false;
+    }
+    return false;
+}
+
+function toolItemFromMessage(m: ChatMessage, calls: Map<string, ToolCallInfo>): ToolActivityItem {
+    const call = m.ToolCallID ? calls.get(m.ToolCallID) : undefined;
+    const name = m.ToolName || call?.name || "工具";
+    return {
+        callId: m.ToolCallID || m.ID,
+        name,
+        description: call ? toolCallDescription(call.name, call.arguments) : name,
+        state: !!m.Content && m.Content.startsWith("工具执行失败") ? "failed" : "ok",
+        result: m.Content,
+        elapsedMs: m.DurationMs,
+        message: m,
+    };
+}
+
+function liveToolItem(r: LiveToolActivity): ToolActivityItem {
+    const state: ToolState = r.phase === "start" ? "running" : r.ok ? "ok" : "failed";
+    return {
+        callId: r.callId,
+        name: r.name,
+        description: toolCallDescription(r.name, r.args),
+        state,
+        result: r.phase === "end" ? r.result : undefined,
+        elapsedMs: r.elapsedMs,
+    };
+}
+
+// toolGroupTitle 折叠组标题：全部是 run_command 时按「执行 N 命令」，
+// 其余按「调用 N 个工具」。
+export function toolGroupTitle(items: ToolActivityItem[]): string {
+    if (items.length > 0 && items.every((it) => it.name === "run_command")) {
+        return `执行 ${items.length} 命令`;
+    }
+    return `调用 ${items.length} 个工具`;
+}
+
+// groupToolActivity 把视图消息归并为渲染单元：相邻的 tool 消息（含夹在其
+// 间的 announce-only assistant 消息）折成一个 tools 组，组内每项一行；
+// live 工具事件并入末尾的 tools 组（没有则新起一组）。普通消息原样保留。
+export function groupToolActivity(messages: ChatMessage[], live: LiveToolActivity[] = []): ChatEntry[] {
+    const calls = new Map<string, ToolCallInfo>();
+    for (const m of messages) {
+        for (const c of toolCalls(m.ToolCallsJSON)) {
+            if (c.id) calls.set(c.id, c);
+        }
+    }
+    const entries: ChatEntry[] = [];
+    let group: { key: string; items: ToolActivityItem[] } | null = null;
+    const flushGroup = () => {
+        if (!group) return;
+        if (group.items.length > 0) {
+            entries.push({ kind: "tools", key: group.key, title: toolGroupTitle(group.items), items: group.items });
+        }
+        group = null;
+    };
+    for (let i = 0; i < messages.length; i++) {
+        const m = messages[i];
+        if (m.Role === "tool") {
+            if (!group) group = { key: `tools-${m.ID}`, items: [] };
+            group.items.push(toolItemFromMessage(m, calls));
+            continue;
+        }
+        if (isAnnouncementOnly(m) && hasToolResultAfter(messages, i)) {
+            if (!group) group = { key: `tools-${m.ID}`, items: [] };
+            continue;
+        }
+        flushGroup();
+        entries.push({ kind: "message", key: `msg-${m.ID}`, message: m });
+    }
+    flushGroup();
+    if (live.length > 0) {
+        const liveItems = live.map(liveToolItem);
+        const last = entries[entries.length - 1];
+        if (last && last.kind === "tools") {
+            last.items.push(...liveItems);
+            last.title = toolGroupTitle(last.items);
+        } else {
+            entries.push({
+                kind: "tools",
+                key: `tools-live-${liveItems[0].callId}`,
+                title: toolGroupTitle(liveItems),
+                items: liveItems,
+            });
+        }
+    }
+    return entries;
 }
 
 // mergeWireMessages 归并视图消息列表：持久化消息 + 正在生成的流式占位
