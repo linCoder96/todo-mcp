@@ -4,6 +4,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -127,5 +128,36 @@ func TestGeminiStreamThought(t *testing.T) {
 	}
 	if msg.Content != "正式回答" {
 		t.Fatalf("思考流不应进聚合内容: %+v", msg)
+	}
+}
+
+// TestGeminiUserImages：带图片的 user 消息发成 inlineData part + text part。
+func TestGeminiUserImages(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"candidates":[{"finishReason":"STOP"}]}`+"\n\n")
+	}))
+	defer srv.Close()
+
+	p, _ := NewProvider(ProviderConfig{Protocol: "gemini", BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	req := ChatRequest{Messages: []Message{{
+		Role: RoleUser, Content: "看图",
+		Images: []MessageImage{{MIME: "image/png", Data: []byte{0x89, 0x50}}},
+	}}}
+	if _, _, err := p.StreamChat(context.Background(), req, nil); err != nil {
+		t.Fatalf("带图请求失败: %v", err)
+	}
+	parts := body["contents"].([]any)[0].(map[string]any)["parts"].([]any)
+	if len(parts) != 2 {
+		t.Fatalf("应 2 个 part，实际 %d: %+v", len(parts), parts)
+	}
+	inline := parts[0].(map[string]any)["inlineData"].(map[string]any)
+	if inline["mimeType"] != "image/png" || inline["data"] != base64.StdEncoding.EncodeToString([]byte{0x89, 0x50}) {
+		t.Fatalf("inlineData 不对: %+v", inline)
+	}
+	if parts[1].(map[string]any)["text"] != "看图" {
+		t.Fatalf("text part 不对: %+v", parts[1])
 	}
 }

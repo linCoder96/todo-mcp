@@ -2,7 +2,7 @@ import { createApp } from "vue";
 import App from "./App.vue";
 import { init, toast } from "./state";
 import { detailTaskId, attachImagePaths, attachFilePaths } from "./detail";
-import { initChat } from "./chat";
+import { initChat, addDraftPaths } from "./chat";
 import { Events } from "@wailsio/runtime";
 
 // 前端异常全量上报到 Go 侧 stderr（TaskService.Log），web 壳排障通道。
@@ -18,13 +18,19 @@ if (inWails) {
     init().catch((err) => toast(`启动失败: ${err}`));
     initChat(); // AI 流式事件回路（ai:delta / ai:done / ai:error）
 
-    // 原生文件拖放：Go 侧 WindowFilesDropped → DOM 落点识别 → 附加到当前任务。
-    // 图片/文件按扩展名分流；落点不在详情抽屉时忽略（不误挂到别的任务）。
+    // 原生文件拖放：Go 侧 WindowFilesDropped → DOM 落点识别 → 附加到当前目标。
+    // 落点带 dropzone 标记的各自处理（详情抽屉附件区 / AI 聊天输入框），其余忽略。
     Events.On("files-dropped", (ev: { data?: { files?: string[]; dropZone?: string } }) => {
         const data = ev?.data;
         const files = (data?.files ?? []).map(String);
-        if (files.length === 0 || !detailTaskId.value) return;
-        if (data?.dropZone && !data.dropZone.includes("detail-dropzone")) return;
+        if (files.length === 0) return;
+        const zone = data?.dropZone ?? "";
+        if (zone.includes("chat-dropzone")) {
+            addDraftPaths(files);
+            return;
+        }
+        if (!detailTaskId.value) return;
+        if (zone && !zone.includes("detail-dropzone")) return;
         const images = files.filter((p) => /\.(png|jpe?g|gif|bmp|webp)$/i.test(p));
         const others = files.filter((p) => !images.includes(p));
         if (images.length > 0) void attachImagePaths(detailTaskId.value, images);

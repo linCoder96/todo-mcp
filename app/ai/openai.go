@@ -4,6 +4,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -48,9 +49,19 @@ type openaiToolCallWire struct {
 
 type openaiMessageWire struct {
 	Role       string               `json:"role"`
-	Content    *string              `json:"content,omitempty"` // assistant 纯工具调用消息可为 null/缺省
+	Content    any                  `json:"content,omitempty"` // string、多模态 parts 数组，或 assistant 纯工具调用消息的 nil/缺省
 	ToolCalls  []openaiToolCallWire `json:"tool_calls,omitempty"`
 	ToolCallID string               `json:"tool_call_id,omitempty"`
+}
+
+// openaiContentPartWire 是多模态 content 数组的一项：文本或图片
+// （data URL 形式的 image_url）。
+type openaiContentPartWire struct {
+	Type     string `json:"type"` // text | image_url
+	Text     string `json:"text,omitempty"`
+	ImageURL *struct {
+		URL string `json:"url"` // data:<mime>;base64,<b64>
+	} `json:"image_url,omitempty"`
 }
 
 type openaiToolWire struct {
@@ -83,13 +94,11 @@ func toOpenAIRequest(req ChatRequest, p *openaiProvider) openaiRequestWire {
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			content := m.Content
-			wire.Messages = append(wire.Messages, openaiMessageWire{Role: "user", Content: &content})
+			wire.Messages = append(wire.Messages, openaiMessageWire{Role: "user", Content: openaiUserContent(m)})
 		case RoleAssistant:
 			msg := openaiMessageWire{Role: "assistant"}
 			if m.Content != "" {
-				content := m.Content
-				msg.Content = &content
+				msg.Content = m.Content
 			}
 			for _, c := range m.ToolCalls {
 				var tc openaiToolCallWire
@@ -99,9 +108,8 @@ func toOpenAIRequest(req ChatRequest, p *openaiProvider) openaiRequestWire {
 			}
 			wire.Messages = append(wire.Messages, msg)
 		case RoleTool:
-			content := m.Content
 			wire.Messages = append(wire.Messages, openaiMessageWire{
-				Role: "tool", Content: &content, ToolCallID: m.ToolCallID,
+				Role: "tool", Content: m.Content, ToolCallID: m.ToolCallID,
 			})
 		}
 	}
@@ -208,6 +216,27 @@ func (p *openaiProvider) StreamChat(ctx context.Context, req ChatRequest, onDelt
 		}
 	}
 	return msg, finish, nil
+}
+
+// openaiUserContent 构造 user 消息的 content：纯文本返回 string；带图片时
+// 返回多模态 parts 数组（[{type:"text"},{type:"image_url",data URL}]）。
+func openaiUserContent(m Message) any {
+	if len(m.Images) == 0 {
+		return m.Content
+	}
+	parts := make([]openaiContentPartWire, 0, len(m.Images)+1)
+	if m.Content != "" {
+		parts = append(parts, openaiContentPartWire{Type: "text", Text: m.Content})
+	}
+	for _, img := range m.Images {
+		parts = append(parts, openaiContentPartWire{
+			Type: "image_url",
+			ImageURL: &struct {
+				URL string `json:"url"`
+			}{URL: "data:" + img.MIME + ";base64," + base64.StdEncoding.EncodeToString(img.Data)},
+		})
+	}
+	return parts
 }
 
 func (p *openaiProvider) headers() map[string]string {

@@ -46,11 +46,20 @@ type ToolCall struct {
 	Arguments string
 }
 
+// MessageImage 是用户消息里的一张图片（多模态输入，2026-12-15）。Data 是
+// 原始字节，由各适配器按协议要求转 base64；Mime 为 image/png 等。
+type MessageImage struct {
+	MIME string
+	Data []byte
+}
+
 // Message 是统一对话消息。按角色各取所需：assistant 可带 ToolCalls；
-// tool 带 ToolCallID（对应哪次调用）与 ToolName。
+// tool 带 ToolCallID（对应哪次调用）与 ToolName；user 可带 Images（多模态
+// 图片输入，适配器转成各家协议的内容块/part）。
 type Message struct {
 	Role       string
 	Content    string
+	Images     []MessageImage
 	ToolCalls  []ToolCall
 	ToolCallID string
 	ToolName   string

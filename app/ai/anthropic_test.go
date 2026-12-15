@@ -3,6 +3,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -168,5 +169,44 @@ func TestAnthropicStreamThinking(t *testing.T) {
 	}
 	if msg.Content != "结论" || finish != FinishStop {
 		t.Fatalf("聚合结果不对: %+v finish=%s", msg, finish)
+	}
+}
+
+// TestAnthropicUserImages：带图片的 user 消息发成 image 块（base64 source）+
+// text 块；无图 user 仍是纯 text 块。
+func TestAnthropicUserImages(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `event: message_delta`+"\n"+`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`+"\n\n")
+	}))
+	defer srv.Close()
+
+	p, _ := NewProvider(ProviderConfig{Protocol: "anthropic", BaseURL: srv.URL, APIKey: "k", Model: "m"})
+	req := ChatRequest{Messages: []Message{{
+		Role: RoleUser, Content: "看图",
+		Images: []MessageImage{{MIME: "image/png", Data: []byte{0x89, 0x50}}},
+	}}}
+	if _, _, err := p.StreamChat(context.Background(), req, nil); err != nil {
+		t.Fatalf("带图请求失败: %v", err)
+	}
+	blocks := body["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	if len(blocks) != 2 {
+		t.Fatalf("应 2 块（image+text），实际 %d: %+v", len(blocks), blocks)
+	}
+	image := blocks[0].(map[string]any)
+	if image["type"] != "image" {
+		t.Fatalf("首块应为 image: %+v", image)
+	}
+	source := image["source"].(map[string]any)
+	if source["type"] != "base64" || source["media_type"] != "image/png" {
+		t.Fatalf("image source 不对: %+v", source)
+	}
+	if source["data"] != base64.StdEncoding.EncodeToString([]byte{0x89, 0x50}) {
+		t.Fatalf("base64 数据不对: %v", source["data"])
+	}
+	if blocks[1].(map[string]any)["type"] != "text" {
+		t.Fatalf("末块应为 text: %+v", blocks[1])
 	}
 }

@@ -230,8 +230,16 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 //     前端 frontend/src/recurrence.ts）。「完成」作用于任务整体，后续发生日
 //     仍按规则显示。
 
+// v18（2026-12-15，聊天附件）：ai_messages 增加 attachments_json 列。
+//   - NULL / 空串 = 无附件（存量消息）。非空 = 附件元数据 JSON 数组
+//     （store.ChatAttachment：id/file_name/mime/size/stored_name/kind/…）。
+//   - 文件本体存 <数据目录>/chat/<session_id>/<uuid><ext>（见 ai_attachment.go）；
+//     删除会话时连同目录一起清理。图片作为多模态内容发给模型，文本文件内联
+//     正文，其余二进制文件给出落盘路径（助手可经 run_command 读取）。
+//   - 不存 base64：content 列有 20 万字符上限，图片数据只在请求时从磁盘现读。
+
 // 当前最新 schema 版本。
-const latestVersion = 17
+const latestVersion = 18
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -268,6 +276,7 @@ var migrationSteps = []migrationStep{
 	{version: 15, alter: &alterStep{"ai_config", "search_api_key", "TEXT NOT NULL DEFAULT ''"}},
 	{version: 16, alter: &alterStep{"ai_config", "run_command_enabled", "INTEGER NOT NULL DEFAULT 1"}},
 	{version: 17, alter: &alterStep{"tasks", "recurrence", "TEXT"}},
+	{version: 18, alter: &alterStep{"ai_messages", "attachments_json", "TEXT"}},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

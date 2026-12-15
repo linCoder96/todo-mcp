@@ -143,7 +143,7 @@ func TestAIEngineSkillsInjected(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("存配置失败: %v", err)
 	}
-	if _, err := svc.AISend(sess.ID, "聊聊汇报风格"); err != nil {
+	if _, err := svc.AISend(sess.ID, "聊聊汇报风格", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	select {
@@ -193,7 +193,7 @@ func TestAIAgentRunCommand(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("存配置失败: %v", err)
 	}
-	if _, err := svc.AISend(sess.ID, "跑个命令试试"); err != nil {
+	if _, err := svc.AISend(sess.ID, "跑个命令试试", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	select {
@@ -259,7 +259,7 @@ func TestAIRunCommandDisabled(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("存配置失败: %v", err)
 	}
-	if _, err := svc.AISend(sess.ID, "跑个命令"); err != nil {
+	if _, err := svc.AISend(sess.ID, "跑个命令", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	select {

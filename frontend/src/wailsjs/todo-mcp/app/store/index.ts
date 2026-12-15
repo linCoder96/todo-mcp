@@ -5,6 +5,7 @@ export {
     AIConfig,
     AIMessage,
     AISession,
+    ChatAttachment,
     FieldDisplay,
     FieldInput,
     FieldPatch,

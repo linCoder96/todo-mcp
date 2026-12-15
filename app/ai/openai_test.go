@@ -181,3 +181,43 @@ func TestOpenAIStreamReasoning(t *testing.T) {
 		t.Fatalf("聚合消息不应混入推理流: %+v", msg)
 	}
 }
+
+// TestOpenAIUserImages：带图片的 user 消息发成多模态 parts 数组
+// （text part + image_url data URL），纯文本仍发 string。
+func TestOpenAIUserImages(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"ok"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p, _ := NewProvider(ProviderConfig{Protocol: "openai", BaseURL: srv.URL, Model: "m"})
+	img := []byte{0x89, 0x50, 0x4E, 0x47} // PNG 魔数前缀（wire 只看 base64 透传）
+	req := ChatRequest{Messages: []Message{{
+		Role: RoleUser, Content: "这张图是什么",
+		Images: []MessageImage{{MIME: "image/png", Data: img}},
+	}}}
+	if _, _, err := p.StreamChat(context.Background(), req, nil); err != nil {
+		t.Fatalf("带图请求失败: %v", err)
+	}
+	msgs := bodies[0]["messages"].([]any)
+	content := msgs[0].(map[string]any)["content"].([]any)
+	part0 := content[0].(map[string]any)
+	part1 := content[1].(map[string]any)
+	if part0["type"] != "text" || part0["text"] != "这张图是什么" {
+		t.Fatalf("text part 不对: %+v", part0)
+	}
+	if part1["type"] != "image_url" {
+		t.Fatalf("image part 类型不对: %+v", part1)
+	}
+	url := part1["image_url"].(map[string]any)["url"].(string)
+	if !strings.HasPrefix(url, "data:image/png;base64,") {
+		t.Fatalf("data URL 前缀不对: %s", url)
+	}
+}

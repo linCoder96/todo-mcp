@@ -34,6 +34,10 @@ type TaskRepo struct {
 	filesOnce    sync.Once
 	filesDirPath string
 	filesErr     error
+	// 聊天附件目录推导结果（chat/<session_id>/，见 ai_attachment.go）的缓存与错误。
+	chatOnce    sync.Once
+	chatDirPath string
+	chatErr     error
 }
 
 func NewTaskRepo(db *sql.DB) *TaskRepo {

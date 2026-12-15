@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
     appendDelta, badgeText, deriveTitle, formatClock, formatDuration, mergeWireMessages, STREAMING_ID,
     toolCallNames, toolCalls, toolCallDescription, groupToolActivity, bottomGap, CHAT_BOTTOM_SNAP_PX,
+    parseAttachments, chatAttachmentURL,
 } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
 
@@ -263,5 +264,38 @@ describe("badgeText", () => {
     it("超过 9 折叠为 9+，防止撑破按钮", () => {
         expect(badgeText(10)).toBe("9+");
         expect(badgeText(99)).toBe("9+");
+    });
+});
+
+// ---------- 附件（2026-12-15 聊天附件） ----------
+
+describe("parseAttachments", () => {
+    it("空 / undefined / 非法 JSON / 非数组返回空", () => {
+        expect(parseAttachments(undefined)).toEqual([]);
+        expect(parseAttachments("")).toEqual([]);
+        expect(parseAttachments("{bad")).toEqual([]);
+        expect(parseAttachments('{"a":1}')).toEqual([]);
+    });
+    it("合法数组宽容解析：缺字段按零值、kind 只认 image/file", () => {
+        const json = JSON.stringify([
+            { id: "a1", sessionId: "s", fileName: "截图.png", mime: "image/png", size: 12, storedName: "a1.png", kind: "image", createdAt: 1 },
+            { storedName: "b2.txt", kind: "file" },
+            { storedName: "c3" },
+        ]);
+        const list = parseAttachments(json);
+        expect(list).toHaveLength(3);
+        expect(list[0]).toMatchObject({ FileName: "截图.png", Kind: "image", StoredName: "a1.png" });
+        expect(list[1]).toMatchObject({ FileName: "附件", Kind: "file", StoredName: "b2.txt" });
+        expect(list[2].Kind).toBe("file"); // 无 kind 字段回落 file
+    });
+    it("缺 storedName 的项丢弃（渲染层无法回放）", () => {
+        expect(parseAttachments(JSON.stringify([{ fileName: "x" }]))).toEqual([]);
+    });
+});
+
+describe("chatAttachmentURL", () => {
+    it("拼 /chat-attachment 路由并编码各段", () => {
+        expect(chatAttachmentURL("s1", "a.png")).toBe("/chat-attachment/s1/a.png");
+        expect(chatAttachmentURL("s 1", "a b.png")).toBe("/chat-attachment/s%201/a%20b.png");
     });
 });

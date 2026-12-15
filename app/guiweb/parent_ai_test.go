@@ -73,7 +73,7 @@ func TestAIAgentParentTask(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("存配置失败: %v", err)
 	}
-	if _, err := svc.AISend(sess.ID, "把上线功能拆成父子任务，子任务是写测试"); err != nil {
+	if _, err := svc.AISend(sess.ID, "把上线功能拆成父子任务，子任务是写测试", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	select {

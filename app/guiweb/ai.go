@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -131,11 +132,30 @@ func (s *TaskService) AIMessages(sessionID string) ([]*store.AIMessage, error) {
 }
 
 // AISend 追加用户消息并立刻启动一次流式生成（异步：本方法返回即表示消息
-// 已落库、生成已在后台开始，增量经 ai:delta 事件推送）。全局同时只允许
-// 一个生成，冲突报错由前端提示。
-func (s *TaskService) AISend(sessionID, text string) (*store.AIMessage, error) {
-	if strings.TrimSpace(text) == "" {
+// 已落库、生成已在后台开始，增量经 ai:delta 事件推送）。attachments 为
+// 随消息上传的附件元数据（2026-12-15 聊天附件；nil/空 = 纯文本消息）。
+// 文本与附件都为空时报错；全局同时只允许一个生成，冲突报错由前端提示。
+func (s *TaskService) AISend(sessionID, text string, attachments []store.ChatAttachment) (*store.AIMessage, error) {
+	text = strings.TrimSpace(text)
+	if text == "" && len(attachments) == 0 {
 		return nil, fmt.Errorf("消息内容不能为空")
+	}
+	if len(attachments) > store.MaxChatAttachmentsPerMsg {
+		return nil, fmt.Errorf("每条消息最多 %d 个附件", store.MaxChatAttachmentsPerMsg)
+	}
+	seen := make(map[string]bool, len(attachments))
+	for _, att := range attachments {
+		if att.StoredName == "" || seen[att.StoredName] {
+			return nil, fmt.Errorf("附件 %q 缺少存储名或重复", att.FileName)
+		}
+		seen[att.StoredName] = true
+		path, err := s.repo.ChatAttachmentPath(sessionID, att.StoredName)
+		if err != nil {
+			return nil, fmt.Errorf("附件 %q 不可用: %w", att.FileName, err)
+		}
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("附件 %q 的文件不存在，请重新上传", att.FileName)
+		}
 	}
 	cfg, err := s.repo.LoadAIConfig()
 	if err != nil {
@@ -145,7 +165,10 @@ func (s *TaskService) AISend(sessionID, text string) (*store.AIMessage, error) {
 		return nil, fmt.Errorf("尚未配置可用的 AI 模型，请先到设置页完成配置")
 	}
 
-	userMsg, err := s.repo.AppendMessage(sessionID, store.AIMessageInput{Role: store.AIRoleUser, Content: text})
+	attachmentsJSON := store.MarshalChatAttachments(attachments)
+	userMsg, err := s.repo.AppendMessage(sessionID, store.AIMessageInput{
+		Role: store.AIRoleUser, Content: text, AttachmentsJSON: attachmentsJSON,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +176,17 @@ func (s *TaskService) AISend(sessionID, text string) (*store.AIMessage, error) {
 		return nil, err
 	}
 	return userMsg, nil
+}
+
+// AIPutChatAttachment 把内存字节存为聊天附件（粘贴 / 浏览器 File 走这里）。
+func (s *TaskService) AIPutChatAttachment(sessionID, name string, data []byte) (*store.ChatAttachment, error) {
+	return s.repo.AddChatAttachmentBytes(sessionID, name, data)
+}
+
+// AIPutChatAttachmentFromPath 从磁盘路径存为聊天附件（系统文件选择器 /
+// 原生拖放走这里：WebView 里拿不到 File 内容，只能按路径交给 Go 读）。
+func (s *TaskService) AIPutChatAttachmentFromPath(sessionID, path string) (*store.ChatAttachment, error) {
+	return s.repo.AddChatAttachmentFromPath(sessionID, path)
 }
 
 // AICancel 取消当前生成（无生成时空操作）。
@@ -246,7 +280,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 	if snap := aiContextSnapshot(repo); snap != "" {
 		system += "\n\n" + snap
 	}
-	messages := aiTrimMessages(aiConvertMessages(history))
+	messages := aiTrimMessages(aiConvertMessages(repo, history))
 
 	for {
 		req := ai.ChatRequest{System: system, Messages: messages, Tools: tools}
@@ -527,14 +561,61 @@ func aiTrimMessages(msgs []ai.Message) []ai.Message {
 	return trimmed
 }
 
-// aiConvertMessages 持久化历史 → 统一消息（完整回放：user 文本、assistant
-// 文本与工具调用数组、tool 结果——多轮 agent 的历史正确性靠它）。
-func aiConvertMessages(history []*store.AIMessage) []ai.Message {
+// aiAttachmentTextMax 单个文本附件内联进消息的正文字符上限（超长截断）。
+const aiAttachmentTextMax = 40000
+
+// aiUserMessageFrom 把一条 user 消息转成统一消息（2026-12-15 聊天附件）：
+// 原文本为底，文本附件追加「【附件：名】+ 代码块正文」（单文件截 40k 字符），
+// 其余二进制附件注明落盘路径（模型可经 run_command 按路径读取），图片读盘
+// 填 Images（多模态内容，三协议适配器转各家格式）。文件缺失/读取失败以
+// 文字提示代替，不中断回合。aiConvertMessages 的历史回放走同一函数，保证
+// 当轮与回放对模型呈现一致。
+func aiUserMessageFrom(repo *store.TaskRepo, m *store.AIMessage) ai.Message {
+	out := ai.Message{Role: ai.RoleUser, Content: m.Content}
+	attachments := store.UnmarshalChatAttachments(m.AttachmentsJSON)
+	for _, att := range attachments {
+		switch {
+		case att.Kind == store.ChatAttachmentImage:
+			data, err := repo.ReadChatAttachmentBytes(m.SessionID, att)
+			if err != nil {
+				out.Content += fmt.Sprintf("\n\n（图片附件 %s 读取失败，已忽略）", att.FileName)
+				continue
+			}
+			out.Images = append(out.Images, ai.MessageImage{MIME: att.Mime, Data: data})
+		case store.IsTextAttachment(att.FileName, att.Mime):
+			text, err := repo.ReadChatAttachmentText(m.SessionID, att)
+			if err != nil {
+				out.Content += fmt.Sprintf("\n\n（文本附件 %s 读取失败，已忽略）", att.FileName)
+				continue
+			}
+			if text == "" {
+				// 嗅探判为二进制：与二进制附件同一出口
+				if path, perr := repo.ChatAttachmentPath(m.SessionID, att.StoredName); perr == nil {
+					out.Content += fmt.Sprintf("\n\n【附件：%s】已保存到 %s，可用工具按路径读取。", att.FileName, path)
+				}
+				continue
+			}
+			if len(text) > aiAttachmentTextMax {
+				text = text[:aiAttachmentTextMax] + fmt.Sprintf("\n…（已截断，原文 %d 字符）", len(text))
+			}
+			out.Content += fmt.Sprintf("\n\n【附件：%s】\n```\n%s\n```", att.FileName, text)
+		default:
+			if path, err := repo.ChatAttachmentPath(m.SessionID, att.StoredName); err == nil {
+				out.Content += fmt.Sprintf("\n\n【附件：%s】已保存到 %s，可用工具按路径读取。", att.FileName, path)
+			}
+		}
+	}
+	return out
+}
+
+// aiConvertMessages 持久化历史 → 统一消息（完整回放：user 文本与附件、
+// assistant 文本与工具调用数组、tool 结果——多轮 agent 的历史正确性靠它）。
+func aiConvertMessages(repo *store.TaskRepo, history []*store.AIMessage) []ai.Message {
 	out := make([]ai.Message, 0, len(history))
 	for _, m := range history {
 		switch m.Role {
 		case store.AIRoleUser:
-			out = append(out, ai.Message{Role: ai.RoleUser, Content: m.Content})
+			out = append(out, aiUserMessageFrom(repo, m))
 		case store.AIRoleAssistant:
 			msg := ai.Message{Role: ai.RoleAssistant, Content: m.Content}
 			if m.ToolCallsJSON != "" {

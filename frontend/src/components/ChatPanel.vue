@@ -12,8 +12,11 @@ import {
     chatStreaming, chatStreamingText, chatReasoningText, chatReady, chatViewMessages, chatToolRuns,
     isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
     renameSession, deleteSession, chatLayout, setChatLayout,
+    chatDraftAttachments, addDraftPaths, removeDraftAttachment,
+    classifyDraftPaste,
 } from "../chat";
-import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity } from "../chat-logic";
+import { Dialogs } from "@wailsio/runtime";
+import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity, parseAttachments, chatAttachmentURL } from "../chat-logic";
 import type { ChatMessage, ToolState } from "../chat-logic";
 import { confirmAction } from "../confirm";
 
@@ -168,7 +171,8 @@ function scrollToBottom() {
 const draft = ref("");
 const footerEl = ref<HTMLTextAreaElement | null>(null);
 async function sendText(text: string): Promise<boolean> {
-    if (!text.trim() || isStreamingHere() || chatSending.value) return false;
+    if (isStreamingHere() || chatSending.value) return false;
+    if (!text.trim() && chatDraftAttachments.value.length === 0) return false;
     const ok = await send(text);
     if (ok) void nextTick(() => autoGrow());
     return ok;
@@ -176,6 +180,40 @@ async function sendText(text: string): Promise<boolean> {
 async function doSend(e?: KeyboardEvent) {
     if (e?.isComposing) return; // 中文输入法选词回车不发送
     if (await sendText(draft.value)) draft.value = "";
+}
+
+// ---------- 附件（2026-12-15：粘贴 / 选择器 / 拖拽） ----------
+
+// canSend 发送按钮可用口径：文本或附件任一非空。
+const canSend = computed(() => !!draft.value.trim() || chatDraftAttachments.value.length > 0);
+
+// 粘贴：图片/文件进草稿（劫持默认行为），纯文本不拦截。
+function onPaste(e: ClipboardEvent) {
+    void classifyDraftPaste(e);
+}
+
+// 系统文件选择器（Wails 原生对话框返回系统路径，走 store 按路径存）。
+async function pickAttachment() {
+    try {
+        const paths = await Dialogs.OpenFile({
+            Title: "选择附件",
+            AllowsMultipleSelection: true,
+            CanChooseFiles: true,
+            Filters: [],
+        });
+        const list = (Array.isArray(paths) ? paths : []).map(String).filter(Boolean);
+        if (list.length > 0) addDraftPaths(list);
+    } catch {
+        // 用户取消走 reject，静默；真实错误由 addDraftPaths 上传路径提示
+    }
+}
+
+// 消息附件（用户气泡渲染）：图片缩略图 + 文件 chip。
+function msgAttachments(m: ChatMessage) {
+    return m.Role === "user" ? parseAttachments(m.AttachmentsJSON) : [];
+}
+function attURL(m: ChatMessage, storedName: string): string {
+    return chatAttachmentURL(m.SessionID, storedName);
 }
 
 // 输入框随内容增高（上限 6 行），避免固定两行浪费空间。
@@ -365,7 +403,29 @@ function onSessionChange(e: Event) {
                     <template v-for="entry in viewEntries" :key="entry.key">
                         <div v-if="entry.kind === 'message'" class="msg" :class="entry.message.Role">
                             <template v-if="entry.message.Role === 'user'">
-                                <div class="bubble user-bubble">{{ entry.message.Content }}</div>
+                                <div class="bubble user-bubble">
+                                    <template v-if="msgAttachments(entry.message).length > 0">
+                                        <div class="bubble-attachments">
+                                            <template v-for="att in msgAttachments(entry.message)" :key="att.ID || att.StoredName">
+                                                <img
+                                                    v-if="att.Kind === 'image'"
+                                                    :src="attURL(entry.message, att.StoredName)"
+                                                    class="bubble-image"
+                                                    :alt="att.FileName"
+                                                    loading="lazy"
+                                                />
+                                                <a v-else class="bubble-file" :href="attURL(entry.message, att.StoredName)" :download="att.FileName" :title="att.FileName">
+                                                    <svg v-bind="svgAttrs" :width="13" :height="13">
+                                                        <path d="M6 2.5h5.5L15 6v10.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1Z" />
+                                                        <path d="M11.5 2.5V6H15" />
+                                                    </svg>
+                                                    <span>{{ att.FileName }}</span>
+                                                </a>
+                                            </template>
+                                        </div>
+                                    </template>
+                                    <span v-if="entry.message.Content">{{ entry.message.Content }}</span>
+                                </div>
                             </template>
                             <template v-else-if="entry.message.Role === 'assistant'">
                                 <div class="assistant-body" :class="{ streaming: entry.message.ID === STREAMING_ID }">
@@ -454,12 +514,29 @@ function onSessionChange(e: Event) {
                 </div>
 
                 <footer class="chat-footer">
-                    <div class="composer">
+                    <!-- 草稿附件条：图片缩略图 / 文件 chip，各带删除；composer 拖放目标 -->
+                    <div v-if="chatDraftAttachments.length > 0" id="chat-dropzone" class="draft-att-row">
+                        <div v-for="d in chatDraftAttachments" :key="d.localId" class="draft-att">
+                            <img v-if="d.previewUrl" :src="d.previewUrl" class="draft-thumb" :alt="d.name" />
+                            <svg v-else v-bind="svgAttrs" class="draft-file-icon" :width="14" :height="14">
+                                <path d="M6 2.5h5.5L15 6v10.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1Z" />
+                                <path d="M11.5 2.5V6H15" />
+                            </svg>
+                            <span class="draft-att-name" :title="d.name">{{ d.name }}</span>
+                            <button class="draft-att-x" title="移除" aria-label="移除附件" @click="removeDraftAttachment(d.localId)">✕</button>
+                        </div>
+                    </div>
+                    <div class="composer" @paste="onPaste">
+                        <button class="attach-btn" title="附加文件" aria-label="附加文件" @click="pickAttachment">
+                            <svg v-bind="svgAttrs" :width="15" :height="15">
+                                <path d="M11.5 11.5l-3.6 3.6a3.2 3.2 0 0 1-4.5-4.5l6-6a2.2 2.2 0 0 1 3.1 3.1l-5.7 5.7a1.2 1.2 0 0 1-1.7-1.7l5.2-5.2" />
+                            </svg>
+                        </button>
                         <textarea
                             ref="footerEl"
                             v-model="draft"
                             rows="1"
-                            placeholder="问点什么…（回车发送，Shift+回车换行）"
+                            placeholder="问点什么…（回车发送，Shift+回车换行，可粘贴图片或附加文件）"
                             @input="autoGrow"
                             @keydown.enter.exact.prevent="doSend($event)"
                         />
@@ -479,7 +556,7 @@ function onSessionChange(e: Event) {
                             class="send-btn"
                             title="发送"
                             aria-label="发送"
-                            :disabled="chatSending || chatStreaming || !draft.trim()"
+                            :disabled="chatSending || chatStreaming || !canSend"
                             @click="doSend()"
                         >
                             <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M10 15.5V4.5M5.5 9L10 4.5 14.5 9" /></svg>
@@ -907,6 +984,54 @@ function onSessionChange(e: Event) {
     background: var(--hover); color: var(--faint); cursor: default;
 }
 .send-btn.stop { background: var(--danger); }
+
+/* ---------- 附件（草稿条 / 用户气泡） ---------- */
+.draft-att-row {
+    display: flex; flex-wrap: wrap; gap: 6px;
+    margin-bottom: 8px;
+}
+.draft-att {
+    display: inline-flex; align-items: center; gap: 6px;
+    max-width: 220px; padding: 4px 8px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    font-size: 12px;
+}
+.draft-thumb {
+    width: 30px; height: 30px; object-fit: cover; border-radius: 4px; flex-shrink: 0;
+}
+.draft-file-icon { color: var(--muted); flex-shrink: 0; }
+.draft-att-name {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted);
+}
+.draft-att-x {
+    flex-shrink: 0; border: none; background: none; cursor: pointer;
+    color: var(--faint); font-size: 11px; padding: 2px; border-radius: 4px;
+}
+.draft-att-x:hover { color: var(--danger); background: var(--hover); }
+.attach-btn {
+    display: grid; place-items: center; flex-shrink: 0;
+    width: 30px; height: 30px; border-radius: 8px;
+    border: none; background: none; color: var(--muted); cursor: pointer;
+    transition: background .15s, color .15s;
+}
+.attach-btn:hover { background: var(--hover); color: var(--text); }
+.bubble-attachments {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;
+}
+.bubble-image {
+    max-width: 200px; max-height: 160px; border-radius: 8px; border: 1px solid var(--border);
+    display: block;
+}
+.bubble-file {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 12px; color: inherit; text-decoration: none;
+    padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px;
+    background: color-mix(in srgb, var(--hover) 60%, transparent);
+    max-width: 200px;
+}
+.bubble-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bubble-file:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+
 .chat-body::-webkit-scrollbar,
 .rail-list::-webkit-scrollbar,
 .tool-detail::-webkit-scrollbar,

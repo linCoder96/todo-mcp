@@ -4,9 +4,11 @@
 import { reactive, ref } from "vue";
 import { Events } from "@wailsio/runtime";
 import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
+import type { ChatAttachment as StoreChatAttachment } from "./wailsjs/todo-mcp/app/store";
 import { toast } from "./state";
 import { appendDelta, deriveTitle, mergeWireMessages } from "./chat-logic";
 import type { ChatMessage, ChatSession } from "./chat-logic";
+import { bytesToBase64, classifyPaste, MAX_PASTE_BYTES } from "./clipboard";
 
 export const chatOpen = ref(false);
 
@@ -241,25 +243,129 @@ export async function newSession() {
     }
 }
 
-// send 发送一条消息：落库 + 启动生成（流式回包走事件）。
+// ---------- 草稿附件（2026-12-15 聊天附件） ----------
+// 输入框随消息待发的附件。来源三路：粘贴 / 系统选择器 / 原生拖放。bytes
+// 来自浏览器 File（粘贴/选择），path 来自原生文件选择器与拖放（WebView 拿
+// 不到内容，只有系统路径）；previewUrl 是本地对象 URL（图片缩略图，仅展示）。
+export interface DraftAttachment {
+    localId: string;
+    name: string;
+    kind: "image" | "file";
+    bytes?: Uint8Array;
+    path?: string;
+    previewUrl?: string;
+    size: number;
+}
+export const chatDraftAttachments = ref<DraftAttachment[]>([]);
+const MAX_DRAFT_ATTACHMENTS = 6; // 与 Go 侧 MaxChatAttachmentsPerMsg 对齐
+
+let draftSeq = 0;
+
+// addDraftFiles 粘贴 / 浏览器文件来源的草稿附件（File 内容读成字节，
+// 超限或超量拒绝并提示）。
+export async function addDraftFiles(files: File[]): Promise<void> {
+    for (const f of files) {
+        if (chatDraftAttachments.value.length >= MAX_DRAFT_ATTACHMENTS) {
+            toast(`一条消息最多 ${MAX_DRAFT_ATTACHMENTS} 个附件`, "error");
+            return;
+        }
+        if (f.size > MAX_PASTE_BYTES) {
+            toast(`附件 ${f.name} 超过 50 MiB 上限`, "error");
+            continue;
+        }
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        chatDraftAttachments.value = [...chatDraftAttachments.value, {
+            localId: `draft-${Date.now()}-${draftSeq++}`,
+            name: f.name || "附件",
+            kind: f.type.startsWith("image/") ? "image" : "file",
+            bytes,
+            previewUrl: f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined,
+            size: f.size,
+        }];
+    }
+}
+
+// addDraftPaths 原生路径来源的草稿附件（系统选择器 / files-dropped 拖放）。
+export function addDraftPaths(paths: string[]): void {
+    for (const p of paths) {
+        if (chatDraftAttachments.value.length >= MAX_DRAFT_ATTACHMENTS) {
+            toast(`一条消息最多 ${MAX_DRAFT_ATTACHMENTS} 个附件`, "error");
+            return;
+        }
+        const name = p.split(/[\\/]/).pop() || "附件";
+        chatDraftAttachments.value = [...chatDraftAttachments.value, {
+            localId: `draft-${Date.now()}-${draftSeq++}`,
+            name,
+            kind: /\.(png|jpe?g|gif|webp|bmp)$/i.test(name) ? "image" : "file",
+            path: p,
+            size: 0,
+        }];
+    }
+}
+
+export function removeDraftAttachment(localId: string): void {
+    const list = chatDraftAttachments.value;
+    const hit = list.find((d) => d.localId === localId);
+    if (hit?.previewUrl) URL.revokeObjectURL(hit.previewUrl);
+    chatDraftAttachments.value = list.filter((d) => d.localId !== localId);
+}
+
+export function clearDraftAttachments(): void {
+    for (const d of chatDraftAttachments.value) {
+        if (d.previewUrl) URL.revokeObjectURL(d.previewUrl);
+    }
+    chatDraftAttachments.value = [];
+}
+
+// classifyDraftPaste 把粘贴事件分类成草稿附件（图片/文件），返回是否有附件。
+// 纯文本返回 false 不劫持（交给输入框默认行为）。
+export async function classifyDraftPaste(e: ClipboardEvent): Promise<boolean> {
+    const dt = e.clipboardData;
+    if (!dt) return false;
+    const { images, files } = classifyPaste(dt);
+    const all = [...images, ...files];
+    if (all.length === 0) return false;
+    e.preventDefault();
+    await addDraftFiles(all);
+    return true;
+}
+
+// send 发送一条消息（文本与草稿附件任一非空即可）：先逐个上传附件，
+// 再落库 + 启动生成（流式回包走事件）。上传失败保留草稿附件供重试。
 export async function send(text: string): Promise<boolean> {
     const content = text.trim();
-    if (!content || chatSending.value) return false;
+    const drafts = chatDraftAttachments.value;
+    if ((!content && drafts.length === 0) || chatSending.value) return false;
     if (!chatSessionId.value) {
         await newSession();
         if (!chatSessionId.value) return false;
     }
     chatSending.value = true;
     try {
-        const msg = await api.AISend(chatSessionId.value, content);
+        const sessionID = chatSessionId.value;
+        const uploaded: StoreChatAttachment[] = [];
+        for (const d of drafts) {
+            if (d.path) {
+                const att = await api.AIPutChatAttachmentFromPath(sessionID, d.path);
+                if (!att) throw new Error(`附件 ${d.name} 上传失败`);
+                uploaded.push(att);
+            } else if (d.bytes) {
+                if (d.bytes.length > MAX_PASTE_BYTES) throw new Error(`附件 ${d.name} 超过 50 MiB 上限`);
+                const att = await api.AIPutChatAttachment(sessionID, d.name, bytesToBase64(d.bytes));
+                if (!att) throw new Error(`附件 ${d.name} 上传失败`);
+                uploaded.push(att);
+            }
+        }
+        const msg = await api.AISend(sessionID, content, uploaded);
         chatMessages.value = [...chatMessages.value, msg as unknown as ChatMessage];
+        clearDraftAttachments();
         chatStreaming.value = true;
         chatStreamingSession.value = chatSessionId.value;
         chatStreamingText.value = "";
-        // 首条消息自动命名（「新会话」且只有这一条时）
+        // 首条消息自动命名（「新会话」且只有这一条时）：文本优先，空文本用首个附件名
         const session = chatSessions.value.find((s) => s.ID === chatSessionId.value);
         if (session && session.Title === "新会话" && chatMessages.value.length === 1) {
-            const title = deriveTitle(content);
+            const title = deriveTitle(content || drafts[0]?.name || "");
             session.Title = title;
             void api.AIRenameSession(session.ID, title).catch(() => { /* 命名失败不打扰 */ });
         }

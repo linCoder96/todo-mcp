@@ -5,6 +5,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -41,8 +42,14 @@ func (p *anthropicProvider) Protocol() string { return "anthropic" }
 
 // --- 请求 wire ---
 
+type anthropicImageSourceWire struct {
+	Type      string `json:"type"`       // 恒为 base64
+	MediaType string `json:"media_type"` // image/png 等
+	Data      string `json:"data"`       // base64
+}
+
 type anthropicBlockWire struct {
-	Type string `json:"type"` // text | tool_use | tool_result
+	Type string `json:"type"` // text | tool_use | tool_result | image
 	Text string `json:"text,omitempty"`
 	// tool_use
 	ID    string          `json:"id,omitempty"`
@@ -51,6 +58,8 @@ type anthropicBlockWire struct {
 	// tool_result
 	ToolUseID string `json:"tool_use_id,omitempty"`
 	Content   string `json:"content,omitempty"`
+	// image
+	Source *anthropicImageSourceWire `json:"source,omitempty"`
 }
 
 type anthropicMessageWire struct {
@@ -89,7 +98,19 @@ func toAnthropicMessages(req ChatRequest) []anthropicMessageWire {
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			appendBlocks("user", anthropicBlockWire{Type: "text", Text: m.Content})
+			// 图片块在前、文本块在后（多模态惯例；无图退化为纯 text 块）
+			for _, img := range m.Images {
+				appendBlocks("user", anthropicBlockWire{
+					Type: "image",
+					Source: &anthropicImageSourceWire{
+						Type: "base64", MediaType: img.MIME,
+						Data: base64.StdEncoding.EncodeToString(img.Data),
+					},
+				})
+			}
+			if m.Content != "" || len(m.Images) == 0 {
+				appendBlocks("user", anthropicBlockWire{Type: "text", Text: m.Content})
+			}
 		case RoleAssistant:
 			var blocks []anthropicBlockWire
 			if m.Content != "" {

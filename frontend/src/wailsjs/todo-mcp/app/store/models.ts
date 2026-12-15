@@ -103,6 +103,7 @@ export class AIConfig {
  * 角色各取所需：assistant 只可能带 ToolCallsJSON，tool 只带后两者。
  * DurationMs 是该消息对应生成的毫秒耗时：assistant 记整轮生成，tool 记该次
  * 工具执行；user 消息与存量消息为 nil（前端按「无耗时」隐藏）。
+ * AttachmentsJSON 是 user 消息的附件元数据数组 JSON（2026-12-15 v18，可空）。
  */
 export class AIMessage {
     "ID": string;
@@ -124,6 +125,11 @@ export class AIMessage {
      * tool：被调用的工具名
      */
     "ToolName": string;
+
+    /**
+     * user：附件元数据 JSON 数组（可空）
+     */
+    "AttachmentsJSON": string;
     "CreatedAt": number;
     "DurationMs": number | null;
 
@@ -149,6 +155,9 @@ export class AIMessage {
         }
         if (!("ToolName" in $$source)) {
             this["ToolName"] = "";
+        }
+        if (!("AttachmentsJSON" in $$source)) {
+            this["AttachmentsJSON"] = "";
         }
         if (!("CreatedAt" in $$source)) {
             this["CreatedAt"] = 0;
@@ -203,6 +212,64 @@ export class AISession {
     static createFrom($$source: any = {}): AISession {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new AISession($$parsedSource as Partial<AISession>);
+    }
+}
+
+/**
+ * ChatAttachment 是一个聊天附件的元数据（对应 ai_messages.attachments_json
+ * 数组里的一项）。StoredName 是磁盘文件名（uuid+ext），前端凭
+ * /chat-attachment/<session>/<stored> 回放缩略图。
+ */
+export class ChatAttachment {
+    "id": string;
+    "sessionId": string;
+    "fileName": string;
+    "mime": string;
+    "size": number;
+    "storedName": string;
+
+    /**
+     * image / file
+     */
+    "kind": string;
+    "createdAt": number;
+
+    /** Creates a new ChatAttachment instance. */
+    constructor($$source: Partial<ChatAttachment> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("sessionId" in $$source)) {
+            this["sessionId"] = "";
+        }
+        if (!("fileName" in $$source)) {
+            this["fileName"] = "";
+        }
+        if (!("mime" in $$source)) {
+            this["mime"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+        if (!("storedName" in $$source)) {
+            this["storedName"] = "";
+        }
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("createdAt" in $$source)) {
+            this["createdAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ChatAttachment instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ChatAttachment {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ChatAttachment($$parsedSource as Partial<ChatAttachment>);
     }
 }
 

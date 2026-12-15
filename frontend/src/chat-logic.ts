@@ -14,10 +14,57 @@ export interface ChatMessage {
     ToolCallsJSON?: string;
     ToolCallID?: string;
     ToolName?: string;
+    AttachmentsJSON?: string;
     CreatedAt: number;
     /** 该消息对应生成的毫秒耗时；null/undefined = 无耗时（user 消息或存量） */
     DurationMs?: number | null;
     Reasoning?: string;
+}
+
+// ChatAttachment 与 Go store.ChatAttachment 的 wire 形状一致（消息
+// AttachmentsJSON 数组里的一项）。
+export interface ChatAttachment {
+    ID: string;
+    SessionID: string;
+    FileName: string;
+    Mime: string;
+    Size: number;
+    StoredName: string;
+    Kind: "image" | "file";
+    CreatedAt: number;
+}
+
+// parseAttachments 宽容解析消息的 AttachmentsJSON（非法 JSON / 空串 /
+// 非数组返回空；缺字段的项按零值保留——展示层只看 fileName/storedName）。
+export function parseAttachments(json: string | undefined | null): ChatAttachment[] {
+    if (!json) return [];
+    try {
+        const raw = JSON.parse(json) as unknown;
+        if (!Array.isArray(raw)) return [];
+        const out: ChatAttachment[] = [];
+        for (const a of raw) {
+            const item = a as Record<string, unknown>;
+            if (typeof item?.storedName !== "string" || !item.storedName) continue;
+            out.push({
+                ID: typeof item.id === "string" ? item.id : "",
+                SessionID: typeof item.sessionId === "string" ? item.sessionId : "",
+                FileName: typeof item.fileName === "string" ? item.fileName : "附件",
+                Mime: typeof item.mime === "string" ? item.mime : "",
+                Size: typeof item.size === "number" ? item.size : 0,
+                StoredName: item.storedName,
+                Kind: item.kind === "image" ? "image" : "file",
+                CreatedAt: typeof item.createdAt === "number" ? item.createdAt : 0,
+            });
+        }
+        return out;
+    } catch {
+        return [];
+    }
+}
+
+// chatAttachmentURL 聊天附件回放 URL（/chat-attachment 路由，Go 侧流式回文件）。
+export function chatAttachmentURL(sessionID: string, storedName: string): string {
+    return `/chat-attachment/${encodeURIComponent(sessionID)}/${encodeURIComponent(storedName)}`;
 }
 
 // ChatSession 与 Go store.AISession 的 wire 形状一致。

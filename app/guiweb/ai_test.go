@@ -3,9 +3,12 @@
 package guiweb
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -108,7 +111,7 @@ func TestAISendLifecycle(t *testing.T) {
 	}
 
 	// 未配置模型 → 明确报错
-	if _, err := svc.AISend(sess.ID, "你好"); err == nil || !strings.Contains(err.Error(), "设置页") {
+	if _, err := svc.AISend(sess.ID, "你好", nil); err == nil || !strings.Contains(err.Error(), "设置页") {
 		t.Fatalf("未配置应报错: %v", err)
 	}
 	if _, err := svc.AISaveConfig(store.AIConfig{
@@ -117,7 +120,7 @@ func TestAISendLifecycle(t *testing.T) {
 		t.Fatalf("存配置失败: %v", err)
 	}
 
-	userMsg, err := svc.AISend(sess.ID, "你好")
+	userMsg, err := svc.AISend(sess.ID, "你好", nil)
 	if err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
@@ -164,10 +167,10 @@ func TestAISendConflict(t *testing.T) {
 		t.Fatalf("存配置失败: %v", err)
 	}
 	sess, _ := svc.AINewSession("")
-	if _, err := svc.AISend(sess.ID, "第一条"); err != nil {
+	if _, err := svc.AISend(sess.ID, "第一条", nil); err != nil {
 		t.Fatalf("第一次发送失败: %v", err)
 	}
-	if _, err := svc.AISend(sess.ID, "第二条"); err == nil || !strings.Contains(err.Error(), "正在生成") {
+	if _, err := svc.AISend(sess.ID, "第二条", nil); err == nil || !strings.Contains(err.Error(), "正在生成") {
 		t.Fatalf("并发发送应报冲突: %v", err)
 	}
 	close(gate) // 放行
@@ -192,7 +195,7 @@ func TestAICancel(t *testing.T) {
 		t.Fatalf("存配置失败: %v", err)
 	}
 	sess, _ := svc.AINewSession("")
-	if _, err := svc.AISend(sess.ID, "长问题"); err != nil {
+	if _, err := svc.AISend(sess.ID, "长问题", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	svc.AICancel()
@@ -228,7 +231,7 @@ func TestAIDeleteSessionCancelsGeneration(t *testing.T) {
 		t.Fatalf("存配置失败: %v", err)
 	}
 	sess, _ := svc.AINewSession("")
-	if _, err := svc.AISend(sess.ID, "长问题"); err != nil {
+	if _, err := svc.AISend(sess.ID, "长问题", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	if err := svc.AIDeleteSession(sess.ID); err != nil {
@@ -248,7 +251,7 @@ func TestAIDeleteSessionCancelsGeneration(t *testing.T) {
 	}
 	// 生成通道已释放：能立刻开启下一回合
 	sess2, _ := svc.AINewSession("")
-	if _, err := svc.AISend(sess2.ID, "再来一条"); err != nil {
+	if _, err := svc.AISend(sess2.ID, "再来一条", nil); err != nil {
 		t.Fatalf("删除后应可立即重新生成: %v", err)
 	}
 	svc.AICancel()
@@ -390,7 +393,7 @@ func TestAIAgentToolLoop(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("存配置失败: %v", err)
 	}
-	if _, err := svc.AISend(sess.ID, "帮我建个任务：写周报"); err != nil {
+	if _, err := svc.AISend(sess.ID, "帮我建个任务：写周报", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	select {
@@ -489,7 +492,7 @@ func TestAIAgentToolErrorFeedsBack(t *testing.T) {
 		t.Fatalf("存配置失败: %v", err)
 	}
 	sess, _ := svc.AINewSession("")
-	if _, err := svc.AISend(sess.ID, "完成任务 xyz"); err != nil {
+	if _, err := svc.AISend(sess.ID, "完成任务 xyz", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	select {
@@ -558,7 +561,7 @@ func TestAIAgentWebSearch(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("存配置失败: %v", err)
 	}
-	if _, err := svc.AISend(sess.ID, "搜一下 wails v3 是什么"); err != nil {
+	if _, err := svc.AISend(sess.ID, "搜一下 wails v3 是什么", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	select {
@@ -641,7 +644,7 @@ func TestAIWebSearchDisabled(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("存配置失败: %v", err)
 	}
-	if _, err := svc.AISend(sess.ID, "搜一下"); err != nil {
+	if _, err := svc.AISend(sess.ID, "搜一下", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 	select {
@@ -694,7 +697,7 @@ func TestAIAgentCancelMidLoop(t *testing.T) {
 		t.Fatalf("存配置失败: %v", err)
 	}
 	sess, _ := svc.AINewSession("")
-	if _, err := svc.AISend(sess.ID, "统计一下"); err != nil {
+	if _, err := svc.AISend(sess.ID, "统计一下", nil); err != nil {
 		t.Fatalf("发送失败: %v", err)
 	}
 
@@ -722,4 +725,135 @@ func TestAIAgentCancelMidLoop(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("等待取消超时")
 	}
+}
+
+// TestAISendWithAttachments：带附件发送——图片转多模态内容、文本文件内联
+// 正文、二进制只给路径；attachments_json 落库可回放；历史转换两轮一致。
+func TestAISendWithAttachments(t *testing.T) {
+	var gotBodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotBodies = append(gotBodies, body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"收到"}}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}]}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	svc, repo := newTestService(t)
+	if _, err := svc.AISaveConfig(store.AIConfig{Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m"}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	sess, err := svc.AINewSession("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 三个附件：一张 png、一个文本 md、一个二进制
+	png := testChatPNG(t)
+	img, err := svc.AIPutChatAttachment(sess.ID, "截图.png", png)
+	if err != nil {
+		t.Fatalf("上传图片失败: %v", err)
+	}
+	txt, err := svc.AIPutChatAttachment(sess.ID, "说明.md", []byte("# 标题\n正文内容"))
+	if err != nil {
+		t.Fatalf("上传文本失败: %v", err)
+	}
+	bin, err := svc.AIPutChatAttachment(sess.ID, "数据.bin", []byte{0x00, 0x01, 0x02, 0x00, 0x03})
+	if err != nil {
+		t.Fatalf("上传二进制失败: %v", err)
+	}
+
+	msg, err := svc.AISend(sess.ID, "看看这些", []store.ChatAttachment{*img, *txt, *bin})
+	if err != nil {
+		t.Fatalf("带附件发送失败: %v", err)
+	}
+	if msg.AttachmentsJSON == "" || !strings.Contains(msg.AttachmentsJSON, img.StoredName) {
+		t.Fatalf("attachments_json 未落库: %q", msg.AttachmentsJSON)
+	}
+
+	// 等生成完成（事件流收口）
+	_, done, _ := aiCaptureEvents(t)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("生成超时")
+	}
+
+	if len(gotBodies) == 0 {
+		t.Fatal("假端点未收到请求")
+	}
+	// user 消息在 system 之后，按 role 定位
+	var content []any
+	for _, m := range gotBodies[0]["messages"].([]any) {
+		mm := m.(map[string]any)
+		if mm["role"] == "user" {
+			content = mm["content"].([]any)
+			break
+		}
+	}
+	if content == nil {
+		t.Fatal("请求里没有 user 消息")
+	}
+	// parts：text + 1 image_url（文本/二进制并入正文）
+	imgParts := 0
+	for _, p := range content {
+		if p.(map[string]any)["type"] == "image_url" {
+			imgParts++
+		}
+	}
+	if imgParts != 1 {
+		t.Fatalf("应发 1 个图片 part，实际 %d: %+v", imgParts, content)
+	}
+	// 文本附件正文与二进制路径都进消息正文
+	var allText string
+	for _, p := range content {
+		if pt, ok := p.(map[string]any)["text"].(string); ok {
+			allText += pt
+		}
+	}
+	if !strings.Contains(allText, "正文内容") || !strings.Contains(allText, "【附件：说明.md】") {
+		t.Fatalf("文本附件未内联: %q", allText)
+	}
+	if !strings.Contains(allText, "【附件：数据.bin】") {
+		t.Fatalf("二进制附件未给路径: %q", allText)
+	}
+
+	// 历史回放（第二轮发送）与当轮一致：正文含附件、图片 part 数不变
+	msgs, err := repo.ListMessages(sess.ID)
+	if err != nil || len(msgs) == 0 {
+		t.Fatalf("读回消息失败: %v", err)
+	}
+	converted := aiConvertMessages(repo, msgs)
+	if len(converted) == 0 {
+		t.Fatal("历史转换结果为空")
+	}
+	first := converted[0]
+	if len(first.Images) != 1 || first.Images[0].MIME != "image/png" {
+		t.Fatalf("回放应带 1 张图: %+v", first.Images)
+	}
+	if !strings.Contains(first.Content, "正文内容") || !strings.Contains(first.Content, "数据.bin") {
+		t.Fatalf("回放正文缺附件内容: %q", first.Content)
+	}
+
+	// 超量附件被拒绝
+	if _, err := svc.AISend(sess.ID, "再来", make([]store.ChatAttachment, store.MaxChatAttachmentsPerMsg+1)); err == nil {
+		t.Fatal("超量附件应报错")
+	}
+	// 文本与附件都空被拒绝
+	if _, err := svc.AISend(sess.ID, "  ", nil); err == nil {
+		t.Fatal("空消息应报错")
+	}
+}
+
+// testChatPNG 生成最小 PNG 字节（guiweb 测试内自足，不依赖 store 内部测试符号）。
+func testChatPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

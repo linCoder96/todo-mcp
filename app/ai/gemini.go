@@ -6,6 +6,7 @@ package ai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -49,10 +50,17 @@ type geminiFunctionResponseWire struct {
 	Response map[string]any `json:"response"` // 必须是 JSON 对象
 }
 
+// geminiInlineWire 是内联二进制 part（多模态图片输入）。
+type geminiInlineWire struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"` // base64
+}
+
 type geminiPartWire struct {
 	Text             string                      `json:"text,omitempty"`
 	FunctionCall     *geminiFunctionCallWire     `json:"functionCall,omitempty"`
 	FunctionResponse *geminiFunctionResponseWire `json:"functionResponse,omitempty"`
+	InlineData       *geminiInlineWire           `json:"inlineData,omitempty"`
 }
 
 type geminiContentWire struct {
@@ -87,7 +95,16 @@ func toGeminiContents(req ChatRequest) ([]geminiContentWire, error) {
 	for _, m := range req.Messages {
 		switch m.Role {
 		case RoleUser:
-			appendParts("user", geminiPartWire{Text: m.Content})
+			// 图片 part 在前、文本 part 在后；无图退化为纯文本 part。
+			for _, img := range m.Images {
+				appendParts("user", geminiPartWire{InlineData: &geminiInlineWire{
+					MimeType: img.MIME,
+					Data:     base64.StdEncoding.EncodeToString(img.Data),
+				}})
+			}
+			if m.Content != "" || len(m.Images) == 0 {
+				appendParts("user", geminiPartWire{Text: m.Content})
+			}
 		case RoleAssistant:
 			var parts []geminiPartWire
 			if m.Content != "" {
