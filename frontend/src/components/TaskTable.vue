@@ -6,7 +6,7 @@ import { computed, ref } from "vue";
 import type { Field, Task } from "../format";
 import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, remainingLabel, toDatetimeLocal } from "../format";
 import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectIds, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask, clearSelection } from "../state";
-import { childProgressByParent, groupSubtaskRows, groupSubtasksInGroup } from "../subtask";
+import { childProgressByParent, groupSubtaskRows } from "../subtask";
 import { describeCron } from "../recurrence";
 import { openDetail } from "../detail";
 import ScheduleEditor from "./ScheduleEditor.vue";

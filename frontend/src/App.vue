@@ -17,7 +17,8 @@ import ChatPanel from "./components/ChatPanel.vue";
 import { loading, result, state, flatTasks, setSearch, clearSelection, selection, stageAttachments, attachToTask, toast, savePrefsSoon, type StagedAttach } from "./state";
 import { mode, resolvedTheme, toggleMode } from "./theme";
 import { detailTaskId } from "./detail";
-import { chatOpen, openChat, closeChat } from "./chat";
+import { chatOpen, chatUnread, chatStreaming, openChat, closeChat } from "./chat";
+import { badgeText } from "./chat-logic";
 import { confirmState } from "./confirm";
 import { classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "./clipboard";
 
@@ -133,8 +134,15 @@ const footerStats = computed(() => {
                 :class="{ active: activeSection === sec }"
                 @click="activeSection = sec"
             >{{ sec }}</button>
-            <button class="nav-btn ai-btn" :class="{ active: chatOpen }" title="AI 助手（对话操作待办）" @click="chatOpen ? closeChat() : openChat()">
+            <button
+                class="nav-btn ai-btn"
+                :class="{ active: chatOpen, busy: chatStreaming && !chatOpen }"
+                title="AI 助手（对话操作待办）"
+                @click="chatOpen ? closeChat() : openChat()"
+            >
                 ✦ AI 助手
+                <!-- 面板关着时收到回复/出错：徽标 + 脉冲，明显提醒回来看 -->
+                <span v-if="chatUnread > 0" class="ai-badge" aria-label="有新回复">{{ badgeText(chatUnread) }}</span>
             </button>
         </nav>
         <div v-if="activeSection === '任务清单'" class="main-panel">
@@ -372,6 +380,7 @@ body {
 }
 /* AI 助手入口：与导航同列但视觉上稍微跳出来（主色描边，激活时填充） */
 .nav-btn.ai-btn {
+    position: relative;
     margin-top: auto;
     border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
     color: var(--primary);
@@ -382,6 +391,31 @@ body {
     color: var(--primary-text);
 }
 .nav-btn.ai-btn.active::before { display: none; }
+/* 未读回复徽标：右上角主色圆点，脉冲放大吸引注意；数字 ≤9 显示，超出 9+。 */
+.ai-badge {
+    position: absolute; top: -6px; right: -6px;
+    min-width: 16px; height: 16px;
+    padding: 0 4px;
+    display: grid; place-items: center;
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--primary-text);
+    font-size: 10px; font-weight: 700; line-height: 1;
+    box-shadow: 0 0 0 2px var(--card);
+    animation: ai-badge-pulse 1.4s ease-in-out infinite;
+}
+@keyframes ai-badge-pulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 0 0 2px var(--card); }
+    50% { transform: scale(1.18); box-shadow: 0 0 0 2px var(--card), 0 0 10px color-mix(in srgb, var(--primary) 55%, transparent); }
+}
+/* 生成中（面板关着）：按钮呼吸，表示助手还在干活。 */
+.nav-btn.ai-btn.busy {
+    animation: ai-busy-breath 1.6s ease-in-out infinite;
+}
+@keyframes ai-busy-breath {
+    0%, 100% { border-color: color-mix(in srgb, var(--primary) 40%, transparent); }
+    50% { border-color: color-mix(in srgb, var(--primary) 85%, transparent); box-shadow: 0 0 8px color-mix(in srgb, var(--primary) 35%, transparent); }
+}
 .main-panel { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
 /* 底部状态条：当前视图（筛选后）的任务构成 + 右侧上下文 chips。
