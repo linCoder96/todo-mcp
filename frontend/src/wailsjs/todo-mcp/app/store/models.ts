@@ -653,6 +653,121 @@ export class SortKey {
 }
 
 /**
+ * StorageDirState 是「选择目录」后的探测结果，供前端决定复制还是直接采用。
+ */
+export class StorageDirState {
+    "path": string;
+    "exists": boolean;
+    "empty": boolean;
+
+    /**
+     * 目录里已有 todo.db
+     */
+    "has_database": boolean;
+
+    /**
+     * 已有 images/files/docs/skills 之一
+     */
+    "has_data": boolean;
+
+    /** Creates a new StorageDirState instance. */
+    constructor($$source: Partial<StorageDirState> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("exists" in $$source)) {
+            this["exists"] = false;
+        }
+        if (!("empty" in $$source)) {
+            this["empty"] = false;
+        }
+        if (!("has_database" in $$source)) {
+            this["has_database"] = false;
+        }
+        if (!("has_data" in $$source)) {
+            this["has_data"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StorageDirState instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StorageDirState {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StorageDirState($$parsedSource as Partial<StorageDirState>);
+    }
+}
+
+/**
+ * StorageInfo 是设置页展示的存储概况。
+ */
+export class StorageInfo {
+    /**
+     * 当前生效的数据根目录
+     */
+    "dir": string;
+
+    /**
+     * 默认位置（指针文件所在目录）
+     */
+    "default_dir": string;
+
+    /**
+     * 当前数据库文件
+     */
+    "db_path": string;
+
+    /**
+     * AI 技能目录
+     */
+    "skills_dir": string;
+
+    /**
+     * 是否用户配置的位置
+     */
+    "custom": boolean;
+
+    /**
+     * 数据库文件字节数
+     */
+    "db_size": number;
+
+    /** Creates a new StorageInfo instance. */
+    constructor($$source: Partial<StorageInfo> = {}) {
+        if (!("dir" in $$source)) {
+            this["dir"] = "";
+        }
+        if (!("default_dir" in $$source)) {
+            this["default_dir"] = "";
+        }
+        if (!("db_path" in $$source)) {
+            this["db_path"] = "";
+        }
+        if (!("skills_dir" in $$source)) {
+            this["skills_dir"] = "";
+        }
+        if (!("custom" in $$source)) {
+            this["custom"] = false;
+        }
+        if (!("db_size" in $$source)) {
+            this["db_size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StorageInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StorageInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StorageInfo($$parsedSource as Partial<StorageInfo>);
+    }
+}
+
+/**
  * Task 是 tasks 表的存储层模型。
  * 
  * 时间列为 UTC epoch 毫秒整数；可空列用指针表达，nil → 序列化为 JSON null。
@@ -685,6 +800,12 @@ export class Task {
      * 0=待开始 1=进行中 2=已完成（见 status.go）
      */
     "Status": number;
+
+    /**
+     * Recurrence 是任务定时/重复规则（2026-12-15）：NULL 或空串 = 未定时；非空 =
+     * 标准 5 段 cron（分 时 日 月 周）。日历按它在可见窗口内虚拟展开各次发生日。
+     */
+    "Recurrence": string | null;
     "ArchivedAt": number | null;
     "CompletedAt": number | null;
     "CreatedAt": number;
@@ -743,6 +864,9 @@ export class Task {
         if (!("Status" in $$source)) {
             this["Status"] = 0;
         }
+        if (!("Recurrence" in $$source)) {
+            this["Recurrence"] = null;
+        }
         if (!("ArchivedAt" in $$source)) {
             this["ArchivedAt"] = null;
         }
@@ -775,18 +899,18 @@ export class Task {
      * Creates a new Task instance from a string or object.
      */
     static createFrom($$source: any = {}): Task {
-        const $$createField12_0 = $$createType12;
-        const $$createField13_0 = $$createType14;
-        const $$createField14_0 = $$createType16;
+        const $$createField13_0 = $$createType12;
+        const $$createField14_0 = $$createType14;
+        const $$createField15_0 = $$createType16;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Values" in $$parsedSource) {
-            $$parsedSource["Values"] = $$createField12_0($$parsedSource["Values"]);
+            $$parsedSource["Values"] = $$createField13_0($$parsedSource["Values"]);
         }
         if ("Images" in $$parsedSource) {
-            $$parsedSource["Images"] = $$createField13_0($$parsedSource["Images"]);
+            $$parsedSource["Images"] = $$createField14_0($$parsedSource["Images"]);
         }
         if ("Files" in $$parsedSource) {
-            $$parsedSource["Files"] = $$createField14_0($$parsedSource["Files"]);
+            $$parsedSource["Files"] = $$createField15_0($$parsedSource["Files"]);
         }
         return new Task($$parsedSource as Partial<Task>);
     }
@@ -985,6 +1109,11 @@ export class TaskInput {
     "StartAt": number | null;
 
     /**
+     * Recurrence 是定时规则（2026-12-15）：nil/空串 = 未定时；非空 = 5 段 cron。
+     */
+    "Recurrence": string | null;
+
+    /**
      * Values 是创建时的自定义字段值（协议形状，键=字段名，见 value.go 头注释）。
      */
     "Values": { [_ in string]?: json$0.RawMessage };
@@ -1009,6 +1138,9 @@ export class TaskInput {
         if (!("StartAt" in $$source)) {
             this["StartAt"] = null;
         }
+        if (!("Recurrence" in $$source)) {
+            this["Recurrence"] = null;
+        }
         if (!("Values" in $$source)) {
             this["Values"] = {};
         }
@@ -1020,10 +1152,10 @@ export class TaskInput {
      * Creates a new TaskInput instance from a string or object.
      */
     static createFrom($$source: any = {}): TaskInput {
-        const $$createField6_0 = $$createType12;
+        const $$createField7_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Values" in $$parsedSource) {
-            $$parsedSource["Values"] = $$createField6_0($$parsedSource["Values"]);
+            $$parsedSource["Values"] = $$createField7_0($$parsedSource["Values"]);
         }
         return new TaskInput($$parsedSource as Partial<TaskInput>);
     }
@@ -1055,6 +1187,12 @@ export class TaskPatch {
     "parent_id"?: string | null;
 
     /**
+     * Recurrence 是定时规则补丁（2026-12-15）：缺席 = 不动；显式 null = 清除定时；
+     * 有值 = 设为该 5 段 cron（写入前经 ValidateRecurrence 校验，非法即报错）。
+     */
+    "recurrence"?: string | null;
+
+    /**
      * Values 是自定义字段值补丁（键=字段名）：
      *   整个 values 缺席 → 全部自定义值不动；值为 null 的键 → 清空该字段；有值 → 设置。
      */
@@ -1070,10 +1208,10 @@ export class TaskPatch {
      * Creates a new TaskPatch instance from a string or object.
      */
     static createFrom($$source: any = {}): TaskPatch {
-        const $$createField6_0 = $$createType18;
+        const $$createField7_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
-            $$parsedSource["values"] = $$createField6_0($$parsedSource["values"]);
+            $$parsedSource["values"] = $$createField7_0($$parsedSource["values"]);
         }
         return new TaskPatch($$parsedSource as Partial<TaskPatch>);
     }
@@ -1195,6 +1333,17 @@ export class ViewPrefs {
      * 空 = 旧偏好/首启，按跟随系统处理。
      */
     "theme_mode"?: string;
+
+    /**
+     * FontFamily 是界面字体（2026-12-14）：CSS font-family 家族名；
+     * 空 = 系统默认（Segoe UI / 微软雅黑兜底）。
+     */
+    "font_family"?: string;
+
+    /**
+     * FontScale 是界面缩放（跟随字号档位）：0/1 = 标准，其余为 0.85~1.5 的倍数。
+     */
+    "font_scale"?: number;
 
     /** Creates a new ViewPrefs instance. */
     constructor($$source: Partial<ViewPrefs> = {}) {

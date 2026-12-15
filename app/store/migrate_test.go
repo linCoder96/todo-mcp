@@ -294,3 +294,36 @@ func TestMigrateV16RunCommandColumn(t *testing.T) {
 		t.Fatalf("列应可写: %v", err)
 	}
 }
+
+// TestMigrateV17RecurrenceColumn：v17 给 tasks 加 recurrence（任务定时，2026-12-15）。
+// 升级后存量任务 recurrence 必须全 NULL（旧行为零变化），且列真实可写。COUNT(recurrence)
+// 在列缺失时直接报 SQL 错，顺带当列存在性断言用。
+func TestMigrateV17RecurrenceColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "todo.db")
+	buildDBAt(t, path, 16) // 搭一个 v16 库并写入存量任务
+	old := rawOpen(t, path)
+	if _, err := old.Exec(`INSERT INTO tasks (id, title, priority, status, created_at, updated_at)
+		VALUES ('0old-task', '存量任务', 0, 0, 1765000000000, 1765000000000)`); err != nil {
+		t.Fatalf("搭存量任务失败: %v", err)
+	}
+	_ = old.Close()
+
+	db, err := OpenAt(path)
+	if err != nil {
+		t.Fatalf("打开应完成迁移: %v", err)
+	}
+	defer db.Close()
+	if got := userVersion(t, db); got != latestVersion {
+		t.Fatalf("应升到 v%d，得到 v%d", latestVersion, got)
+	}
+	var total, withRecurrence int
+	if err := db.QueryRow(`SELECT COUNT(*), COUNT(recurrence) FROM tasks`).Scan(&total, &withRecurrence); err != nil {
+		t.Fatalf("读 recurrence 失败（列缺失?）: %v", err)
+	}
+	if total != 1 || withRecurrence != 0 {
+		t.Fatalf("存量任务应 1 行且 recurrence 全 NULL，得到 total=%d withRecurrence=%d", total, withRecurrence)
+	}
+	if _, err := db.Exec(`UPDATE tasks SET recurrence = '0 9 * * 1-5' WHERE id = '0old-task'`); err != nil {
+		t.Fatalf("recurrence 列应可写: %v", err)
+	}
+}

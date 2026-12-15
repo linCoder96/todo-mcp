@@ -189,9 +189,9 @@ npx @modelcontextprotocol/inspector
 
 | 工具 | 用途 |
 |---|---|
-| `create_task` | 创建任务:`title` 必填;`description`、`priority`(0 无 / 1 低 / 2 中 / 3 高)、`due_at`(RFC3339)、自定义字段 `values` 可选。**新建默认状态为待开始(0)**。`parent_id` 可选(2026-12-11 父子任务):挂为该任务的子任务——单层口径,父必须是顶层任务且未完成、未归档,否则报错 |
-| `list_tasks` | 查询:状态/归档筛选、`filter`(任意字段条件,≤10 条 AND)、`sort`(≤3 键)、`group_by`(分组);分页 `limit`(≤200)/`offset`。`parent_id`(2026-12-11 父子任务):传任务 id=只取其直接子任务;传 `"null"`=只取顶层任务;缺省=不过滤。任务出参含 `parent_id`(null=顶层) |
-| `update_task` | 部分更新:只改出现的字段;`description`/`due_at` 传 `null` 表示清空。`parent_id`(2026-12-11 父子任务):任务 id=换父;`null`=回到顶层;自身已有子任务时不能换父(会形成三层) |
+| `create_task` | 创建任务:`title` 必填;`description`、`priority`(0 无 / 1 低 / 2 中 / 3 高)、`due_at`(RFC3339)、`recurrence`(定时规则,5 段 cron「分 时 日 月 周」,如 `0 9 * * 1-5`)、自定义字段 `values` 可选。**新建默认状态为待开始(0)**。`parent_id` 可选(2026-12-11 父子任务):挂为该任务的子任务——单层口径,父必须是顶层任务且未完成、未归档,否则报错 |
+| `list_tasks` | 查询:状态/归档筛选、`filter`(任意字段条件,≤10 条 AND)、`sort`(≤3 键)、`group_by`(分组);分页 `limit`(≤200)/`offset`。`parent_id`(2026-12-11 父子任务):传任务 id=只取其直接子任务;传 `"null"`=只取顶层任务;缺省=不过滤。任务出参含 `parent_id`(null=顶层)与 `recurrence`(null=未定时) |
+| `update_task` | 部分更新:只改出现的字段;`description`/`due_at`/`recurrence` 传 `null` 表示清空(`recurrence` 亦可传空串清空)。`parent_id`(2026-12-11 父子任务):任务 id=换父;`null`=回到顶层;自身已有子任务时不能换父(会形成三层) |
 | `start_task` | 把待开始任务标记为进行中(status=1);agent 认领/开始处理时调用。已完成的任务不能直接开始 |
 | `complete_task` | 标记完成(status=2,记 `completed_at`)。**父任务存在未完成子任务时拒绝**,错误信息列出未完成子任务标题(2026-12-11 拒绝式语义) |
 | `reopen_task` | 撤销完成:回到待开始(status=0),`completed_at` 置空;已归档任务一并退出归档(幂等) |
@@ -240,7 +240,7 @@ npx @modelcontextprotocol/inspector
 
 | 工具 | 用途 |
 |---|---|
-| `batch_create` | 一次创建多条任务(1~100 条):`tasks` 数组,每项同 `create_task` 入参。**每条独立成败**,结果按入参顺序逐条回显 `ok`/`id`/`task` 或 `error` |
+| `batch_create` | 一次创建多条任务(1~100 条):`tasks` 数组,每项同 `create_task` 入参(含 `recurrence`)。**每条独立成败**,结果按入参顺序逐条回显 `ok`/`id`/`task` 或 `error` |
 | `batch_update` | 把同一份更新应用到多个任务(1~200 个):`ids` 数组 + 同 `update_task` 的字段。每条独立成败 |
 | `batch_complete` | 把多个任务标记为已完成(1~200 个):`ids` 数组。每条独立成败 |
 
@@ -259,6 +259,7 @@ npx @modelcontextprotocol/inspector
 | Linux | `~/.config/todo-mcp/` |
 
 数据库为 `todo.db`(SQLite),附件在同级 `images/`、`files/`、`docs/` 目录;首次启动自动建库建表。
+- **自定义数据位置**(2026-12-14):GUI 设置页「存储」分区可把数据根目录改到任意本地目录(数据库、图片、文件、归档文档、AI 技能一起搬迁)。指针固定写在默认目录的 `location.json` 里;搬家采用「快照 + 拷贝」,原位置数据保留。切换后 GUI 自动重启;MCP 进程需重启 AI 客户端(或重新加载 MCP 服务)后才会读到新位置。
 - **并发安全**:数据库以 WAL 模式打开(busy_timeout=5000ms),GUI 与 MCP 两进程同时读写安全;GUI 每 2 秒探测外部写入并自动刷新,因此 **AI 建的任务约 2 秒内出现在 GUI**;GUI 的改动对 AI 的下一次调用即时可见。
 - **想给 MCP 一个隔离的测试库**:在服务器配置里加环境变量重定向数据目录即可,例如 ZCode 里 Windows 配 `"env": {"APPDATA": "D:\\tmp\\todo-test"}`、Linux 配 `"env": {"XDG_CONFIG_HOME": "/tmp/todo-test"}`,库落在测试目录下的 `todo-mcp/todo.db`;macOS 配 `"env": {"HOME": "/tmp/todo-test"}`,库落在测试目录下的 `Library/Application Support/todo-mcp/todo.db`(`os.UserConfigDir()` 在 macOS 固定取 `$HOME/Library/Application Support`)。与 GUI 的库互不干扰。同一客户端配多个不同名的服务器条目即可同时连真实库与测试库。
 - **升级**:重新 `viva build` 后用新 exe 覆盖安装目录里的旧文件;客户端配置不用动。GUI 与 MCP 版本永远一致(同一个 exe)。

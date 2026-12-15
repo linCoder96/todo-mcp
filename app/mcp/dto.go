@@ -20,7 +20,9 @@ type createInput struct {
 	Priority int                        `json:"priority,omitempty"`
 	DueAt    *string                    `json:"due_at,omitempty"`
 	StartAt  *string                    `json:"start_at,omitempty"`
-	Values   map[string]json.RawMessage `json:"values,omitempty"`
+	// Recurrence 是定时规则（2026-12-15）：5 段 cron；缺省 = 未定时。
+	Recurrence *string                    `json:"recurrence,omitempty"`
+	Values     map[string]json.RawMessage `json:"values,omitempty"`
 }
 
 // listInput 对应 list_tasks 入参；缺省 limit/offset 由 handler 填默认值。
@@ -165,6 +167,8 @@ type taskOut struct {
 	Priority    int     `json:"priority"`
 	DueAt       *string `json:"due_at"`
 	StartAt     *string `json:"start_at"`
+	// Recurrence 是定时规则（2026-12-15）：5 段 cron；null = 未定时。
+	Recurrence  *string `json:"recurrence"`
 	Status      int     `json:"status"`
 	ArchivedAt  *string `json:"archived_at"`
 	CompletedAt *string `json:"completed_at"`
@@ -231,6 +235,7 @@ func newTaskOut(task *store.Task) taskOut {
 		Priority:    task.Priority,
 		DueAt:       millisToRFC3339(task.DueAt),
 		StartAt:     millisToRFC3339(task.StartAt),
+		Recurrence:  task.Recurrence,
 		Status:      task.Status,
 		ArchivedAt:  millisToRFC3339(task.ArchivedAt),
 		CompletedAt: millisToRFC3339(task.CompletedAt),
@@ -372,6 +377,7 @@ var builtinFieldMeta = []*store.Field{
 	{ID: "priority", Name: "优先级", Type: store.FieldTypeNumber, Display: store.DisplayPlain},
 	{ID: "due_at", Name: "到期时间", Type: store.FieldTypeDate, Display: store.DisplayPlain},
 	{ID: "start_at", Name: "开始日期", Type: store.FieldTypeDate, Display: store.DisplayPlain},
+	{ID: "recurrence", Name: "定时", Type: store.FieldTypeText, Display: store.DisplayPlain},
 	{ID: "status", Name: "状态", Type: store.FieldTypeNumber, Display: store.DisplayPlain},
 	{ID: "archived_at", Name: "归档时间", Type: store.FieldTypeDate, Display: store.DisplayPlain},
 	{ID: "completed_at", Name: "完成时间", Type: store.FieldTypeDate, Display: store.DisplayPlain},

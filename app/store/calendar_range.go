@@ -4,6 +4,8 @@ package store
 // 视图在格内直接画任务块。与 List 的区别：
 //   - 口径是「区间交集」而不是分页列表：截止日、开始日、完成日任一落在区间内，
 //     或任务区间覆盖整个可见范围，都算命中；
+//   - 定时任务（recurrence 非空）额外命中：发生锚点（start_at，缺失取 created_at）
+//     早于窗口末尾即返回——前端按规则在可见窗口内展开各次发生日（不物化）；
 //   - 不套用 200 条分页上限（按可见日期范围查询天然有界），仅保留守护上限；
 //   - 排序按截止/开始时间升序，绘图侧再按日分桶。
 
@@ -20,10 +22,11 @@ func (r *TaskRepo) ListCalendarRange(from, to int64) ([]*Task, error) {
 			(due_at IS NOT NULL AND due_at >= ? AND due_at < ?) OR
 			(start_at IS NOT NULL AND start_at >= ? AND start_at < ?) OR
 			(start_at IS NOT NULL AND due_at IS NOT NULL AND start_at < ? AND due_at >= ?) OR
-			(completed_at IS NOT NULL AND completed_at >= ? AND completed_at < ?)
+			(completed_at IS NOT NULL AND completed_at >= ? AND completed_at < ?) OR
+			(recurrence IS NOT NULL AND recurrence <> '' AND COALESCE(start_at, created_at) < ?)
 		 )
 		 ORDER BY due_at ASC, start_at ASC, id ASC LIMIT ?`,
-		from, to, from, to, from, to, from, to, calendarRangeLimit,
+		from, to, from, to, from, to, from, to, to, calendarRangeLimit,
 	)
 	if err != nil {
 		return nil, err

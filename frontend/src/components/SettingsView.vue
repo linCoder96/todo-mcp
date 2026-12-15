@@ -1,18 +1,21 @@
 <script setup lang="ts">
 // 设置页：主题（跟随系统/浅色/深色，写 ViewPrefs.ThemeMode 持久化）+
+// 数据存放位置（数据库/图片/文件/技能，写 location.json 指针）+
 // AI 模型接入（协议/base_url/key/model/人设，写 ai_config 单行表）+
 // 移动端扫码 + MCP 接入介绍（24 工具、--mcp stdio 双模式、AI 协作回路）。
 // 主题以 data-theme 覆盖 CSS 变量；"system" 移除覆盖、由 prefers-color-scheme 决定。
 // 2026-12-11-theme-quick-toggle：主题状态与顶栏快捷按钮共用 theme.ts 的
 // mode 真源（双向同步零额外代码），本页不再维护本地副本。
 import { computed, onMounted, ref } from "vue";
-import { Browser } from "@wailsio/runtime";
+import { Browser, Dialogs } from "@wailsio/runtime";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { Status as UpdateStatus } from "../wailsjs/todo-mcp/app/update/models";
-import { state, toast } from "../state";
+import { toast, savePrefsSoon } from "../state";
 import { applyMode, mode, type ThemeMode } from "../theme";
+import { FONT_FAMILIES, FONT_SCALES, applyAppearance, fontFamily, fontScale } from "../appearance";
 import { displayVersion, formatBytes, progressPercent, updateDone, updateProgress } from "../updater";
 import { formatClock } from "../chat-logic";
+import { confirmAction } from "../confirm";
 
 const MODES: { value: ThemeMode; label: string; hint: string }[] = [
     { value: "system", label: "跟随系统", hint: "随 Windows 外观实时切换" },
@@ -22,9 +25,10 @@ const MODES: { value: ThemeMode; label: string; hint: string }[] = [
 
 // 左侧分区导航：一次只显示一个分区的卡片（v-show 保留已取数据与未保存草稿，
 // 切走再切回不丢表单）。
-type SettingsTab = "appearance" | "ai" | "mobile" | "mcp" | "about";
+type SettingsTab = "appearance" | "storage" | "ai" | "mobile" | "mcp" | "about";
 const TABS: { id: SettingsTab; label: string }[] = [
     { id: "appearance", label: "外观" },
+    { id: "storage", label: "存储" },
     { id: "ai", label: "AI 模型" },
     { id: "mobile", label: "移动端访问" },
     { id: "mcp", label: "MCP 接入" },
@@ -34,23 +38,130 @@ const activeTab = ref<SettingsTab>("appearance");
 
 async function choose(m: ThemeMode) {
     applyMode(m);
+    // 全量偏好由 state 统一落库（theme_mode 从 data-theme 读，字体/字号读共享 ref），
+    // 不再在本页手拼 ViewPrefs，避免新增外观字段时漏字段把旧值冲掉。
+    savePrefsSoon();
+}
+
+// ---------- 外观：字体与字号（2026-12-14，appearance.ts 共享真源） ----------
+const CUSTOM_FONT = "__custom__";
+// customMode 记录用户显式选了「自定义…」——此时 fontFamily 可能仍是空串
+// （等同系统默认），只看 fontFamily 无法区分，必须单独记一笔。
+const customMode = ref(false);
+const fontChoice = computed(() => {
+    if (customMode.value) return CUSTOM_FONT;
+    if (!fontFamily.value) return "";
+    return FONT_FAMILIES.some((f) => f.value === fontFamily.value) ? fontFamily.value : CUSTOM_FONT;
+});
+const customFont = ref(fontFamily.value);
+
+function pickFont(value: string) {
+    customMode.value = value === CUSTOM_FONT;
+    if (customMode.value) {
+        customFont.value = fontFamily.value;
+        return;
+    }
+    applyAppearance(value, fontScale.value);
+    savePrefsSoon();
+}
+
+function applyCustomFont() {
+    applyAppearance(customFont.value, fontScale.value);
+    savePrefsSoon();
+}
+
+function pickScale(scale: number) {
+    applyAppearance(fontFamily.value, scale);
+    savePrefsSoon();
+}
+
+// ---------- 数据存放位置（location.json 指针，Go 侧快照 + 拷贝） ----------
+type StorageInfo = {
+    dir: string;
+    default_dir: string;
+    db_path: string;
+    skills_dir: string;
+    custom: boolean;
+    db_size: number;
+};
+
+const storageInfo = ref<StorageInfo | null>(null);
+const storageBusy = ref(false);
+
+async function loadStorage() {
     try {
-        await api.SavePrefs({
-            status_tab: state.tab === "全部" ? "" : state.tab,
-            conds: state.conds,
-            sort_field: state.sortField,
-            sort_desc: state.sortDesc && state.sortField !== "",
-            group_by: state.groupBy,
-            calendar_view: state.calendarView,
-            theme_mode: m,
-        } as never);
+        storageInfo.value = await api.StorageInfo();
+    } catch {
+        storageInfo.value = null;
+    }
+}
+
+async function openStorageDir() {
+    try {
+        await api.OpenStorageDir();
     } catch (err) {
         toast(err instanceof Error ? err.message : String(err), "error");
     }
 }
 
+async function changeStorage() {
+    if (storageBusy.value) return;
+    let picked: string | string[];
+    try {
+        picked = await Dialogs.OpenFile({
+            Title: "选择数据存放位置",
+            CanChooseDirectories: true,
+            CanChooseFiles: false,
+            CanCreateDirectories: true,
+            Directory: storageInfo.value?.dir ?? "",
+        });
+    } catch {
+        return; // 用户取消
+    }
+    const dir = (Array.isArray(picked) ? picked[0] : picked) ?? "";
+    if (!dir) return;
+
+    storageBusy.value = true;
+    try {
+        const st = await api.InspectStorageDir(dir);
+        if (!st) throw new Error("无法读取目标目录信息");
+        let useExisting = false;
+        if (st.has_database) {
+            useExisting = true;
+            const ok = await confirmAction(
+                `该目录里已有 todo.db。切换后将直接使用该目录里的数据（不会复制当前数据）。\n\n${dir}\n\n原数据位置会保留，可用于从备份恢复。确认切换？`,
+                "使用该目录",
+            );
+            if (!ok) return;
+        } else if (!st.empty) {
+            toast("该目录非空：请选择空目录（复制当前数据），或选择包含 todo.db 的目录（直接使用）", "error");
+            return;
+        } else {
+            const ok = await confirmAction(
+                `将把当前全部数据（数据库、图片、文件附件、技能）复制到：\n\n${dir}\n\n复制完成后应用会自动重启。原位置数据保留，可自行删除。是否继续？`,
+                "复制并切换",
+            );
+            if (!ok) return;
+        }
+
+        await api.ChangeStorage(dir, useExisting);
+        toast("存储位置已切换，正在重启…", "ok");
+        try {
+            await api.RestartApp();
+        } catch {
+            toast("存储位置已切换，请手动重启应用生效（重启前请勿继续编辑）", "error");
+        }
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        storageBusy.value = false;
+    }
+}
+
 onMounted(async () => {
     // 主题回填已由 state.init() 经 theme.ts 完成（启动早于本页挂载），无需重复读。
+    // 数据存放位置（当前路径与数据库大小）
+    await loadStorage();
     // 移动端连接信息（扫码卡片）：失败时静默，按未启用兜底。
     try {
         const info = await api.MobileInfo();
@@ -195,9 +306,9 @@ async function testAI() {
     }
 }
 
-// ---------- AI 技能（skills/ 目录 .md 文件，禁用清单存 skills.json）----------
+// ---------- AI 技能（skills/ 目录：一个 .md 文件或一个含 SKILL.md 的目录包 = 一条技能，禁用清单存 skills.json）----------
 
-type AISkillInfo = { Name: string; Title: string; Enabled: boolean; Size: number; ModTime: number; Preview: string };
+type AISkillInfo = { Name: string; Title: string; Enabled: boolean; Size: number; ModTime: number; Preview: string; FileCount: number };
 const aiSkills = ref<{ Dir: string; Skills: AISkillInfo[] } | null>(null);
 const skillsLoading = ref(false);
 
@@ -291,7 +402,7 @@ function pickMobile(i: number) {
 const intro = computed(() => [
     { k: "双模式", v: "同一个 exe：无参数启动 GUI；加 --mcp 以 stdio 运行 MCP server，共享同一 SQLite。" },
     { k: "AI 协作", v: "AI 客户端通过 MCP 工具创建/更新任务与写动态；GUI 每 2 秒探测外部写入并自动刷新。" },
-    { k: "数据位置", v: "%APPDATA%\\todo-mcp\\todo.db（图片/文件附件在同目录 images/、files/ 下）。" },
+    { k: "数据位置", v: "默认 %APPDATA%\\todo-mcp\\todo.db（图片/文件附件在同目录 images/、files/ 下）；可在「存储」分区改为任意本地目录，GUI 与 MCP 共用新位置。" },
 ]);
 
 // 本地接入：可复制的 MCP 客户端配置（Claude Desktop / ZCode 通用形状）。
@@ -406,6 +517,85 @@ function openReleasePage() {
                         <span class="theme-hint">{{ m.hint }}</span>
                     </button>
                 </div>
+
+                <h4 class="appearance-sub">字体</h4>
+                <p class="section-hint">选择界面字体；「自定义」可填本机已安装的字体名（如霞鹜文楷 LXGW WenKai）。</p>
+                <div class="appearance-row">
+                    <select
+                        class="appearance-select"
+                        :value="fontChoice"
+                        aria-label="界面字体"
+                        @change="pickFont(($event.target as HTMLSelectElement).value)"
+                    >
+                        <option v-for="f in FONT_FAMILIES" :key="f.value" :value="f.value">{{ f.label }}</option>
+                        <option :value="CUSTOM_FONT">自定义…</option>
+                    </select>
+                    <input
+                        v-if="fontChoice === CUSTOM_FONT"
+                        v-model="customFont"
+                        class="appearance-input"
+                        type="text"
+                        spellcheck="false"
+                        placeholder="字体名，如 LXGW WenKai"
+                        aria-label="自定义字体名"
+                        @change="applyCustomFont"
+                        @keydown.enter.prevent="applyCustomFont"
+                    />
+                </div>
+
+                <h4 class="appearance-sub">字号</h4>
+                <p class="section-hint">字号会整体等比缩放界面（文字、按钮、表格一起变化），当前 {{ Math.round(fontScale * 100) }}%。</p>
+                <div class="theme-seg" role="radiogroup" aria-label="字号">
+                    <button
+                        v-for="s in FONT_SCALES"
+                        :key="s.value"
+                        class="theme-seg-item"
+                        :class="{ active: fontScale === s.value }"
+                        role="radio"
+                        :aria-checked="fontScale === s.value"
+                        @click="pickScale(s.value)"
+                    >
+                        <span class="theme-name">{{ s.label }}</span>
+                        <span class="theme-hint">{{ s.hint }}</span>
+                    </button>
+                </div>
+            </section>
+
+            <section
+                v-show="activeTab === 'storage'"
+                id="settings-panel-storage"
+                class="card"
+                role="tabpanel"
+                aria-labelledby="settings-tab-storage"
+            >
+                <h3 class="section-title">数据存放位置</h3>
+                <p class="section-hint">
+                    任务数据库（含 AI 对话记录）、图片与文件附件、归档文档、AI 技能都保存在同一个目录。更改位置会复制数据并自动重启应用；原位置数据保留，可自行删除。
+                </p>
+
+                <div class="storage-row">
+                    <span class="storage-label">当前位置</span>
+                    <code class="storage-path">{{ storageInfo?.dir ?? "读取中…" }}</code>
+                    <span class="storage-badge" :class="{ custom: storageInfo?.custom }">
+                        {{ storageInfo?.custom ? "自定义" : "默认位置" }}
+                    </span>
+                </div>
+                <div v-if="storageInfo" class="storage-meta">
+                    <span>数据库大小：{{ formatBytes(storageInfo.db_size) }}</span>
+                    <span>默认位置：{{ storageInfo.default_dir }}</span>
+                </div>
+
+                <div class="update-actions">
+                    <button class="small ghost" @click="openStorageDir">打开目录</button>
+                    <button class="small primary" :disabled="storageBusy" @click="changeStorage">
+                        {{ storageBusy ? "处理中…" : "更改位置…" }}
+                    </button>
+                </div>
+
+                <p class="section-hint storage-note">
+                    切换后 GUI 与 MCP 共用新位置。若 AI 客户端已连接 MCP，切换后请重启该客户端（或重新加载 MCP 服务），让新的 MCP 进程读到新位置。
+                    目标目录已有 <code>todo.db</code> 时将直接采用该目录的数据（可用于从备份恢复），不会覆盖它。
+                </p>
             </section>
 
             <section
@@ -504,7 +694,7 @@ function openReleasePage() {
                     <span v-if="aiTestReply" class="ai-test-reply">模型回复：{{ aiTestReply }}</span>
                 </div>
 
-                <!-- 技能：目录里一个 .md 一条技能，默认全启用，开关存 skills.json -->
+                <!-- 技能：目录里一个 .md 或一个含 SKILL.md 的目录包即一条技能，默认全启用，开关存 skills.json -->
                 <div class="ai-skills">
                     <div class="ai-skills-head">
                         <h4>技能（可选）</h4>
@@ -513,17 +703,18 @@ function openReleasePage() {
                             <button class="small ghost" :disabled="skillsLoading" @click="loadSkills">{{ skillsLoading ? "刷新中…" : "刷新" }}</button>
                         </div>
                     </div>
-                    <p class="section-hint">把 .md 提示词文件放进技能目录即生效（下次对话自动带上）；开关按文件记忆。</p>
+                    <p class="section-hint">技能目录里一个 .md 文件，或一个含 SKILL.md 的目录包，都是一条技能（下次对话自动带上）；开关按条目记忆，条目名即开关键。</p>
                     <div v-for="sk in aiSkills?.Skills ?? []" :key="sk.Name" class="ai-skill-row">
                         <label class="ai-skill-name">
                             <input type="checkbox" :checked="sk.Enabled" @change="toggleSkill(sk)" />
                             <span>{{ sk.Title }}</span>
                         </label>
                         <span class="ai-skill-preview" :title="sk.Preview">{{ sk.Preview }}</span>
+                        <span v-if="sk.FileCount > 0" class="ai-skill-time" :title="`技能包内含 ${sk.FileCount} 个兄弟文件（按需读取，不自动展开）`">+{{ sk.FileCount }} 文件</span>
                         <span class="ai-skill-time">{{ formatClock(sk.ModTime) }}</span>
                     </div>
                     <p v-if="aiSkills && (aiSkills.Skills?.length ?? 0) === 0" class="section-hint">
-                        还没有技能——点「打开技能目录」新建一个 .md，写上想让助手遵循的规则（如汇报风格、任务命名口径）。
+                        还没有技能——点「打开技能目录」，放一个 .md（写上想让助手遵循的规则），或放一个含 SKILL.md 的技能包目录（可带 lead-prompt.md 等兄弟文件）。
                     </p>
                 </div>
             </section>
@@ -767,6 +958,25 @@ function openReleasePage() {
 .theme-hint { font-size: 11px; color: var(--muted); }
 .theme-seg-item.active .theme-hint { color: color-mix(in srgb, var(--primary-text) 75%, transparent); }
 
+/* 外观：字体选择行与字号分区 */
+.appearance-sub { font-size: 12.5px; font-weight: 600; margin: 16px 0 4px; color: var(--text); }
+.appearance-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 2px; }
+.appearance-select,
+.appearance-input {
+    font: inherit;
+    font-size: 12.5px;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 8px;
+    min-width: 220px;
+    outline: none;
+}
+.appearance-select:focus-visible,
+.appearance-input:focus-visible { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.appearance-input { flex: 1; min-width: 180px; }
+
 /* MCP 信息：左侧 key 用主色小标签，右侧 value 分行 */
 .intro-row {
     display: flex;
@@ -787,6 +997,32 @@ function openReleasePage() {
 .intro-value { font-size: 12px; color: var(--text); }
 .intro-value code, .intro-value { font-variant-numeric: tabular-nums; }
 .card .section-hint:last-child { margin-bottom: 0; margin-top: 8px; color: var(--faint); }
+
+/* 数据存放位置：路径行 + 状态徽章 */
+.storage-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0 6px; }
+.storage-label { font-size: 12px; color: var(--faint); flex-shrink: 0; }
+.storage-path {
+    font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    font-size: 12px;
+    color: var(--text);
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    word-break: break-all;
+    line-height: 1.45;
+}
+.storage-badge {
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: var(--faint);
+    background: var(--hover);
+}
+.storage-badge.custom { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.storage-meta { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--faint); margin-bottom: 10px; word-break: break-all; }
+.storage-note code { font-size: 11.5px; }
 
 /* 本地接入安装说明：步骤编号 + 可复制 JSON 配置块 */
 .install { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }

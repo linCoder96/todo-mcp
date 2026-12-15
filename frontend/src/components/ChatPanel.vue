@@ -89,12 +89,22 @@ const atBottom = ref(true);
 // 由下方 view 长度 watch 在内容到达时消费（避免停留在旧滚动位置）。
 let pendingBottom = false;
 
+// forceScrollToBottom 强制定位到最新消息。打开面板/切换会话时消息列表是异步
+// 拉取 + v-if 刚挂载的，nextTick 一次滚动可能在布局完成前执行而停在旧位置；
+// 追加两帧 requestAnimationFrame 兜底（DOM 稳定后复滚一次），确保最终停在最新。
 function forceScrollToBottom() {
     void nextTick(() => {
         const el = bodyEl.value;
         if (!el) return;
         el.scrollTop = el.scrollHeight;
         atBottom.value = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            const cur = bodyEl.value;
+            if (!cur) return;
+            // 用户在两帧间隙手动上滚则不再打扰（滚动事件已把 atBottom 置 false）。
+            if (!atBottom.value) return;
+            cur.scrollTop = cur.scrollHeight;
+        }));
     });
 }
 // 面板打开（组件常驻，不随开关重挂载）：直接定位到底部；消息若仍在异步

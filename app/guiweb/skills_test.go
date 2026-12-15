@@ -62,10 +62,41 @@ func TestAISkillsBindings(t *testing.T) {
 		t.Fatalf("周报.md 应恢复启用: %+v", res.Skills[0])
 	}
 
-	// 非法名拒绝（路径穿越 / 非存在文件 / 非 .md）
-	for _, bad := range []string{"../escape.md", "sub\\x.md", "不存在.md", "说明.txt"} {
+	// 非法名拒绝（路径穿越 / 非存在 / 非技能 / 伪装键）
+	for _, bad := range []string{"../escape.md", "sub\\x.md", "不存在.md", "说明.txt", "sub.md"} {
 		if err := svc.AISkillToggle(bad, true); err == nil {
 			t.Fatalf("非法名应拒绝: %q", bad)
+		}
+	}
+
+	// 目录技能包：<dir>/<包名>/SKILL.md 也进清单、可用目录名开关
+	pkg := filepath.Join(svc.skillsDir, "herdr-workflow")
+	if err := os.Mkdir(pkg, 0o755); err != nil {
+		t.Fatalf("建技能包失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(pkg, "SKILL.md"), []byte("---\nname: herdr-workflow\ndescription: 干活\n---\n正文"), 0o644); err != nil {
+		t.Fatalf("写 SKILL.md 失败: %v", err)
+	}
+	res, _ = svc.AISkills()
+	var found bool
+	for _, sk := range res.Skills {
+		if sk.Name == "herdr-workflow" {
+			found = true
+			if sk.Title != "herdr-workflow" || sk.Preview != "干活" || !sk.Enabled {
+				t.Fatalf("目录技能包条目不对: %+v", sk)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("目录技能包应进清单: %+v", res.Skills)
+	}
+	if err := svc.AISkillToggle("herdr-workflow", false); err != nil {
+		t.Fatalf("按目录名关闭技能包失败: %v", err)
+	}
+	res, _ = svc.AISkills()
+	for _, sk := range res.Skills {
+		if sk.Name == "herdr-workflow" && sk.Enabled {
+			t.Fatalf("目录技能包应为禁用态: %+v", sk)
 		}
 	}
 

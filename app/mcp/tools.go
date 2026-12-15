@@ -32,6 +32,7 @@ const createTaskSchema = `{
     "priority":    { "type": "integer", "enum": [0, 1, 2, 3], "default": 0, "description": "优先级：0=无 1=低 2=中 3=高" },
     "due_at":      { "type": "string", "format": "date-time", "description": "到期时间，RFC3339（可选）" },
     "start_at":    { "type": "string", "format": "date-time", "description": "开始日期，RFC3339（可选；日历按开始~到期区间上历）" },
+    "recurrence":  { "type": "string", "description": "定时/重复规则，5 段 cron「分 时 日 月 周」（可选；如 0 9 * * 1-5 = 工作日 9:00）。日历按规则在可见窗口内展开各次发生日" },
     "values":      { "type": "object", "additionalProperties": true, "description": "自定义字段值：键=字段名，值按字段类型（文本=string、数字=number、日期=RFC3339、单选=string、多选=string 数组），见 list_fields" }
   },
   "required": ["title"],
@@ -49,7 +50,7 @@ const listTasksSchema = `{
     "filter":   { "type": "array", "maxItems": 10, "items": {
                    "type": "object",
                    "properties": {
-                     "field": { "type": "string", "description": "字段：内置名（title/description/priority/due_at/start_at/status/created_at/completed_at）或自定义字段名" },
+                     "field": { "type": "string", "description": "字段：内置名（title/description/priority/due_at/start_at/recurrence/status/created_at/completed_at）或自定义字段名" },
                      "op":    { "type": "string", "enum": ["eq", "contains", "gt", "lt", "is", "has", "before", "after", "not_after", "empty", "not_empty"], "description": "操作符，按字段类型限制（见 list_fields）；not_after=为空或不晚于（NULL 或 ≤，可表达「已开始」）" },
                      "value": { "description": "比较值：文本/选项=string，数字=number，日期=RFC3339；empty/not_empty 省略" }
                    },
@@ -79,6 +80,7 @@ const updateTaskSchema = `{
     "priority":    { "type": "integer", "enum": [0, 1, 2, 3], "description": "新优先级（可选）" },
     "due_at":      { "type": ["string", "null"], "format": "date-time", "description": "新到期时间；传 null 清除到期（可选）" },
     "start_at":    { "type": ["string", "null"], "format": "date-time", "description": "新开始日期；传 null 清除（可选）" },
+    "recurrence":  { "type": ["string", "null"], "description": "新定时规则，5 段 cron「分 时 日 月 周」；传 null（或空串）清除定时（可选）" },
     "parent_id":   { "type": ["string", "null"], "description": "换父（可选，2026-12-11 父子任务）：任务 id=挂到该父任务下；null=回到顶层；目标须是顶层任务且未完成、未归档，且本任务无子任务（否则会形成三层）" },
     "values":      { "type": ["object", "null"], "additionalProperties": true, "description": "自定义字段值：键=字段名，值按字段类型；传 null 清空某字段值（可选）" }
   },
@@ -303,6 +305,11 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 					return invalidParams("开始日期必须是合法 RFC3339: %v", err)
 				}
 			}
+			if in.Recurrence != nil {
+				if err := store.ValidateRecurrence(in.Recurrence); err != nil {
+					return invalidParams("%v", err)
+				}
+			}
 			return nil
 		},
 		func(_ context.Context, in createInput) (taskOut, error) {
@@ -328,6 +335,7 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 				Priority:    in.Priority,
 				DueAt:       dueAt,
 				StartAt:     startAt,
+				Recurrence:  in.Recurrence,
 				Values:      in.Values,
 			})
 			if err != nil {
@@ -383,6 +391,11 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 			if patch.StartAt != nil && *patch.StartAt != nil {
 				if _, err := parseRFC3339(**patch.StartAt); err != nil {
 					return invalidParams("开始日期必须是合法 RFC3339: %v", err)
+				}
+			}
+			if patch.Recurrence != nil && *patch.Recurrence != nil {
+				if err := store.ValidateRecurrence(*patch.Recurrence); err != nil {
+					return invalidParams("%v", err)
 				}
 			}
 			return nil

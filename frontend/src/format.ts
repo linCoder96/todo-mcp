@@ -24,6 +24,8 @@ export interface Task {
     Priority: number;
     DueAt: number | null;
     StartAt: number | null;
+    /** 定时/重复规则（2026-12-15）：标准 5 段 cron「分 时 日 月 周」；null/空 = 未定时 */
+    Recurrence: string | null;
     Status: number;
     ArchivedAt: number | null;
     CompletedAt: number | null;

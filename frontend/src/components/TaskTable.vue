@@ -6,8 +6,10 @@ import { computed, ref } from "vue";
 import type { Field, Task } from "../format";
 import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, remainingLabel, toDatetimeLocal } from "../format";
 import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectIds, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask, clearSelection } from "../state";
-import { childProgressByParent, groupSubtaskRows } from "../subtask";
+import { childProgressByParent, groupSubtaskRows, groupSubtasksInGroup } from "../subtask";
+import { describeCron } from "../recurrence";
 import { openDetail } from "../detail";
+import ScheduleEditor from "./ScheduleEditor.vue";
 
 // ---------- 列模型 ----------
 
@@ -124,13 +126,13 @@ interface Row {
     index: number;
     overdue: boolean;
     dueToday: boolean;
-    /** 缩进层级（2026-12-11 父子任务）：0=顶层 1=子任务；分组模式恒 0 */
+    /** 缩进层级：0=顶层 1=子任务 */
     depth: 0 | 1;
     hasChildren: boolean;
     progress: { done: number; total: number } | null;
 }
 
-// 分组模式不嵌套（既有语义），但父行仍显示子任务进度徽标、子行显示归属提示。
+// 父行子任务进度（平铺/分组共用；父不在结果集时不计，与 groupSubtaskRows 同口径）。
 // 2026-12-14：分组行补「＋子」入口——此前分组模式的模板没有该按钮，手动
 // 创建子任务无路可走（用户实测反馈）。
 const childStats = computed(() => childProgressByParent(flatTasks()));
@@ -147,8 +149,8 @@ function taskRow(task: Task, index: number): Row {
     return { task, index: index + 1, overdue: flags.overdue, dueToday: flags.dueToday, depth: 0, hasChildren: progress !== null, progress };
 }
 
-// 子任务视图（2026-12-11 父子任务）：平铺序列重排为「父 + 子」，默认收起
-//（拍板语义②），expanded 记录已展开的父 id；分组模式不嵌套（保持既有语义）。
+// 子任务视图（2026-12-11 父子任务）：平铺/分组序列都重排为「父 + 子」，默认收起
+//（拍板语义②），expanded 记录已展开的父 id。
 const expanded = ref<Set<string>>(new Set());
 
 function toggleExpand(id: string) {
@@ -429,6 +431,19 @@ function dueCellClass(row: Row): string {
     if (row.dueToday) return "primary-text";
     return "muted";
 }
+
+// ---------- 定时（recurrence）行内配置 ----------
+// 行内 ⏰ 图标按钮 → Popover 弹 ScheduleEditor（表格内用 Popover 有 ToolbarPanels
+// 先例；编辑弹窗里则内联展开，避免 Popover-in-Modal 指针路由坑）。
+// 保存走 patchTask 三态：空串 → null（清除），否则写 cron 字符串。
+const scheduleFor = ref("");
+function toggleSchedule(task: Task) {
+    scheduleFor.value = scheduleFor.value === task.ID ? "" : task.ID;
+}
+async function setRecurrence(task: Task, value: string) {
+    const next = value.trim();
+    await patchTask(task.ID, { recurrence: next === "" ? null : next });
+}
 </script>
 
 <template>
@@ -522,6 +537,13 @@ function dueCellClass(row: Row): string {
                                 @click.stop="toggleExpand(row.task.ID)"
                             >{{ expanded.has(row.task.ID) ? "▾" : "▸" }}</button>
                             <button class="title-text title-link" title="查看详情（动态与附件）" @click="openDetail(row.task)">{{ row.task.Title }}</button>
+                            <button
+                                class="sch-btn"
+                                :class="{ on: !!row.task.Recurrence }"
+                                :title="row.task.Recurrence ? `定时：${describeCron(row.task.Recurrence) || row.task.Recurrence}（点击配置）` : '设置定时'"
+                                :aria-label="`设置 ${row.task.Title} 的定时`"
+                                @click.stop="toggleSchedule(row.task)"
+                            >⏰</button>
                             <span v-if="row.progress" class="badge sub-progress" :class="{ 'sub-done': row.progress.done === row.progress.total }" title="子任务进度">子{{ row.progress.done }}/{{ row.progress.total }}</span>
                             <span v-if="row.task.CommentCount > 0" class="badge" title="任务动态条数">评{{ row.task.CommentCount }}</span>
                             <span v-if="row.task.Images && row.task.Images.length > 0" class="badge" title="图片附件">图{{ row.task.Images.length }}</span>
@@ -636,6 +658,15 @@ function dueCellClass(row: Row): string {
                         />
                     </td>
                 </tr>
+                <!-- 定时行内配置（点 ⏰ 展开；表格 overflow:auto 会裁绝对定位弹层，故用内联行） -->
+                <tr v-if="scheduleFor === row.task.ID" class="schedule-row">
+                    <td :colspan="cols.length">
+                        <div class="schedule-panel">
+                            <ScheduleEditor :model-value="row.task.Recurrence ?? ''" @update:model-value="setRecurrence(row.task, $event)" />
+                            <button class="small ghost sch-close" title="收起" @click.stop="scheduleFor = ''">收起</button>
+                        </div>
+                    </td>
+                </tr>
                 </template>
             </tbody>
             <tbody v-for="group in groupedRows" v-else :key="group.label">
@@ -686,6 +717,13 @@ function dueCellClass(row: Row): string {
                                 @click.stop="toggleExpand(row.task.ID)"
                             >{{ expanded.has(row.task.ID) ? "▾" : "▸" }}</button>
                             <button class="title-text title-link" title="查看详情（动态与附件）" @click="openDetail(row.task)">{{ row.task.Title }}</button>
+                            <button
+                                class="sch-btn"
+                                :class="{ on: !!row.task.Recurrence }"
+                                :title="row.task.Recurrence ? `定时：${describeCron(row.task.Recurrence) || row.task.Recurrence}（点击配置）` : '设置定时'"
+                                :aria-label="`设置 ${row.task.Title} 的定时`"
+                                @click.stop="toggleSchedule(row.task)"
+                            >⏰</button>
                             <span v-if="row.progress" class="badge sub-progress" :class="{ 'sub-done': row.progress.done === row.progress.total }" title="子任务进度">子{{ row.progress.done }}/{{ row.progress.total }}</span>
                             <button
                                 v-if="canAddChild(row.task)"
@@ -775,6 +813,15 @@ function dueCellClass(row: Row): string {
                         />
                     </td>
                 </tr>
+                <!-- 定时行内配置（点 ⏰ 展开；表格 overflow:auto 会裁绝对定位弹层，故用内联行） -->
+                <tr v-if="scheduleFor === row.task.ID" class="schedule-row">
+                    <td :colspan="cols.length">
+                        <div class="schedule-panel">
+                            <ScheduleEditor :model-value="row.task.Recurrence ?? ''" @update:model-value="setRecurrence(row.task, $event)" />
+                            <button class="small ghost sch-close" title="收起" @click.stop="scheduleFor = ''">收起</button>
+                        </div>
+                    </td>
+                </tr>
                 </template>
             </tbody>
         </table>
@@ -862,6 +909,21 @@ td.ta-center input[type="checkbox"] { margin: 0 3px; vertical-align: middle; }
 .row-select { accent-color: var(--primary); cursor: pointer; }
 .title-cell { white-space: normal; }
 .title-text { margin-right: 6px; }
+/* 定时图标按钮：未定时灰、已定时靛蓝高亮（沿用 .badge 语言的小圆点按钮） */
+.sch-btn {
+    border: none; background: transparent; padding: 0 4px; margin-right: 6px;
+    font-size: 13px; line-height: 1; cursor: pointer; color: var(--faint);
+    filter: grayscale(1); opacity: 0.65;
+}
+.sch-btn:hover { opacity: 1; filter: none; color: var(--primary); }
+.sch-btn.on { opacity: 1; filter: none; }
+.schedule-row td { padding: 4px 10px 10px 42px; }
+.schedule-panel {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: color-mix(in srgb, var(--bg) 45%, var(--card));
+}
+.sch-close { flex-shrink: 0; align-self: flex-start; margin-top: 2px; }
 .title-link {
     border: none;
     background: transparent;

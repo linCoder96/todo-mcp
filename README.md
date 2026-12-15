@@ -100,6 +100,8 @@ go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o to
 | macOS | `~/Library/Application Support/todo-mcp/` |
 | Linux | `~/.config/todo-mcp/` |
 
+数据位置可在 GUI 设置页「存储」分区改成任意本地目录（数据库、图片、文件、归档文档、AI 技能一起搬迁；指针写入默认目录的 `location.json`，原位置数据保留）。
+
 ### 接入 AI 客户端
 
 以 Claude Desktop 为例，编辑配置文件（不存在则新建）：

@@ -16,6 +16,8 @@ export interface EditBuffer {
     priority: number;
     dueMs: number | null;
     startMs: number | null; // 开始日期零点（localDateLayout 口径）
+    recurrence: string; // 定时规则（5 段 cron；空串 = 未定时）
+    recurrenceOrig: string;
     values: Record<string, string>;
     valuesOrig: Record<string, string>;
 }
@@ -49,6 +51,8 @@ export function beginEdit(task: Task) {
         priority: task.Priority,
         dueMs: task.DueAt,
         startMs: task.StartAt,
+        recurrence: task.Recurrence ?? "",
+        recurrenceOrig: task.Recurrence ?? "",
         values,
         valuesOrig,
     };
@@ -96,6 +100,11 @@ export async function saveEdit(): Promise<boolean> {
     const remark = buf.remark.trim();
     if (remark !== buf.remarkOrig.trim()) {
         patch.description = remark === "" ? null : remark;
+    }
+    // 定时规则：仅在与打开时不同才写；空串 = 显式清空（与 due_at null 同款三态）。
+    const recurrence = buf.recurrence.trim();
+    if (recurrence !== (buf.recurrenceOrig ?? "").trim()) {
+        patch.recurrence = recurrence === "" ? null : recurrence;
     }
     const values: Record<string, unknown> = {};
     for (const f of fields.value) {

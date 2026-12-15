@@ -7,6 +7,7 @@ import { Dialogs } from "@wailsio/runtime";
 import { attachmentURL, beginEdit, closeDetail, detailComments, detailTaskId, postComment, attachImagePaths, attachFilePaths, pasteImage, removeAttachment } from "../detail";
 import { flatTasks, result, toast } from "../state";
 import { fmtDateTime } from "../format";
+import { describeCron } from "../recurrence";
 
 const task = computed(() => {
     const id = detailTaskId.value;
@@ -116,7 +117,7 @@ defineExpose({ taskId: detailTaskId });
         </header>
 
         <div class="drawer-body">
-            <h3 class="task-title">{{ task.Title }}</h3>
+            <h3 class="task-title">{{ task.Title }}<span v-if="task.Recurrence" class="sch-tag" :title="`定时：${describeCron(task.Recurrence) || task.Recurrence}`">⏰ {{ describeCron(task.Recurrence) || task.Recurrence }}</span></h3>
             <p v-if="task.Description" class="task-desc">{{ task.Description }}</p>
 
             <!-- 附件区（拖放目标）——置于动态之上（2026-12-10 用户指定） -->
@@ -208,6 +209,11 @@ defineExpose({ taskId: detailTaskId });
 .header-actions { display: flex; gap: 6px; }
 .drawer-body { flex: 1; overflow: auto; padding: 14px 16px; }
 .task-title { margin: 0 0 4px; font-size: 16px; }
+.sch-tag {
+    display: inline-block; margin-left: 8px; vertical-align: middle;
+    font-size: 11px; font-weight: 500; color: var(--primary);
+    background: var(--primary-soft); border-radius: 999px; padding: 1px 9px;
+}
 .task-desc { margin: 0 0 14px; color: var(--muted); white-space: pre-wrap; line-height: 1.5; }
 .section { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 12px; }
 .section-title { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; }

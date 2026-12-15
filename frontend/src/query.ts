@@ -48,6 +48,7 @@ export const FIELD_LABELS: Record<string, string> = {
     created_at: "创建时间",
     completed_at: "完成时间",
     start_at: "开始日期",
+    recurrence: "定时",
     archived_at: "归档时间",
 };
 

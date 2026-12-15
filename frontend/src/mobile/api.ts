@@ -80,6 +80,8 @@ export async function createTask(input: {
     priority?: number;
     due_at?: string;
     start_at?: string;
+    // Recurrence 走 Go 字段名口径（同 ParentID：TaskInput 无 json tag）。
+    Recurrence?: string;
 }): Promise<Task> {
     return request<Task>("POST", "/api/tasks", input);
 }
