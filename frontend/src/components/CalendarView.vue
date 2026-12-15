@@ -176,12 +176,6 @@ function dayTop(t: Task, day: Date): number {
     const d = new Date(ms);
     return Math.round(((d.getHours() * 60 + d.getMinutes()) / (24 * 60)) * 100);
 }
-// 时间标注：与定位同源（周视图任务条右侧显示）。
-function chipTime(t: Task, day: Date): string {
-    const ms = dayMoment(t, day);
-    return ms ? formatClock(ms) : "";
-}
-
 onMounted(() => {
     void load();
 });
