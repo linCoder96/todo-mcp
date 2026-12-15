@@ -52,6 +52,18 @@ const RELATIVE_DAYS: Array<[RegExp, number]> = [
     [/后天/, 2],
 ];
 
+// NEXT_WEEKDAYS（2026-12-15 R4）：「下周X」映射到 dow（0=周日…6=周六）。
+// 必须在 WEEKDAYS 之前匹配——「下周一」含「周一」，先跑本周分支会被截走。
+const NEXT_WEEKDAYS: Array<[RegExp, number]> = [
+    [/下周一|下星期一|下礼拜一/, 1],
+    [/下周二|下星期二|下礼拜二/, 2],
+    [/下周三|下星期三|下礼拜三/, 3],
+    [/下周四|下星期四|下礼拜四/, 4],
+    [/下周五|下星期五|下礼拜五/, 5],
+    [/下周六|下星期六|下礼拜六/, 6],
+    [/下周日|下星期日|下星期天|下礼拜日|下礼拜天|下周天/, 0],
+];
+
 // parseNL 把一句自然语言拆成草稿。now 是参考时刻（缺省 Date.now()）。
 export function parseNL(text: string, now: number = Date.now()): NLTaskDraft {
     let rest = text.trim();
@@ -106,7 +118,61 @@ function consumeDue(text: string, now: number): { dueAt: number; rest: string } 
         return { dueAt: atDay(base, Number(afterN[1]), time.hour, time.minute), rest: time.rest };
     }
 
-    // c) 周X（本周内，若已过或就是今天则推到下周同一周几）
+    // c) 「下周X」（2026-12-15 R4）：下一周的目标周几。必须在 d) 周X 之前匹配，
+    //    否则「下周一」会先被「周一」截走算成本周。下一周 = 本周同周几 + 7 天。
+    for (const [re, dow] of NEXT_WEEKDAYS) {
+        const m = re.exec(text);
+        if (m) {
+            const rest0 = removeAt(text, m.index, m[0].length);
+            const time = takeTime(rest0);
+            // 以周一为一周起点（中文习惯）：周日映射为 7。本周该日的相对偏移
+            // = 目标序 - 今日序（同周内，可为负），再 +7 落到下一周。
+            const todayOrd = base.getDay() || 7;   // 周日→7
+            const targetOrd = dow || 7;            // 周日→7
+            const offset = targetOrd - todayOrd + 7;
+            return { dueAt: atDay(base, offset, time.hour, time.minute), rest: time.rest };
+        }
+    }
+
+    // d) 绝对月日「12月20日 / 3月5号」（2026-12-15 R4）：校验真实日期；
+    //    已过（相对 now）推到明年。必须在 WEEKDAYS 之前无关，但与 e) 月底不冲突。
+    const md = /(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/.exec(text);
+    if (md) {
+        const month = Number(md[1]);
+        const day = Number(md[2]);
+        if (validMonthDay(base.getFullYear(), month, day)) {
+            const rest0 = removeAt(text, md.index, md[0].length);
+            const time = takeTime(rest0);
+            let year = base.getFullYear();
+            let due = atMonthDay(year, month, day, time.hour, time.minute);
+            if (due < now) due = atMonthDay(year + 1, month, day, time.hour, time.minute);
+            return { dueAt: due, rest: time.rest };
+        }
+        // 非法日期（如 2月30日）：不消费该片段，落回标题由调用方保留全文。
+    }
+
+    // e) 「月底 / 月末」（2026-12-15 R4）：当月最后一天 23:59:59.999（或指定时刻）。
+    const monthEnd = /(?:月底|月末)/.exec(text);
+    if (monthEnd) {
+        const rest0 = removeAt(text, monthEnd.index, monthEnd[0].length);
+        const time = takeTime(rest0);
+        const last = daysInMonth(base.getFullYear(), base.getMonth() + 1);
+        return { dueAt: atMonthDay(base.getFullYear(), base.getMonth() + 1, last, time.hour, time.minute), rest: time.rest };
+    }
+
+    // f) 「下个月」（2026-12-15 R4）：下月同一天，超出目标月天数则 clamp 到月末。
+    const nextMonth = /下个?月/.exec(text);
+    if (nextMonth) {
+        const rest0 = removeAt(text, nextMonth.index, nextMonth[0].length);
+        const time = takeTime(rest0);
+        const y = base.getFullYear();
+        const m = base.getMonth() + 2; // Date 月份 0-based：下月 = 当前月+2（作为 1-based 传入）
+        const last = daysInMonth(y, m);
+        const day = Math.min(base.getDate(), last);
+        return { dueAt: atMonthDay(y, m, day, time.hour, time.minute), rest: time.rest };
+    }
+
+    // g) 周X（本周内，若已过或就是今天则推到下周同一周几）
     for (const [re, day] of WEEKDAYS) {
         const m = re.exec(text);
         if (m) {
@@ -118,7 +184,7 @@ function consumeDue(text: string, now: number): { dueAt: number; rest: string } 
         }
     }
 
-    // d) 只有时刻（今天）
+    // h) 只有时刻（今天）
     const onlyTime = takeTime(text);
     if (onlyTime.hour !== null) {
         return { dueAt: atDay(base, 0, onlyTime.hour, onlyTime.minute), rest: onlyTime.rest };
@@ -170,7 +236,31 @@ function takeTime(text: string): { hour: number | null; minute: number; rest: st
 // atDay 返回「base 往后 offset 天的 hour:minute」的本地 epoch 毫秒。
 // hour/minute 为 null 时按当天 23:59:59.999（当天不算逾期的界）。
 function atDay(base: Date, offset: number, hour: number | null, minute: number): number {
-    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset,
+    return atYMD(base.getFullYear(), base.getMonth() + 1, base.getDate() + offset, hour, minute);
+}
+
+// daysInMonth 返回 year 年 month 月（1-based）的天数。
+function daysInMonth(year: number, month: number): number {
+    return new Date(year, month, 0).getDate();
+}
+
+// validMonthDay 校验 month(1-12)/day 是 year 年里的真实日期（挡 2月30日等）。
+function validMonthDay(year: number, month: number, day: number): boolean {
+    if (!Number.isInteger(month) || month < 1 || month > 12) return false;
+    if (!Number.isInteger(day) || day < 1) return false;
+    return day <= daysInMonth(year, month);
+}
+
+// atMonthDay 用 1-based 月份构造本地时刻的 epoch 毫秒；hour=null 时当天末
+// 23:59:59.999（与 dueFlags「当天不算逾期」口径一致）。月/日溢出由 Date 归一，
+// 调用方（下个月 clamp）已保证日不越界。
+function atMonthDay(year: number, month: number, day: number, hour: number | null, minute: number): number {
+    return atYMD(year, month, day, hour, minute);
+}
+
+// atYMD 以 1-based 月份构造日期：内部减 1 转 Date 的 0-based 月份。
+function atYMD(year: number, month1: number, day: number, hour: number | null, minute: number): number {
+    const d = new Date(year, month1 - 1, day,
         hour === null ? 23 : hour,
         hour === null ? 59 : minute,
         hour === null ? 59 : 0,
@@ -181,4 +271,25 @@ function atDay(base: Date, offset: number, hour: number | null, minute: number):
 // removeAt 去掉 text 中 [start, start+len) 的片段，用空格占位以保留词边界。
 function removeAt(text: string, start: number, len: number): string {
     return text.slice(0, start) + " " + text.slice(start + len);
+}
+
+// BATCH_SEPARATOR 一句话拆多任务的分隔符（2026-12-15 方向B1）：
+// 中文顿号/逗号/分号、半角逗号/分号、换行、「然后」。连续分隔符产生空段由
+// parseNLBatch 丢弃。注意不含句号「。」——它是单条语音转写的句尾噪声，由
+// parseNL 清理；若也当分隔符会把「交周报。」误拆出空段（虽被丢弃，但语义多余）。
+const BATCH_SEPARATOR = /[、,，;；\r\n]|然后/;
+
+// parseNLBatch 把一句话拆成多条任务草稿（2026-12-15 方向B1）：按 BATCH_SEPARATOR
+// 切段，每段独立走 parseNL（时间/优先级口径与单条完全一致），空段（parseNL 后
+// title 为空）丢弃。纯函数、零 IO，now 可注入，便于确定单测。
+// 典型用法：「明天交周报、周五缴电话费」→ 两条各带日期。
+export function parseNLBatch(text: string, now: number = Date.now()): NLTaskDraft[] {
+    if (!text || !text.trim()) return [];
+    const segments = text.split(BATCH_SEPARATOR);
+    const drafts: NLTaskDraft[] = [];
+    for (const seg of segments) {
+        const draft = parseNL(seg, now);
+        if (draft.title.trim()) drafts.push(draft);
+    }
+    return drafts;
 }

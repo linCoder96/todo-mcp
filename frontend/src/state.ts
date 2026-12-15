@@ -8,7 +8,7 @@ import { buildListQuery, type QueryState, type Tab, TABS, type FilterCond } from
 import { initFromPrefs } from "./theme";
 import { fontFamily, fontScale, initAppearance } from "./appearance";
 import { LAST_CHECK_KEY, shouldCheckToday, updateDone, updateProgress } from "./updater";
-import { parseNL } from "./nlparse";
+import { parseNL, parseNLBatch } from "./nlparse";
 import { bytesToBase64 } from "./clipboard";
 
 export interface Group {
@@ -275,6 +275,41 @@ export async function nlCreate(text: string): Promise<string | null> {
         report(err, "新建失败");
         return null;
     }
+}
+
+// nlCreateBatch 一句话建多条（2026-12-15 方向B1）：parseNLBatch 拆段后逐条
+// 复用 nlCreate 的创建口径（纯标题 quickCreate / 带字段 CreateTask），单条失败
+// 经 nlCreate 内部 report 提示但不阻断其余；末尾统一 refresh 一次。返回本次
+// 新建成功的 id 列表（供 QuickAdd 报「已建 N 条」与粘贴附件挂到首条）。
+export async function nlCreateBatch(text: string): Promise<string[]> {
+    const drafts = parseNLBatch(text);
+    const ids: string[] = [];
+    for (const draft of drafts) {
+        const title = draft.title.trim();
+        if (!title) continue;
+        // 单条草稿直接走 CreateTask/quickCreate，与 nlCreate 同口径；
+        // 此处不调用 nlCreate(text)（它会整段重解析），而是按已拆好的 draft 建。
+        try {
+            let task;
+            if (draft.priority === undefined && draft.dueAt === null) {
+                task = await api.QuickCreate(title);
+            } else {
+                task = await api.CreateTask({
+                    Title: title,
+                    Description: null,
+                    Priority: draft.priority ?? 0,
+                    DueAt: draft.dueAt,
+                    StartAt: null,
+                    Values: undefined,
+                } as never);
+            }
+            if (task?.ID) ids.push(task.ID);
+        } catch (err) {
+            report(err, "新建失败");
+        }
+    }
+    if (ids.length > 0) await refresh();
+    return ids;
 }
 
 // createSubtask 在父任务下新建子任务（2026-12-11 父子任务，TaskTable 行内

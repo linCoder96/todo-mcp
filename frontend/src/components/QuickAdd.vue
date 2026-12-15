@@ -7,8 +7,37 @@
 // 最终文字经 nlCreate 提交（听写口径与手输一致，时间/优先级同路解析）。
 // spike 实测依据：memory voice-input-webview-speech-spike（WebView2 zh-CN 端到端通过）。
 import { computed, ref } from "vue";
-import { nlCreate, toast, state, stagedAttachments, removeStagedAttachment, clearStagedAttachments, attachToTask } from "../state";
+import { nlCreate, nlCreateBatch, toast, state, stagedAttachments, removeStagedAttachment, clearStagedAttachments, attachToTask } from "../state";
+import { parseNLBatch } from "../nlparse";
 import { pickRecognitionCtor, extractTranscript, composeDictation, type SREventLike } from "../voice";
+
+// commitText 统一提交入口（2026-12-15 方向B1 拆多任务）：解析出 >1 条走批量
+// 创建并 toast「已建 N 条」，粘贴附件挂到首条；单条保持原 nlCreate 行为（含
+// 附件挂载），零回归。语音 onend 与回车共用此路径，口径一致。
+async function commitText(text: string): Promise<void> {
+    if (parseNLBatch(text).length > 1) {
+        const ids = await nlCreateBatch(text);
+        if (ids.length > 0) {
+            title.value = "";
+            toast(`已建 ${ids.length} 条`, "ok");
+            if (stagedAttachments.value.length > 0) {
+                const items = [...stagedAttachments.value];
+                clearStagedAttachments();
+                await attachToTask(ids[0], items);
+            }
+        }
+        return;
+    }
+    const id = await nlCreate(text);
+    if (id) {
+        title.value = "";
+        if (stagedAttachments.value.length > 0) {
+            const items = [...stagedAttachments.value];
+            clearStagedAttachments();
+            await attachToTask(id, items);
+        }
+    }
+}
 
 const title = ref("");
 const listening = ref(false);
@@ -55,9 +84,8 @@ function startDictation() {
         listening.value = false;
         const text = title.value.trim();
         if (lastFinal.trim() && text) {
-            // 有定稿 → 自动提交（与手输回车同一条 nlCreate 路径）
-            title.value = "";
-            nlCreate(text);
+            // 有定稿 → 自动提交（与手输回车同一条 commitText 路径）
+            commitText(text);
         }
     };
     listening.value = true;
@@ -82,16 +110,7 @@ function toggleDictation() {
 async function submit() {
     const text = title.value.trim();
     if (!text) return;
-    const id = await nlCreate(text);
-    if (id) {
-        title.value = "";
-        // 粘贴暂存的 chips 随新任务一并入库（旧 GUI quick-add staging 口径）。
-        if (stagedAttachments.value.length > 0) {
-            const items = [...stagedAttachments.value];
-            clearStagedAttachments();
-            await attachToTask(id, items);
-        }
-    }
+    await commitText(text);
 }
 
 const placeholder = computed(() => {
