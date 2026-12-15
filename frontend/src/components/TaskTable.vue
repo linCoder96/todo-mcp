@@ -5,6 +5,7 @@
 import { computed, ref } from "vue";
 import type { Field, Task } from "../format";
 import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, remainingLabel, toDatetimeLocal } from "../format";
+import { colOrder, sortByColOrder } from "../colorder";
 import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectIds, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask, clearSelection } from "../state";
 import { childProgressByParent, groupSubtaskRows } from "../subtask";
 import { describeCron } from "../recurrence";
@@ -89,21 +90,33 @@ function onResizeEnd(e: PointerEvent) {
 }
 
 const cols = computed<Col[]>(() => {
+    // 可排序列：title 为弹性主列（常显，沿用原有行为，仅位置跟随列顺序）；
+    // 其余按列设置持久化顺序 colOrder 排列（未记录的列保持默认相对顺序）。
+    const optional: Col[] = [
+        { key: "title", label: "待办事项", width: colW("title", WIDTHS.title), flex: true },
+        { key: "description", label: "备注", width: colW("description", WIDTHS.description) },
+        ...fields.value.map((f): Col => ({ key: f.name, label: f.name, width: colW(f.name, 128), custom: f })),
+        { key: "priority", label: "优先级", width: colW("priority", WIDTHS.priority) },
+        { key: "due_at", label: "截止时间", width: colW("due_at", WIDTHS.due_at) },
+        { key: "remaining", label: "时间", width: colW("remaining", WIDTHS.remaining) },
+        { key: "created_at", label: "创建时间", width: colW("created_at", WIDTHS.created_at) },
+        { key: "archived_at", label: "归档时间", width: colW("archived_at", WIDTHS.archived_at) },
+        { key: "completed_at", label: "完成时间", width: colW("completed_at", WIDTHS.completed_at) },
+    ];
     const list: Col[] = [
         { key: "select", label: "", width: colW("select", WIDTHS.select), align: "center" },
         { key: "done", label: "✓", width: colW("done", WIDTHS.done), align: "center" },
-        { key: "title", label: "待办事项", width: colW("title", WIDTHS.title), flex: true },
     ];
-    if (!isColHidden("description")) list.push({ key: "description", label: "备注", width: colW("description", WIDTHS.description) });
-    for (const f of fields.value) {
-        if (!isColHidden(f.name)) list.push({ key: f.name, label: f.name, width: colW(f.name, 128), custom: f });
+    for (const col of sortByColOrder(optional, colOrder.value, (c) => c.key)) {
+        if (col.key === "title") {
+            list.push(col); // 主列恒显
+            continue;
+        }
+        const visible = col.key === "archived_at"
+            ? !isColHidden("archived_at") || state.tab === "已归档"
+            : !isColHidden(col.key);
+        if (visible) list.push(col);
     }
-    if (!isColHidden("priority")) list.push({ key: "priority", label: "优先级", width: colW("priority", WIDTHS.priority) });
-    if (!isColHidden("due_at")) list.push({ key: "due_at", label: "截止时间", width: colW("due_at", WIDTHS.due_at) });
-    if (!isColHidden("remaining")) list.push({ key: "remaining", label: "时间", width: colW("remaining", WIDTHS.remaining) });
-    if (!isColHidden("created_at")) list.push({ key: "created_at", label: "创建时间", width: colW("created_at", WIDTHS.created_at) });
-    if (!isColHidden("archived_at") || state.tab === "已归档") list.push({ key: "archived_at", label: "归档时间", width: colW("archived_at", WIDTHS.archived_at) });
-    if (!isColHidden("completed_at")) list.push({ key: "completed_at", label: "完成时间", width: colW("completed_at", WIDTHS.completed_at) });
     list.push({ key: "action", label: "操作", width: colW("action", WIDTHS.action) });
     return list;
 });

@@ -7,7 +7,8 @@ import {
     BUILTIN_FIELD_KEYS, OPS_BY_TYPE, PRIORITY_CHOICES, STATUS_CHOICES, condNeedsValue, fieldLabel,
     type FilterCond,
 } from "../query";
-import { fields, hiddenCols, isColHidden, setConds, setGroupBy, setSort, state, toggleCol, toast } from "../state";
+import { colOrder, moveKey, setColOrder, sortByColOrder } from "../colorder";
+import { fields, isColHidden, setConds, setGroupBy, setSort, state, toggleCol, toast } from "../state";
 import FieldManager from "./FieldManager.vue";
 import Popover from "./Popover.vue";
 
@@ -16,7 +17,7 @@ function togglePanel(name: "cols" | "filter" | "sort" | "group") {
     openPanel.value = openPanel.value === name ? null : name;
 }
 
-// ---------- 列显隐 ----------
+// ---------- 列显隐 + 显示顺序 ----------
 
 // 可隐藏列：固定三列（序号/完成/操作）不在此列。
 const TOGGLE_COLS = [
@@ -29,6 +30,37 @@ const TOGGLE_COLS = [
     { key: "archived_at", label: "归档时间" },
     { key: "completed_at", label: "完成时间" },
 ];
+
+// 列设置列表：内置列 + 自定义字段，每行一列；展示顺序跟随持久化的 colOrder
+// （新字段未记录时按稳定排序落在末尾）。
+const colRows = computed(() =>
+    sortByColOrder(
+        [...TOGGLE_COLS.map((c) => ({ key: c.key, label: c.label })), ...fields.value.map((f) => ({ key: f.name, label: f.name }))],
+        colOrder.value,
+        (c) => c.key,
+    ),
+);
+
+// 拖拽排序（HTML5 DnD，仅手柄可拖）：dragover 到目标行即实时换位并落盘，
+// dragend 收尾。拖拽中的行加 .dragging 半透明提示。
+// dragColKey 全程固定为被拖项：换位后 DOM 重排、光标落在被拖行上，顶部
+// dragKey===overKey 守卫直接跳过；若改成跟随悬停目标，两次相邻 dragover
+// 会来回翻转（振荡，见 colorder.moveKey 注释）。
+const dragColKey = ref<string | null>(null);
+
+function onColDragStart(key: string) {
+    dragColKey.value = key;
+}
+
+function onColDragOver(overKey: string) {
+    const dragKey = dragColKey.value;
+    if (!dragKey || dragKey === overKey) return;
+    setColOrder(moveKey(colRows.value.map((c) => c.key), dragKey, overKey));
+}
+
+function onColDragEnd() {
+    dragColKey.value = null;
+}
 
 // ---------- 筛选 ----------
 
@@ -156,16 +188,22 @@ function toggleSortDir() {
                 <button class="panel-btn" :class="{ open: openPanel === 'cols' }" @click="togglePanel('cols')">列设置</button>
             </template>
             <div class="panel-body">
-                <p class="panel-title">显示列</p>
-                <div class="check-grid">
-                    <label v-for="col in TOGGLE_COLS" :key="col.key" class="check-row">
-                        <input type="checkbox" :checked="!isColHidden(col.key)" @change="toggleCol(col.key, ($event.target as HTMLInputElement).checked)" />
-                        {{ col.label }}
-                    </label>
-                    <label v-for="f in fields" :key="f.id" class="check-row">
-                        <input type="checkbox" :checked="!hiddenCols.has(f.name)" @change="toggleCol(f.name, ($event.target as HTMLInputElement).checked)" />
-                        {{ f.name }}
-                    </label>
+                <p class="panel-title">显示列（拖动手柄调整顺序）</p>
+                <div class="col-list">
+                    <div
+                        v-for="col in colRows"
+                        :key="col.key"
+                        class="col-row"
+                        :class="{ dragging: dragColKey === col.key }"
+                        @dragover.prevent="onColDragOver(col.key)"
+                        @drop.prevent="onColDragEnd"
+                    >
+                        <span class="drag-handle" draggable="true" title="拖拽调整顺序" @dragstart="onColDragStart(col.key)" @dragend="onColDragEnd">⠿</span>
+                        <label class="check-row">
+                            <input type="checkbox" :checked="!isColHidden(col.key)" @change="toggleCol(col.key, ($event.target as HTMLInputElement).checked)" />
+                            {{ col.label }}
+                        </label>
+                    </div>
                 </div>
                 <FieldManager />
             </div>
@@ -326,19 +364,40 @@ function toggleSortDir() {
 .small-text { font-size: 12px; }
 .muted { color: var(--muted); }
 
-/* 列显隐：两列网格 + hover 行底 */
-.check-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2px 10px; }
+/* 列显隐：单列列表，每行一列 + 拖拽手柄排序（顺序持久化到 colOrder） */
+.col-list { display: flex; flex-direction: column; gap: 2px; }
+.col-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: 6px;
+    transition: background 100ms ease;
+}
+.col-row:hover { background: var(--hover); }
+.col-row.dragging { opacity: 0.45; }
+.drag-handle {
+    flex: none;
+    padding: 5px 7px;
+    border-radius: 6px;
+    color: var(--faint);
+    font-size: 12px;
+    line-height: 1;
+    cursor: grab;
+    user-select: none;
+}
+.drag-handle:hover { color: var(--muted); }
 .check-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 5px 8px;
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px 5px 2px;
     border-radius: 6px;
     cursor: pointer;
     font-size: 12.5px;
     transition: background 100ms ease;
 }
-.check-row:hover { background: var(--hover); }
 .check-row input[type="checkbox"] { accent-color: var(--primary); width: 14px; height: 14px; }
 
 /* 筛选条件行 */
