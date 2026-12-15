@@ -1,6 +1,9 @@
 // chat-logic 纯函数测试（nlparse.test.ts 同款纪律：零 IO、确定性）。
 import { describe, expect, it } from "vitest";
-import { appendDelta, deriveTitle, badgeText, formatClock, formatDuration, mergeWireMessages, STREAMING_ID, toolCallNames, bottomGap, CHAT_BOTTOM_SNAP_PX } from "../chat-logic";
+import {
+    appendDelta, badgeText, deriveTitle, formatClock, formatDuration, mergeWireMessages, STREAMING_ID,
+    toolCallNames, toolCalls, toolCallDescription, groupToolActivity, bottomGap, CHAT_BOTTOM_SNAP_PX,
+} from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
 
 describe("appendDelta", () => {
@@ -44,6 +47,105 @@ describe("toolCallNames", () => {
         expect(toolCallNames(undefined)).toEqual([]);
         expect(toolCallNames("{bad")).toEqual([]);
         expect(toolCallNames('{"not":"array"}')).toEqual([]);
+    });
+});
+
+describe("toolCalls / toolCallDescription", () => {
+    it("解出 id / name / arguments（缺参数回落空串、无 name 跳过）", () => {
+        const json = JSON.stringify([
+            { id: "c1", name: "run_command", arguments: '{"command":"dir"}' },
+            { id: "c2", name: "list_tasks" },
+            { id: "c3" },
+        ]);
+        expect(toolCalls(json)).toEqual([
+            { id: "c1", name: "run_command", arguments: '{"command":"dir"}' },
+            { id: "c2", name: "list_tasks", arguments: "" },
+        ]);
+        expect(toolCalls("{bad")).toEqual([]);
+    });
+    it("run_command 取命令行并折成单行", () => {
+        expect(toolCallDescription("run_command", JSON.stringify({ command: "  git\n  status  " }))).toBe("git status");
+    });
+    it("web_search 取查询词，其余带 title 拼接，兜底工具名", () => {
+        expect(toolCallDescription("web_search", '{"query":"今日天气"}')).toBe("搜索 今日天气");
+        expect(toolCallDescription("create_task", '{"title":"写报告"}')).toBe("create_task · 写报告");
+        expect(toolCallDescription("list_tasks", "{}")).toBe("list_tasks");
+        expect(toolCallDescription("list_tasks", "{bad")).toBe("list_tasks");
+    });
+});
+
+describe("groupToolActivity", () => {
+    const mk = (p: Partial<ChatMessage>): ChatMessage => ({
+        ID: "m", SessionID: "s", Role: "tool", Content: "", CreatedAt: 1, ...p,
+    });
+    const callsJSON = JSON.stringify([
+        { id: "c1", name: "run_command", arguments: '{"command":"git status"}' },
+        { id: "c2", name: "run_command", arguments: '{"command":"ls -la"}' },
+    ]);
+
+    it("连续 tool 消息（含中间 announce-only assistant）折成一组", () => {
+        const msgs: ChatMessage[] = [
+            mk({ ID: "u1", Role: "user", Content: "看看状态" }),
+            mk({ ID: "a1", Role: "assistant", ToolCallsJSON: JSON.stringify([{ id: "c1", name: "run_command", arguments: '{"command":"git status"}' }]) }),
+            mk({ ID: "t1", ToolCallID: "c1", ToolName: "run_command", Content: "结果1", DurationMs: 120 }),
+            mk({ ID: "a2", Role: "assistant", ToolCallsJSON: JSON.stringify([{ id: "c2", name: "run_command", arguments: '{"command":"ls -la"}' }]) }),
+            mk({ ID: "t2", ToolCallID: "c2", ToolName: "run_command", Content: "工具执行失败: 超时", DurationMs: 80 }),
+            mk({ ID: "a3", Role: "assistant", Content: "好了" }),
+        ];
+        const entries = groupToolActivity(msgs);
+        expect(entries.map((e) => e.kind)).toEqual(["message", "tools", "message"]);
+        const group = entries[1];
+        expect(group.kind).toBe("tools");
+        if (group.kind !== "tools") return;
+        expect(group.title).toBe("执行 2 命令");
+        expect(group.items.map((it) => it.description)).toEqual(["git status", "ls -la"]);
+        expect(group.items.map((it) => it.state)).toEqual(["ok", "failed"]);
+        expect(group.items[0].elapsedMs).toBe(120);
+        expect(group.items[1].result).toBe("工具执行失败: 超时");
+    });
+
+    it("非 run_command 工具组标题为「调用 N 个工具」", () => {
+        const msgs: ChatMessage[] = [
+            mk({ ID: "t1", ToolCallID: "c1", ToolName: "list_tasks", Content: "{}" }),
+            mk({ ID: "t2", ToolCallID: "c2", ToolName: "complete_task", Content: "工具执行失败: x" }),
+        ];
+        const entries = groupToolActivity(msgs);
+        expect(entries).toHaveLength(1);
+        expect(entries[0].kind === "tools" && entries[0].title).toBe("调用 2 个工具");
+    });
+
+    it("普通消息打断分组；孤立 announce 消息保留渲染", () => {
+        const msgs: ChatMessage[] = [
+            mk({ ID: "t1", ToolCallID: "c1", ToolName: "list_tasks", Content: "{}" }),
+            mk({ ID: "a1", Role: "assistant", Content: "回答", ToolCallsJSON: callsJSON }),
+            mk({ ID: "a2", Role: "assistant", ToolCallsJSON: callsJSON }),
+        ];
+        const entries = groupToolActivity(msgs);
+        expect(entries.map((e) => e.kind)).toEqual(["tools", "message", "message"]);
+    });
+
+    it("live 工具事件并入末尾组，无组时新起一组", () => {
+        const msgs: ChatMessage[] = [
+            mk({ ID: "t1", ToolCallID: "c1", ToolName: "run_command", Content: "ok" }),
+        ];
+        const live = [
+            { callId: "c2", name: "run_command", args: '{"command":"dir"}', phase: "start" as const },
+        ];
+        const withTail = groupToolActivity(msgs, live);
+        expect(withTail).toHaveLength(1);
+        if (withTail[0].kind !== "tools") throw new Error("expected tools group");
+        expect(withTail[0].items).toHaveLength(2);
+        expect(withTail[0].items[1].state).toBe("running");
+        expect(withTail[0].items[1].description).toBe("dir");
+
+        const alone = groupToolActivity([mk({ ID: "u1", Role: "user", Content: "hi" })], [
+            { callId: "c9", name: "list_tasks", args: "{}", phase: "end", ok: true, elapsedMs: 5 },
+        ]);
+        expect(alone.map((e) => e.kind)).toEqual(["message", "tools"]);
+        const g = alone[1];
+        if (g.kind !== "tools") throw new Error("expected tools group");
+        expect(g.items[0].state).toBe("ok");
+        expect(g.items[0].elapsedMs).toBe(5);
     });
 });
 
@@ -161,5 +263,21 @@ describe("bottomGap", () => {
     });
     it("贴底阈值常量为 120（与流式跟随共用口径）", () => {
         expect(CHAT_BOTTOM_SNAP_PX).toBe(120);
+    });
+});
+
+describe("badgeText", () => {
+    it("0 与负数隐藏（空串，不渲染徽标）", () => {
+        expect(badgeText(0)).toBe("");
+        expect(badgeText(-1)).toBe("");
+        expect(badgeText(Number.NaN)).toBe("");
+    });
+    it("1~9 显示数字", () => {
+        expect(badgeText(1)).toBe("1");
+        expect(badgeText(9)).toBe("9");
+    });
+    it("超过 9 折叠为 9+，防止撑破按钮", () => {
+        expect(badgeText(10)).toBe("9+");
+        expect(badgeText(99)).toBe("9+");
     });
 });

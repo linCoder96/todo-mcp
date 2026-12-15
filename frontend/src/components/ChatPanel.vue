@@ -13,8 +13,8 @@ import {
     isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
     renameSession, deleteSession, chatLayout, setChatLayout,
 } from "../chat";
-import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX } from "../chat-logic";
-import type { ChatMessage } from "../chat-logic";
+import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity } from "../chat-logic";
+import type { ChatMessage, ToolState } from "../chat-logic";
 import { confirmAction } from "../confirm";
 
 // Markdown 渲染：marked 解析 + DOMPurify 消毒（模型输出不可信），链接统一
@@ -64,8 +64,21 @@ function toggleTool(id: string | undefined) {
     else next.add(id);
     expandedTools.value = next;
 }
-function isToolFailed(m: ChatMessage): boolean {
-    return !!m.Content && m.Content.startsWith("工具执行失败");
+
+// 视图渲染单元：普通消息 + 连续工具调用折叠组（live 工具事件并入末尾组）。
+const viewEntries = computed(() => groupToolActivity(view.value, liveTools.value));
+// 折叠组收起集合（默认展开：组内每项占一行，点击组头可整体收起）。
+const collapsedGroups = ref(new Set<string>());
+function toggleGroup(key: string) {
+    const next = new Set(collapsedGroups.value);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    collapsedGroups.value = next;
+}
+function toolStateLabel(state: ToolState): string {
+    if (state === "running") return "执行中";
+    if (state === "failed") return "执行失败";
+    return "已执行";
 }
 
 // 消息尾注：助手/工具标耗时，用户只标时间；无内容（如流式占位）不显示。
@@ -349,45 +362,81 @@ function onSessionChange(e: Event) {
                             <button v-for="s in suggestions" :key="s" class="chip" @click="sendText(s)">{{ s }}</button>
                         </div>
                     </div>
-                    <div v-for="m in view" :key="m.ID" class="msg" :class="m.Role">
-                        <template v-if="m.Role === 'user'">
-                            <div class="bubble user-bubble">{{ m.Content }}</div>
-                        </template>
-                        <template v-else-if="m.Role === 'assistant'">
-                            <div class="assistant-body" :class="{ streaming: m.ID === STREAMING_ID }">
-                                <div v-if="toolCallNames(m.ToolCallsJSON).length" class="tool-announce">
-                                    调用 {{ toolCallNames(m.ToolCallsJSON).join("、") }}
+                    <template v-for="entry in viewEntries" :key="entry.key">
+                        <div v-if="entry.kind === 'message'" class="msg" :class="entry.message.Role">
+                            <template v-if="entry.message.Role === 'user'">
+                                <div class="bubble user-bubble">{{ entry.message.Content }}</div>
+                            </template>
+                            <template v-else-if="entry.message.Role === 'assistant'">
+                                <div class="assistant-body" :class="{ streaming: entry.message.ID === STREAMING_ID }">
+                                    <div v-if="toolCallNames(entry.message.ToolCallsJSON).length" class="tool-announce">
+                                        调用 {{ toolCallNames(entry.message.ToolCallsJSON).join("、") }}
+                                    </div>
+                                    <div v-if="entry.message.Reasoning" class="reasoning">{{ entry.message.Reasoning }}</div>
+                                    <div v-if="entry.message.Content" class="md" v-html="renderMD(entry.message.Content)"></div>
+                                    <span v-if="entry.message.ID === STREAMING_ID && !entry.message.Content" class="cursor" aria-hidden="true"></span>
                                 </div>
-                                <div v-if="m.Reasoning" class="reasoning">{{ m.Reasoning }}</div>
-                                <div v-if="m.Content" class="md" v-html="renderMD(m.Content)"></div>
-                                <span v-if="m.ID === STREAMING_ID && !m.Content" class="cursor" aria-hidden="true"></span>
+                            </template>
+                            <div v-if="hasMeta(entry.message)" class="msg-meta">
+                                <span v-if="msgClock(entry.message)" class="meta-time">{{ msgClock(entry.message) }}</span>
+                                <span v-if="msgDuration(entry.message)" class="meta-dur" :title="`耗时 ${msgDuration(entry.message)}`">{{ msgDuration(entry.message) }}</span>
                             </div>
-                        </template>
-                        <div v-else class="tool-block">
-                            <button class="tool-card" :class="{ failed: isToolFailed(m) }" @click="toggleTool(m.ToolCallID)">
-                                <span class="tool-dot" :class="isToolFailed(m) ? 'bad' : 'ok'" aria-hidden="true"></span>
-                                <span class="tool-name">{{ m.ToolName }}</span>
-                                <span class="tool-state">{{ isToolFailed(m) ? "失败" : "完成" }}</span>
-                                <svg v-bind="svgAttrs" class="chev" :class="{ open: expandedTools.has(m.ToolCallID ?? '') }" :width="12" :height="12">
+                        </div>
+                        <!-- 单次工具调用保持原 pill 卡片形态 -->
+                        <div v-else-if="entry.items.length === 1" class="tool-block">
+                            <button
+                                class="tool-card"
+                                :class="{ failed: entry.items[0].state === 'failed', live: entry.items[0].state === 'running' }"
+                                @click="toggleTool(entry.items[0].callId)"
+                            >
+                                <span class="tool-dot" :class="entry.items[0].state === 'running' ? 'run' : entry.items[0].state === 'failed' ? 'bad' : 'ok'" aria-hidden="true"></span>
+                                <span class="tool-name">{{ entry.items[0].name }}</span>
+                                <span class="tool-state">{{ entry.items[0].state === "running" ? "执行中…" : entry.items[0].state === "failed" ? "失败" : "完成" }}</span>
+                                <span v-if="entry.items[0].elapsedMs != null" class="tool-ms">{{ formatDuration(entry.items[0].elapsedMs) }}</span>
+                                <svg v-if="entry.items[0].state !== 'running'" v-bind="svgAttrs" class="chev" :class="{ open: expandedTools.has(entry.items[0].callId) }" :width="12" :height="12">
                                     <path d="M6.5 8.5l3.5 3.5 3.5-3.5" />
                                 </svg>
                             </button>
-                            <pre v-if="m.ToolCallID && expandedTools.has(m.ToolCallID)" class="tool-detail">{{ m.Content }}</pre>
+                            <pre v-if="entry.items[0].result && expandedTools.has(entry.items[0].callId)" class="tool-detail">{{ entry.items[0].result }}</pre>
                         </div>
-                        <div v-if="hasMeta(m)" class="msg-meta">
-                            <span v-if="msgClock(m)" class="meta-time">{{ msgClock(m) }}</span>
-                            <span v-if="msgDuration(m)" class="meta-dur" :title="`耗时 ${msgDuration(m)}`">{{ msgDuration(m) }}</span>
+                        <!-- 连续多次工具调用折叠成一组：组头汇总条数，组内每项一行、点开看输出 -->
+                        <div v-else class="tool-group">
+                            <button class="tool-group-head" @click="toggleGroup(entry.key)">
+                                <svg v-bind="svgAttrs" class="group-icon" :width="14" :height="14">
+                                    <rect x="3" y="4.5" width="14" height="11" rx="2.5" />
+                                    <path d="M6.5 2.75v3.5M13.5 2.75v3.5M7.5 10h5" />
+                                </svg>
+                                <span class="tool-group-title">{{ entry.title }}</span>
+                                <svg v-bind="svgAttrs" class="chev" :class="{ open: !collapsedGroups.has(entry.key) }" :width="12" :height="12">
+                                    <path d="M6.5 8.5l3.5 3.5 3.5-3.5" />
+                                </svg>
+                            </button>
+                            <div v-if="!collapsedGroups.has(entry.key)" class="tool-group-list">
+                                <div v-for="item in entry.items" :key="item.callId" class="tool-item">
+                                    <button class="tool-row" :class="{ failed: item.state === 'failed' }" @click="toggleTool(item.callId)">
+                                        <span class="tool-check" :class="item.state" aria-hidden="true">
+                                            <svg v-if="item.state === 'running'" v-bind="svgAttrs" :width="12" :height="12">
+                                                <circle cx="10" cy="10" r="6.5" stroke-dasharray="24 16" />
+                                            </svg>
+                                            <svg v-else-if="item.state === 'failed'" v-bind="svgAttrs" :width="12" :height="12">
+                                                <path d="M6 6l8 8M14 6l-8 8" />
+                                            </svg>
+                                            <svg v-else v-bind="svgAttrs" :width="12" :height="12">
+                                                <path d="M5 10.5l3.2 3.2L15 6.5" />
+                                            </svg>
+                                        </span>
+                                        <span class="tool-row-state">{{ toolStateLabel(item.state) }}</span>
+                                        <span class="tool-row-desc">{{ item.description }}</span>
+                                        <span v-if="item.elapsedMs != null" class="tool-ms">{{ formatDuration(item.elapsedMs) }}</span>
+                                        <svg v-if="item.state !== 'running'" v-bind="svgAttrs" class="chev" :class="{ open: expandedTools.has(item.callId) }" :width="12" :height="12">
+                                            <path d="M6.5 8.5l3.5 3.5 3.5-3.5" />
+                                        </svg>
+                                    </button>
+                                    <pre v-if="item.result && expandedTools.has(item.callId)" class="tool-detail">{{ item.result }}</pre>
+                                </div>
+                            </div>
                         </div>
-                    </div>
-                    <!-- 进行中的工具调用（ai:tool 事件；落库后转持久化卡片） -->
-                    <div v-for="run in liveTools" :key="run.callId" class="msg assistant">
-                        <div class="tool-card live" :class="{ failed: run.phase === 'end' && !run.ok }">
-                            <span class="tool-dot" :class="run.phase === 'start' ? 'run' : run.ok ? 'ok' : 'bad'" aria-hidden="true"></span>
-                            <span class="tool-name">{{ run.name }}</span>
-                            <span class="tool-state">{{ run.phase === "start" ? "执行中…" : run.ok ? "完成" : "失败" }}</span>
-                            <span v-if="run.elapsedMs != null" class="tool-ms">{{ formatDuration(run.elapsedMs) }}</span>
-                        </div>
-                    </div>
+                    </template>
                     <p v-if="chatLoading && view.length === 0" class="chat-loading">加载中…</p>
                 </div>
                 <!-- 滚离底部后亮出：一键回最新回答；流式中带脉冲点提示下方有新内容 -->
@@ -756,6 +805,48 @@ function onSessionChange(e: Event) {
 }
 .tool-announce { font-size: 11px; color: var(--faint); margin-bottom: 4px; }
 
+/* 连续工具调用折叠组：组头汇总条数，组内每项一行（默认单行省略，点开看输出） */
+.tool-group { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 92%; min-width: 0; width: 100%; }
+.tool-group-head {
+    display: inline-flex; align-items: center; gap: 7px;
+    border: none; background: none; cursor: pointer;
+    color: var(--muted); font-size: 12px; line-height: 1.5;
+    padding: 2px 4px; border-radius: 6px;
+    transition: color .15s;
+}
+.tool-group-head:hover { color: var(--text); }
+.tool-group-head .chev { opacity: .6; }
+.group-icon { flex-shrink: 0; color: var(--muted); }
+.tool-group-title { font-weight: 600; }
+.tool-group-list {
+    display: flex; flex-direction: column; gap: 2px;
+    margin-left: 13px; padding-left: 12px;
+    border-left: 1px solid var(--border);
+    width: calc(100% - 25px); min-width: 0;
+}
+.tool-item { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; }
+.tool-row {
+    display: inline-flex; align-items: center; gap: 7px;
+    max-width: 100%; min-width: 0;
+    border: none; background: none; cursor: pointer;
+    color: var(--faint); font-size: 12px; line-height: 1.5;
+    padding: 2px 4px; border-radius: 6px; text-align: left;
+    transition: color .15s, background .15s;
+}
+.tool-row:hover { color: var(--text); background: var(--hover); }
+.tool-row.failed { color: var(--danger); }
+.tool-check { display: grid; place-items: center; flex-shrink: 0; color: var(--faint); }
+.tool-check.ok { color: var(--muted); }
+.tool-check.failed { color: var(--danger); }
+.tool-check.running { color: var(--primary); animation: pulse 1.2s ease-in-out infinite; }
+.tool-row-state { flex-shrink: 0; color: var(--muted); }
+.tool-row.failed .tool-row-state { color: var(--danger); }
+.tool-row-desc { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tool-row.failed .tool-row-desc { color: var(--danger); }
+.tool-row .tool-ms { flex-shrink: 0; }
+.tool-row .chev { flex-shrink: 0; margin-left: auto; opacity: .55; }
+@media (prefers-reduced-motion: reduce) { .tool-check.running { animation: none; } }
+
 /* Markdown 内容排版（助手回复） */
 .md :first-child { margin-top: 0; }
 .md :last-child { margin-bottom: 0; }
@@ -831,8 +922,8 @@ function onSessionChange(e: Event) {
 }
 
 /* 平铺形态（分栏/全屏）空间更宽：正文放宽、留白加大 */
-.layout-split .bubble, .layout-split .assistant-body, .layout-split .tool-block,
-.layout-fullscreen .bubble, .layout-fullscreen .assistant-body, .layout-fullscreen .tool-block { max-width: min(680px, 88%); }
+.layout-split .bubble, .layout-split .assistant-body, .layout-split .tool-block, .layout-split .tool-group,
+.layout-fullscreen .bubble, .layout-fullscreen .assistant-body, .layout-fullscreen .tool-block, .layout-fullscreen .tool-group { max-width: min(680px, 88%); }
 .layout-fullscreen .chat-body { padding: 22px; gap: 16px; }
 .layout-fullscreen .chat-rail { flex-basis: 232px; }
 </style>
