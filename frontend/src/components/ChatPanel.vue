@@ -805,7 +805,8 @@ function onSessionChange(e: Event) {
     max-width: 92%; min-width: 0;
     font-size: 13px; line-height: 1.65; word-break: break-word;
 }
-.assistant-body.streaming .md > :last-child::after {
+/* v-html 注入的 markdown 元素不带 data-v 属性，scoped 选择器必须 :deep 穿透才能命中 */
+.assistant-body.streaming :deep(.md > :last-child)::after {
     content: ""; display: inline-block;
     width: 3px; height: 13px; margin-left: 2px; vertical-align: -2px;
     border-radius: 2px; background: var(--primary);
@@ -818,7 +819,7 @@ function onSessionChange(e: Event) {
 }
 @keyframes blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-    .cursor, .assistant-body.streaming .md > :last-child::after { animation: none; }
+    .cursor, .assistant-body.streaming :deep(.md > :last-child)::after { animation: none; }
 }
 
 /* 消息尾注：时间 + 耗时。安静的信息，不抢内容。 */
@@ -924,27 +925,28 @@ function onSessionChange(e: Event) {
 .tool-row .chev { flex-shrink: 0; margin-left: auto; opacity: .55; }
 @media (prefers-reduced-motion: reduce) { .tool-check.running { animation: none; } }
 
-/* Markdown 内容排版（助手回复） */
-.md :first-child { margin-top: 0; }
-.md :last-child { margin-bottom: 0; }
-.md p { margin: 0.4em 0; }
-.md h1, .md h2, .md h3, .md h4 {
+/* Markdown 内容排版（助手回复）：内容经 v-html 注入，后代元素无 data-v 属性，
+   scoped 选择器全部要 :deep 穿透，否则整段排版（含表格样式）静默失效 */
+.md :deep(:first-child) { margin-top: 0; }
+.md :deep(:last-child) { margin-bottom: 0; }
+.md :deep(p) { margin: 0.4em 0; }
+.md :deep(h1), .md :deep(h2), .md :deep(h3), .md :deep(h4) {
     margin: 0.8em 0 0.3em; font-weight: 650; letter-spacing: -0.01em;
     font-size: 1.05em;
 }
-.md h1 { font-size: 1.15em; }
-.md ul, .md ol { margin: 0.4em 0; padding-left: 1.4em; }
-.md li { margin: 0.15em 0; }
-.md code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; background: color-mix(in srgb, var(--hover) 72%, transparent); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
-.md pre { background: color-mix(in srgb, var(--hover) 72%, transparent); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow-x: auto; margin: 0.5em 0; }
-.md pre code { background: none; border: none; padding: 0; font-size: 11.5px; }
-.md a { color: var(--primary); }
-.md blockquote { margin: 0.5em 0; padding: 2px 10px; border-left: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); color: var(--muted); }
-.md table { border-collapse: collapse; margin: 0.5em 0; font-size: 12px; }
-.md th, .md td { border: 1px solid var(--border); padding: 3px 8px; }
-.md th { background: var(--hover); font-weight: 600; }
-.md tbody tr:nth-child(2n) { background: color-mix(in srgb, var(--hover) 45%, transparent); }
-.md hr { border: none; border-top: 1px solid var(--border); margin: 0.6em 0; }
+.md :deep(h1) { font-size: 1.15em; }
+.md :deep(ul), .md :deep(ol) { margin: 0.4em 0; padding-left: 1.4em; }
+.md :deep(li) { margin: 0.15em 0; }
+.md :deep(code) { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; background: color-mix(in srgb, var(--hover) 72%, transparent); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+.md :deep(pre) { background: color-mix(in srgb, var(--hover) 72%, transparent); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow-x: auto; margin: 0.5em 0; }
+.md :deep(pre code) { background: none; border: none; padding: 0; font-size: 11.5px; }
+.md :deep(a) { color: var(--primary); }
+.md :deep(blockquote) { margin: 0.5em 0; padding: 2px 10px; border-left: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); color: var(--muted); }
+.md :deep(table) { border-collapse: collapse; margin: 0.5em 0; font-size: 12px; max-width: 100%; }
+.md :deep(th), .md :deep(td) { border: 1px solid var(--border); padding: 3px 8px; }
+.md :deep(th) { background: var(--hover); font-weight: 600; }
+.md :deep(tbody tr:nth-child(2n)) { background: color-mix(in srgb, var(--hover) 45%, transparent); }
+.md :deep(hr) { border: none; border-top: 1px solid var(--border); margin: 0.6em 0; }
 
 /* ---------- 底部输入：composer 卡片，聚焦起主色光环 ---------- */
 .chat-footer {
