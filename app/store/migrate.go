@@ -221,8 +221,17 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 //     仍保留：超时杀死、输出截断），开关是整体逃生口。默认 1（用户点名要
 //     该能力）。GUI 专属能力，MCP 的 24 工具口径不变。
 
+// v17（2026-12-15，任务定时/重复）：tasks 增加 recurrence 列。
+//   - NULL 或空串 = 未定时；非空 = 标准 5 段 cron 表达式（分 时 日 月 周），
+//     如 `0 9 * * 1-5`（工作日 9:00）。简易表单只是本字段的图形化生成器，
+//     落库仍是同一份 cron 字符串（一种存储、两种编辑器）。
+//   - 只做结构校验（recurrence.go 的 ValidateRecurrence），不物化发生行：
+//     日历按规则在可见窗口内虚拟展开各次发生日（见 calendar_range.go 与
+//     前端 frontend/src/recurrence.ts）。「完成」作用于任务整体，后续发生日
+//     仍按规则显示。
+
 // 当前最新 schema 版本。
-const latestVersion = 16
+const latestVersion = 17
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -258,6 +267,7 @@ var migrationSteps = []migrationStep{
 	{version: 14, alter: &alterStep{"ai_config", "search_provider", "TEXT NOT NULL DEFAULT ''"}},
 	{version: 15, alter: &alterStep{"ai_config", "search_api_key", "TEXT NOT NULL DEFAULT ''"}},
 	{version: 16, alter: &alterStep{"ai_config", "run_command_enabled", "INTEGER NOT NULL DEFAULT 1"}},
+	{version: 17, alter: &alterStep{"tasks", "recurrence", "TEXT"}},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

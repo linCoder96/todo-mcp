@@ -3,6 +3,7 @@
 // 任务按 [开始日期, 到期日期] 闭区间上历（开始晚于结束按交换后区间），
 // 完成日额外上历一次（同日去重）。周日起点=周一（国内惯例）。
 import type { Task } from "./format";
+import { expandOccurrences } from "./recurrence";
 
 export type CalView = "day" | "week" | "month";
 export const CAL_VIEWS: CalView[] = ["day", "week", "month"];
@@ -56,6 +57,8 @@ export function taskSpan(task: Task): [Date, Date] | null {
 }
 
 // 给可见日期分桶：返回与 days 等长的二维数组（存任务引用，按到期/标题/ID 排序）。
+// 定时任务（Recurrence 非空）额外按其规则把可见窗口内每个匹配日 put 一次——
+// 虚拟展开，不物化数据；发生锚点 = start_at 本地日，缺失取 created_at 本地日。
 export function bucketTasks(days: Date[], tasks: Task[]): Task[][] {
     const index = new Map(days.map((d, i) => [dateKey(d), i]));
     const buckets: Task[][] = days.map(() => []);
@@ -73,6 +76,13 @@ export function bucketTasks(days: Date[], tasks: Task[]): Task[][] {
         if (span) {
             for (let d = new Date(span[0]); d <= span[1]; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
                 put(d, task);
+            }
+        }
+        if (task.Recurrence) {
+            const anchorMs = task.StartAt ?? task.CreatedAt ?? null;
+            for (const key of expandOccurrences(task.Recurrence, days, anchorMs === null ? null : new Date(anchorMs))) {
+                const i = index.get(key);
+                if (i !== undefined) put(days[i], task);
             }
         }
         if (task.CompletedAt) put(localMidnight(new Date(task.CompletedAt)), task);

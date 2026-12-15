@@ -83,6 +83,8 @@ func builtinColumn(fieldID string) (column string, kind FieldType) {
 		return "due_at", FieldTypeDate
 	case "start_at":
 		return "start_at", FieldTypeDate
+	case "recurrence":
+		return "recurrence", FieldTypeText
 	case "status":
 		return "status", FieldTypeNumber
 	case "created_at":

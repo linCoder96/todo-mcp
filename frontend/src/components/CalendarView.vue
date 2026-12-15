@@ -245,6 +245,7 @@ onMounted(() => {
                             @click="openDetail(r.task)"
                         >
                             <span class="row-st" :class="`st-${r.stCls}`" aria-hidden="true">{{ r.glyph }}</span>
+                            <span v-if="r.task.Recurrence" class="row-sch" title="定时任务" aria-label="定时任务">⏰</span>
                             <span class="row-title" :class="{ done: r.task.Status === 2 }">{{ r.task.Title }}</span>
                             <span v-if="r.metaText" class="row-meta" :class="`m-${r.metaCls}`">{{ r.metaText }}</span>
                             <span v-if="r.task.Priority > 0" class="pill" :class="priorityClass(r.task.Priority)">{{ PRIORITY_LABELS[r.task.Priority] }}</span>
@@ -281,11 +282,7 @@ onMounted(() => {
                         :style="view === 'week' ? { top: dayTop(t, d) + '%' } : undefined"
                         :title="t.Title"
                         @click.stop="openDetail(t)"
-                    >
-                        <i class="chip-dot" :class="`cd-${t.Status === 2 ? 'done' : t.Status === 1 ? 'active' : 'pending'}`" aria-hidden="true"></i>
-                        <span class="chip-label">{{ t.Title }}</span>
-                        <span v-if="view === 'week' && chipTime(t, d)" class="chip-time">{{ chipTime(t, d) }}</span>
-                    </button>
+                    ><span v-if="t.Recurrence" class="chip-sch" aria-hidden="true">⏰</span>{{ t.Title }}</button>
                     <button v-if="buckets[i].length > MAX_PER_CELL" class="more" @click.stop="gotoDay(d)">+{{ buckets[i].length - MAX_PER_CELL }} 更多</button>
                 </div>
             </div>
@@ -334,12 +331,9 @@ onMounted(() => {
 }
 .task-chip:hover { background: color-mix(in srgb, var(--primary) 10%, var(--hover)); }
 .task-chip.done { color: var(--muted); }
-.task-chip.overdue { color: var(--danger); border-left: 2px solid var(--danger); border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: 4px; }
-.chip-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
-.chip-dot.cd-pending { background: var(--faint); }
-.chip-dot.cd-active { background: var(--primary); }
-.chip-dot.cd-done { background: var(--ok); }
-.chip-label { overflow: hidden; text-overflow: ellipsis; }
+.task-chip.overdue { color: var(--danger); }
+.chip-sch { margin-right: 3px; }
+.row-sch { flex-shrink: 0; font-size: 12px; line-height: 1; }
 .more { border: none; background: transparent; color: var(--primary); font-size: 11px; text-align: left; padding: 1px 5px; }
 
 /* 负荷角标：与日期号同排（像素图标 + 未完成数），不再孤悬右下角 */

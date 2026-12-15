@@ -6,7 +6,7 @@ import type { Task } from "../format";
 function task(id: string, overrides: Partial<Task> = {}): Task {
     return {
         ID: id, Title: `任务${id}`, Description: null, ParentID: null,
-        Priority: 0, DueAt: null, StartAt: null, Status: 0, ArchivedAt: null,
+        Priority: 0, DueAt: null, StartAt: null, Recurrence: null, Status: 0, ArchivedAt: null,
         CompletedAt: null, CreatedAt: 0, UpdatedAt: 0, Values: null,
         Images: null, Files: null, CommentCount: 0,
         ...overrides,

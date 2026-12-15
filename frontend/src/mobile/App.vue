@@ -8,6 +8,7 @@
 import { computed, nextTick, onMounted, ref } from "vue";
 import { listTasks, createTask, updateTask, taskAction, addComment, getTask, ApiError } from "./api";
 import { fmtDateTime, toDatetimeLocal, fromDatetimeLocal, dueFlags, PRIORITY_LABELS, type Task } from "../format";
+import { describeCron } from "../recurrence";
 import { groupSubtaskRows } from "../subtask";
 import { pickRecognitionCtor, extractTranscript, composeDictation, type SREventLike } from "../voice";
 import { voiceProbe, voiceErrorHint } from "./voice";
@@ -367,6 +368,7 @@ onMounted(refresh);
                     <span class="m-status" :class="'s' + row.task.Status">{{ statusLabel(row.task.Status) }}</span>
                     <span v-if="row.task.Priority > 0" class="m-priority" :class="'p' + row.task.Priority">P{{ row.task.Priority }}</span>
                     <span v-if="row.progress" class="m-sub" :class="{ done: row.progress.done === row.progress.total }">子 {{ row.progress.done }}/{{ row.progress.total }}</span>
+                    <span v-if="row.task.Recurrence" class="m-sch" :title="describeCron(row.task.Recurrence) || row.task.Recurrence">⏰ {{ describeCron(row.task.Recurrence) || row.task.Recurrence }}</span>
                     <span v-if="row.task.DueAt" class="m-due" :class="{ overdue: dueFlags(row.task).overdue, today: dueFlags(row.task).dueToday }">
                         {{ fmtDateTime(row.task.DueAt) }}
                     </span>
@@ -557,6 +559,7 @@ body {
 .m-card.child { margin-left: 18px; }
 .m-sub { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--mborder); color: var(--mmuted); }
 .m-sub.done { background: #e2f6ea; color: var(--mok); }
+.m-sch { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--mprimary) 12%, transparent); color: var(--mprimary); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-priority { font-size: 11px; font-weight: 700; color: var(--mdanger); }
 .m-due { font-size: 12px; color: var(--mmuted); margin-left: auto; }
 .m-due.overdue { color: var(--mdanger); font-weight: 600; }

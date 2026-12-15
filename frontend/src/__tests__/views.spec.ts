@@ -5,7 +5,7 @@ import type { Field, Task } from "../format";
 
 const task = (partial: Partial<Task>): Task => ({
     ID: "x", Title: "任务", Description: null, ParentID: null, Priority: 0,
-    DueAt: null, StartAt: null, Status: 0, ArchivedAt: null,
+    DueAt: null, StartAt: null, Recurrence: null, Status: 0, ArchivedAt: null,
     CompletedAt: null, CreatedAt: 0, UpdatedAt: 0, Values: null,
     Images: [], Files: [], CommentCount: 0, ...partial,
 });
@@ -66,6 +66,28 @@ describe("任务上历", () => {
         const a = task({ ID: "a", Title: "B任务", DueAt: new Date(2026, 11, 8, 15).getTime() });
         const b = task({ ID: "b", Title: "A任务", DueAt: new Date(2026, 11, 8, 9).getTime() });
         expect(bucketTasks(days, [a, b])[0].map((t) => t.ID)).toEqual(["b", "a"]);
+    });
+    it("定时任务按规则在可见窗口展开（虚拟上历，不物化）", () => {
+        // 周一~周日窗口，工作日 9:00 的定时任务，锚点=周一。
+        const days = visibleDays("week", new Date(2026, 11, 14), new Date(2026, 11, 14));
+        const t = task({
+            ID: "rec", Title: "每日站会",
+            StartAt: new Date(2026, 11, 14).getTime(), // 锚点周一
+            Recurrence: "0 9 * * 1-5",
+        });
+        const buckets = bucketTasks(days, [t]);
+        const hitDays = buckets.map((list, i) => (list.length > 0 ? dateKey(days[i]) : "")).filter(Boolean);
+        expect(hitDays).toEqual(["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"]);
+    });
+    it("定时任务锚点晚于窗口末尾：不展开", () => {
+        const days = visibleDays("week", new Date(2026, 11, 14), new Date(2026, 11, 14));
+        const t = task({
+            ID: "future", Title: "未来定时",
+            StartAt: new Date(2027, 0, 1).getTime(), // 2027-01-01
+            Recurrence: "0 9 * * *",
+        });
+        const buckets = bucketTasks(days, [t]);
+        expect(buckets.every((list) => list.length === 0)).toBe(true);
     });
 });
 

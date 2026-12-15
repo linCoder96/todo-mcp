@@ -50,11 +50,13 @@ type TaskInput struct {
 	Priority int
 	DueAt    *int64
 	StartAt  *int64 // 开始日期（本地日期零点，UTC epoch 毫秒）；nil = 未设置
+	// Recurrence 是定时规则（2026-12-15）：nil/空串 = 未定时；非空 = 5 段 cron。
+	Recurrence *string
 	// Values 是创建时的自定义字段值（协议形状，键=字段名，见 value.go 头注释）。
 	Values map[string]json.RawMessage
 }
 
-const taskColumns = `id, title, description, parent_id, priority, due_at, start_at, status, archived_at, completed_at, created_at, updated_at`
+const taskColumns = `id, title, description, parent_id, priority, due_at, start_at, recurrence, status, archived_at, completed_at, created_at, updated_at`
 
 // scanner 同时适配 *sql.Row 与 *sql.Rows。
 type scanner interface {
@@ -65,11 +67,11 @@ type scanner interface {
 // 注意：不加载自定义字段值与图片（调用方经 loadDetailsFor 补齐）。
 func scanTask(row scanner) (*Task, error) {
 	task := &Task{}
-	var description, parentID sql.NullString
+	var description, parentID, recurrence sql.NullString
 	var dueAt, startAt, archivedAt, completedAt sql.NullInt64
 	err := row.Scan(
 		&task.ID, &task.Title, &description, &parentID, &task.Priority, &dueAt, &startAt,
-		&task.Status, &archivedAt, &completedAt, &task.CreatedAt, &task.UpdatedAt,
+		&recurrence, &task.Status, &archivedAt, &completedAt, &task.CreatedAt, &task.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -82,6 +84,9 @@ func scanTask(row scanner) (*Task, error) {
 	}
 	if parentID.Valid {
 		task.ParentID = &parentID.String
+	}
+	if recurrence.Valid {
+		task.Recurrence = &recurrence.String
 	}
 	if dueAt.Valid {
 		task.DueAt = &dueAt.Int64
@@ -130,6 +135,9 @@ func (r *TaskRepo) Create(in TaskInput) (*Task, error) {
 			return nil, err
 		}
 	}
+	if err := ValidateRecurrence(in.Recurrence); err != nil {
+		return nil, err
+	}
 
 	identifier, err := uuid.NewV7()
 	if err != nil {
@@ -149,9 +157,9 @@ func (r *TaskRepo) Create(in TaskInput) (*Task, error) {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		`INSERT INTO tasks (id, title, description, parent_id, priority, due_at, start_at, status, completed_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
-		identifier.String(), in.Title, in.Description, in.ParentID, in.Priority, in.DueAt, in.StartAt, now, now,
+		`INSERT INTO tasks (id, title, description, parent_id, priority, due_at, start_at, recurrence, status, completed_at, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+		identifier.String(), in.Title, in.Description, in.ParentID, in.Priority, in.DueAt, in.StartAt, in.Recurrence, now, now,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建任务失败: %w", err)
@@ -384,6 +392,21 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 		changed = true
 	}
 
+	// 定时规则三态：缺席 = 不动；显式 null（或空串）= 清除；有值 = 设为该 cron
+	// （写入前校验，非法即中文报错）。
+	if patch.Recurrence != nil {
+		if *patch.Recurrence == nil || **patch.Recurrence == "" {
+			task.Recurrence = nil
+		} else {
+			value := **patch.Recurrence
+			if err := ValidateRecurrence(&value); err != nil {
+				return nil, err
+			}
+			task.Recurrence = &value
+		}
+		changed = true
+	}
+
 	// 自定义字段值三态：patch.Values 缺席 → 不动；显式 null → 清空全部；
 	// 内层某键 null → 清该项；有值 → 设置。解析校验与写入同事务。
 	if patch.Values != nil {
@@ -416,8 +439,8 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 
 	task.UpdatedAt = time.Now().UnixMilli()
 	_, err = tx.Exec(
-		`UPDATE tasks SET title = ?, description = ?, parent_id = ?, priority = ?, due_at = ?, start_at = ?, updated_at = ? WHERE id = ?`,
-		task.Title, task.Description, task.ParentID, task.Priority, task.DueAt, task.StartAt, task.UpdatedAt, id,
+		`UPDATE tasks SET title = ?, description = ?, parent_id = ?, priority = ?, due_at = ?, start_at = ?, recurrence = ?, updated_at = ? WHERE id = ?`,
+		task.Title, task.Description, task.ParentID, task.Priority, task.DueAt, task.StartAt, task.Recurrence, task.UpdatedAt, id,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("更新任务失败: %w", err)

@@ -20,6 +20,7 @@ const batchCreateSchema = `{
         "priority":    { "type": "integer", "enum": [0, 1, 2, 3], "default": 0, "description": "优先级：0=无 1=低 2=中 3=高" },
         "due_at":      { "type": "string", "format": "date-time", "description": "到期时间，RFC3339（可选）" },
         "start_at":    { "type": "string", "format": "date-time", "description": "开始日期，RFC3339（可选）" },
+        "recurrence":  { "type": "string", "description": "定时/重复规则，5 段 cron「分 时 日 月 周」（可选；如 0 9 * * 1-5）" },
         "values":      { "type": "object", "additionalProperties": true, "description": "自定义字段值，见 list_fields" }
       },
       "required": ["title"],
@@ -39,6 +40,7 @@ const batchUpdateSchema = `{
     "priority":    { "type": "integer", "enum": [0, 1, 2, 3], "description": "新优先级（可选）" },
     "due_at":      { "type": ["string", "null"], "format": "date-time", "description": "新到期时间；传 null 清除（可选）" },
     "start_at":    { "type": ["string", "null"], "format": "date-time", "description": "新开始日期；传 null 清除（可选）" },
+    "recurrence":  { "type": ["string", "null"], "description": "新定时规则，5 段 cron；传 null（或空串）清除定时（可选）" },
     "values":      { "type": ["object", "null"], "additionalProperties": true, "description": "自定义字段值；传 null 清空某字段值（可选）" }
   },
   "required": ["ids"],
@@ -92,6 +94,11 @@ func registerBatchTools(reg *toolRegistry, repo *store.TaskRepo) {
 						return invalidParams("第 %d 条开始日期必须是合法 RFC3339: %v", i+1, err)
 					}
 				}
+				if t.Recurrence != nil {
+					if err := store.ValidateRecurrence(t.Recurrence); err != nil {
+						return invalidParams("第 %d 条%v", i+1, err)
+					}
+				}
 			}
 			return nil
 		},
@@ -124,6 +131,7 @@ func registerBatchTools(reg *toolRegistry, repo *store.TaskRepo) {
 					Priority:    t.Priority,
 					DueAt:       dueAt,
 					StartAt:     startAt,
+					Recurrence:  t.Recurrence,
 					Values:      t.Values,
 				})
 				if err != nil {
@@ -183,6 +191,11 @@ func registerBatchTools(reg *toolRegistry, repo *store.TaskRepo) {
 			if patch.StartAt != nil && *patch.StartAt != nil {
 				if _, err := parseRFC3339(**patch.StartAt); err != nil {
 					return invalidParams("开始日期必须是合法 RFC3339: %v", err)
+				}
+			}
+			if patch.Recurrence != nil && *patch.Recurrence != nil {
+				if err := store.ValidateRecurrence(*patch.Recurrence); err != nil {
+					return invalidParams("%v", err)
 				}
 			}
 			return nil

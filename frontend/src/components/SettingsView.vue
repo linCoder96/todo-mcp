@@ -306,9 +306,9 @@ async function testAI() {
     }
 }
 
-// ---------- AI 技能（skills/ 目录 .md 文件，禁用清单存 skills.json）----------
+// ---------- AI 技能（skills/ 目录：一个 .md 文件或一个含 SKILL.md 的目录包 = 一条技能，禁用清单存 skills.json）----------
 
-type AISkillInfo = { Name: string; Title: string; Enabled: boolean; Size: number; ModTime: number; Preview: string };
+type AISkillInfo = { Name: string; Title: string; Enabled: boolean; Size: number; ModTime: number; Preview: string; FileCount: number };
 const aiSkills = ref<{ Dir: string; Skills: AISkillInfo[] } | null>(null);
 const skillsLoading = ref(false);
 
@@ -694,7 +694,7 @@ function openReleasePage() {
                     <span v-if="aiTestReply" class="ai-test-reply">模型回复：{{ aiTestReply }}</span>
                 </div>
 
-                <!-- 技能：目录里一个 .md 一条技能，默认全启用，开关存 skills.json -->
+                <!-- 技能：目录里一个 .md 或一个含 SKILL.md 的目录包即一条技能，默认全启用，开关存 skills.json -->
                 <div class="ai-skills">
                     <div class="ai-skills-head">
                         <h4>技能（可选）</h4>
@@ -703,17 +703,18 @@ function openReleasePage() {
                             <button class="small ghost" :disabled="skillsLoading" @click="loadSkills">{{ skillsLoading ? "刷新中…" : "刷新" }}</button>
                         </div>
                     </div>
-                    <p class="section-hint">把 .md 提示词文件放进技能目录即生效（下次对话自动带上）；开关按文件记忆。</p>
+                    <p class="section-hint">技能目录里一个 .md 文件，或一个含 SKILL.md 的目录包，都是一条技能（下次对话自动带上）；开关按条目记忆，条目名即开关键。</p>
                     <div v-for="sk in aiSkills?.Skills ?? []" :key="sk.Name" class="ai-skill-row">
                         <label class="ai-skill-name">
                             <input type="checkbox" :checked="sk.Enabled" @change="toggleSkill(sk)" />
                             <span>{{ sk.Title }}</span>
                         </label>
                         <span class="ai-skill-preview" :title="sk.Preview">{{ sk.Preview }}</span>
+                        <span v-if="sk.FileCount > 0" class="ai-skill-time" :title="`技能包内含 ${sk.FileCount} 个兄弟文件（按需读取，不自动展开）`">+{{ sk.FileCount }} 文件</span>
                         <span class="ai-skill-time">{{ formatClock(sk.ModTime) }}</span>
                     </div>
                     <p v-if="aiSkills && (aiSkills.Skills?.length ?? 0) === 0" class="section-hint">
-                        还没有技能——点「打开技能目录」新建一个 .md，写上想让助手遵循的规则（如汇报风格、任务命名口径）。
+                        还没有技能——点「打开技能目录」，放一个 .md（写上想让助手遵循的规则），或放一个含 SKILL.md 的技能包目录（可带 lead-prompt.md 等兄弟文件）。
                     </p>
                 </div>
             </section>

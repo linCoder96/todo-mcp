@@ -10,12 +10,12 @@ import { Create as $Create } from "@wailsio/runtime";
  */
 export class AISkillInfo {
     /**
-     * 文件名（含 .md；开关键）
+     * 技能键：文件名（含 .md）或目录技能包名
      */
     "Name": string;
 
     /**
-     * 去扩展名展示名
+     * frontmatter name > 去扩展名文件名 / 目录名
      */
     "Title": string;
     "Enabled": boolean;
@@ -31,9 +31,14 @@ export class AISkillInfo {
     "ModTime": number;
 
     /**
-     * 首个非空行压平截断
+     * frontmatter description > 首个非空行
      */
     "Preview": string;
+
+    /**
+     * 目录包内兄弟文件数（扁平文件=0）
+     */
+    "FileCount": number;
 
     /** Creates a new AISkillInfo instance. */
     constructor($$source: Partial<AISkillInfo> = {}) {
@@ -54,6 +59,9 @@ export class AISkillInfo {
         }
         if (!("Preview" in $$source)) {
             this["Preview"] = "";
+        }
+        if (!("FileCount" in $$source)) {
+            this["FileCount"] = 0;
         }
 
         Object.assign(this, $$source);

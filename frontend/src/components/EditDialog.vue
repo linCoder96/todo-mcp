@@ -3,10 +3,12 @@
 // 替代 Viva 的内联日历面板——这正是本次重写的动机（Popover-in-Modal 指针
 // 路由缺口使编辑弹窗里放不下常规日期控件）。
 // 保存口径逐字移植 saveEdit：标题压空白、三态补丁、未改字段不写、全校验后落库。
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { fields, result, flatTasks } from "../state";
 import { edit, editSaving, editError, cancelEdit, saveEdit, editFmt } from "../detail";
 import { PRIORITY_LABELS, type Field } from "../format";
+import { describeCron } from "../recurrence";
+import ScheduleEditor from "./ScheduleEditor.vue";
 
 const currentTask = computed(() => {
     const id = edit.value?.id;
@@ -42,6 +44,13 @@ const dueInput = computed({
 const startInput = computed({
     get: () => editFmt.toLocalInput(edit.value?.startMs ?? null).slice(0, 10),
     set: (v: string) => { if (edit.value) edit.value.startMs = v ? editFmt.fromLocalInput(v + "T00:00") : null; },
+});
+
+// 定时规则桥接（编辑缓冲 ↔ ScheduleEditor v-model）；展开态是纯 UI 开关。
+const showSchedule = ref(false);
+const recurrenceInput = computed({
+    get: () => edit.value?.recurrence ?? "",
+    set: (v: string) => { if (edit.value) edit.value.recurrence = v; },
 });
 </script>
 
@@ -79,6 +88,17 @@ const startInput = computed({
                         <span>到期时间</span>
                         <input v-model="dueInput" type="datetime-local" />
                     </label>
+                </div>
+
+                <!-- 定时规则：点 ⏰ 内联展开配置面板（弹窗内不用 Popover——见文件头注释）。 -->
+                <div class="schedule-row">
+                    <button type="button" class="sch-toggle" :class="{ on: recurrenceInput !== '' }" :title="recurrenceInput ? '定时：' + (describeCron(recurrenceInput) || recurrenceInput) : '设置定时'" @click="showSchedule = !showSchedule">
+                        <span class="sch-icon" aria-hidden="true">⏰</span>
+                        <span class="sch-label">{{ recurrenceInput ? (describeCron(recurrenceInput) || recurrenceInput) : "未定时" }}</span>
+                    </button>
+                </div>
+                <div v-if="showSchedule" class="sch-panel">
+                    <ScheduleEditor v-model="recurrenceInput" />
                 </div>
 
                 <div v-if="fields.length > 0" class="custom-section">
@@ -127,6 +147,12 @@ const startInput = computed({
 .form-row input, .form-row select, .form-row textarea { flex: 1; min-width: 0; }
 .form-row textarea { resize: vertical; }
 .date-grid { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.schedule-row { display: flex; align-items: center; }
+.sch-toggle { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: var(--hover); border-radius: 8px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; color: var(--text); }
+.sch-toggle.on { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.sch-icon { font-size: 14px; line-height: 1; }
+.sch-label { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sch-panel { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
 .custom-section { display: flex; flex-direction: column; gap: 8px; }
 .section-title { margin: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
 .error-text { margin: 0; color: var(--danger); font-size: 12px; }

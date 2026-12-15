@@ -103,8 +103,9 @@ export function AISessions(): $CancellablePromise<(store$0.AISession | null)[]> 
 }
 
 /**
- * AISkillToggle 开/关一条技能（持久化到 skills.json 禁用清单）。name 必须
- * 是技能目录里真实存在的 .md 文件名（防路径穿越与任意写）。
+ * AISkillToggle 开/关一条技能（持久化到 skills.json 禁用清单）。name 必须是
+ * 当前加载到的技能键之一（扁平文件名或目录技能包名），按成员校验天然防路径
+ * 穿越与任意写——不再直接拼路径。
  */
 export function AISkillToggle(name: string, enabled: boolean): $CancellablePromise<void> {
     return $Call.ByID(3126193665, name, enabled);
