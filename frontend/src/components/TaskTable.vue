@@ -170,21 +170,41 @@ const rows = computed<Row[]>(() => {
 });
 
 // 分组模式：[组头, 行…] 交错序列，供模板 v-for。
-// 包含关系优先于分组维度：子任务跟随父所在的组，紧随父后并缩进，不独立参与
-// 组内排序（用户实测反馈：分组模式下父子包含关系丢失）。父不在结果集时子任务
-// 留在原组平铺（与平铺模式 groupSubtaskRows 的孤儿口径一致）。
+// 包含关系优先于分组维度：子任务跟随父所在的组（父在哪个组，子就在哪个组，
+// 紧随父后并缩进），而非按分组字段独立成行——此前分组模式直接平铺，子任务
+// 既独立参与组内排序、不缩进，父有子任务时也不显示展开箭头（用户实测反馈）。
+// 父不在结果集（搜索/筛选命中不到）时，子任务留在自己组内平铺（不追父链，
+// 与平铺模式 groupSubtaskRows 的孤儿口径一致）。
 const groupedRows = computed(() => {
+    const all = flatTasks();
+    const byId = new Map(all.map((t) => [t.ID, t]));
+    const childIds = new Set<string>();
+    for (const t of all) if (t.ParentID && byId.has(t.ParentID)) childIds.add(t.ID);
+
     return groups.value.map((g) => {
-        const ordered = groupSubtasksInGroup(g.Tasks);
+        // 本组的父任务（含父在本组、子在他组的全部子任务）。
+        const parents = g.Tasks.filter((t) => !childIds.has(t.ID));
         const rows: Row[] = [];
-        for (const r of ordered) {
-            // 子行默认收起：仅展开的父才输出其子行；孤儿（父不在结果集）恒显示。
-            if (r.depth === 1 && !expanded.value.has(r.task.ParentID!)) continue;
-            const row = taskRow(r.task, r.index);
-            row.depth = r.depth;
-            rows.push(row);
-        }
-        return { label: g.Label, count: rows.length, rows };
+        parents.forEach((p, i) => {
+            rows.push({ ...taskRow(p, i), depth: 0 });
+            const kids = all
+                .filter((t) => t.ParentID === p.ID)
+                .sort((a, b) => (a.ID < b.ID ? -1 : 1));
+            if (kids.length === 0) return;
+            rows[rows.length - 1].hasChildren = true;
+            rows[rows.length - 1].progress = {
+                done: kids.filter((k) => k.Status === 2).length,
+                total: kids.length,
+            };
+            if (!expanded.value.has(p.ID)) return;
+            for (const k of kids) rows.push({ ...taskRow(k, i), depth: 1, hasChildren: false, progress: null });
+        });
+        return {
+            label: g.Label,
+            // 组头计数含随父过来的子任务（它们显示在本组里）。
+            count: rows.length,
+            rows,
+        };
     });
 });
 
