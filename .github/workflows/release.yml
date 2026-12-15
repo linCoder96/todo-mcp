@@ -1,6 +1,6 @@
 # 三端发布流水线：推 v* tag 触发，六路矩阵（三平台 amd64+arm64）交叉编译
-# 出包后合并创建 GitHub Release。web 版 GUI 的构建产物（app/guiweb/dist）
-# 已 go:embed 入库，编译期不需要 node；Wails v3 各平台使用系统 WebView
+# 出包后合并创建 GitHub Release。web 版 GUI 前端产物不入库（app/guiweb/dist
+# 已 gitignore），打包前现构 web 前端（npm ci + npm run build）；Wails v3 各平台使用系统 WebView
 # （Windows=WebView2 / macOS=WKWebView / Linux=WebKitGTK），Go 侧交叉编译即可。
 # - 全程不签名：macOS 未签名包首次打开需右键「打开」。
 # - lint/test 交给 ci.yml；release 只做构建 + 打包。
@@ -63,6 +63,17 @@ jobs:
       - name: 安装 GTK4/WebKitGTK（仅 linux 目标）
         if: matrix.target == 'linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 前端产物不入库（app/guiweb/dist 已 gitignore）：打包前现构 web 前端
+      - name: 构建前端（app/guiweb/dist）
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
 
       - name: 交叉编译（单 exe，含 web 前端）
         shell: bash

@@ -231,6 +231,22 @@ describe("formatClock", () => {
     });
 });
 
+describe("badgeText", () => {
+    it("0 与负数隐藏（空串，不渲染徽标）", () => {
+        expect(badgeText(0)).toBe("");
+        expect(badgeText(-1)).toBe("");
+        expect(badgeText(Number.NaN)).toBe("");
+    });
+    it("1~9 显示数字", () => {
+        expect(badgeText(1)).toBe("1");
+        expect(badgeText(9)).toBe("9");
+    });
+    it("超过 9 折叠为 9+，防止撑破按钮", () => {
+        expect(badgeText(10)).toBe("9+");
+        expect(badgeText(99)).toBe("9+");
+    });
+});
+
 describe("bottomGap", () => {
     it("返回内容底与可视底的距离（scrollHeight - scrollTop - clientHeight）", () => {
         expect(bottomGap({ scrollHeight: 1000, scrollTop: 200, clientHeight: 300 })).toBe(500);

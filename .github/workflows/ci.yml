@@ -1,6 +1,6 @@
 # 测试 CI：push（任意分支）与 PR 触发，三端跑 go vet、全量 Go 测试与
-# 前端类型检查/单测。web 版 GUI 构建产物已入库（app/guiweb/dist），
-# go build 不依赖 node，故构建检查只在带 node 的环境跑 vitest。
+# 前端类型检查/单测。web 版 GUI 前端产物不入库（app/guiweb/dist 已 gitignore，
+# .gitkeep 占位满足 go:embed 编译），打包时现构前端（见 release.yml）。
 # - viva vet 不再需要：GUI 层已换成 Wails v3 + Vue web 前端（app/gui 保留
 #   仅为不变层回归兼容，不再有 viva 页面声明）。
 # - 不跑 gofmt 检查：仓库存量文件与本地新版 gofmt 有格式差异，与正确性无关。

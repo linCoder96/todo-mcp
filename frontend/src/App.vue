@@ -380,6 +380,7 @@ body {
 }
 /* AI 助手入口：与导航同列但视觉上稍微跳出来（主色描边，激活时填充） */
 .nav-btn.ai-btn {
+    position: relative;
     margin-top: auto;
     border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
     color: var(--primary);

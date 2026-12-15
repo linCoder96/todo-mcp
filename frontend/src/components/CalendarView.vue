@@ -176,6 +176,7 @@ function dayTop(t: Task, day: Date): number {
     const d = new Date(ms);
     return Math.round(((d.getHours() * 60 + d.getMinutes()) / (24 * 60)) * 100);
 }
+
 onMounted(() => {
     void load();
 });
