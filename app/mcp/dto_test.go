@@ -87,6 +87,44 @@ func TestTaskOutTimeFormat(t *testing.T) {
 	}
 }
 
+// 行内编辑下拉字段选值后，MCP 出参必须原样透传 values（此前 newTaskOut 算了
+// values 却漏赋值，导致 list_tasks / create_task / update_task 一律返回 {}）。
+func TestTaskOutCarriesValues(t *testing.T) {
+	task := &store.Task{
+		ID:    "01a",
+		Title: "行内编辑",
+		Values: map[string]json.RawMessage{
+			"工程":   json.RawMessage(`"spaceXXXL"`),
+			"执行体": json.RawMessage(`["spaceXXXL/t101","spaceXXXL/t102"]`),
+		},
+	}
+	out := newTaskOut(task)
+	if string(out.Values["工程"]) != `"spaceXXXL"` {
+		t.Fatalf("single_select 值丢失: %+v", out.Values)
+	}
+	if string(out.Values["执行体"]) != `["spaceXXXL/t101","spaceXXXL/t102"]` {
+		t.Fatalf("multi_select 值丢失: %+v", out.Values)
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Values map[string]json.RawMessage `json:"values"`
+	}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Values) != 2 || string(decoded.Values["工程"]) != `"spaceXXXL"` {
+		t.Fatalf("JSON 出参 values 丢失: %s", encoded)
+	}
+
+	empty := newTaskOut(&store.Task{ID: "02a", Title: "无值"})
+	if empty.Values == nil || len(empty.Values) != 0 {
+		t.Fatalf("无值时应返回空对象而非 null: %+v", empty.Values)
+	}
+}
+
 // list_tasks 的协议校验副本必须保留类型约束、去掉数值边界（钳制在代码层）。
 func TestListValidationSchemaStripsNumericBounds(t *testing.T) {
 	raw := listValidationSchema()
