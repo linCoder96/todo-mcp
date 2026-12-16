@@ -279,11 +279,30 @@ function removeAt(text: string, start: number, len: number): string {
 // parseNL 清理；若也当分隔符会把「交周报。」误拆出空段（虽被丢弃，但语义多余）。
 const BATCH_SEPARATOR = /[、,，;；\r\n]|然后/;
 
-// parseNLBatch 把一句话拆成多条任务草稿（2026-12-15 方向B1）：按 BATCH_SEPARATOR
-// 切段，每段独立走 parseNL（时间/优先级口径与单条完全一致），空段（parseNL 后
-// title 为空）丢弃。纯函数、零 IO，now 可注入，便于确定单测。
-// 典型用法：「明天交周报、周五缴电话费」→ 两条各带日期。
+// BATCH_SPLIT_ENABLED 拆分总开关（2026-12-16，todo 01a27cbd）：一句话拆多任务
+// 实测规则效果差（新增一条被拆成三条），先在生效入口 parseNLBatch 短路屏蔽——
+// 一条输入等于一条任务。拆分实现保留在 parseNLBatchSegments，日期/优先级等
+// parseNL 语义扩展不受影响；拆分规则重做后把开关置回 true 即恢复。
+export const BATCH_SPLIT_ENABLED: boolean = false;
+
+// parseNLBatch 一句话拆多任务的生效入口：受 BATCH_SPLIT_ENABLED 闸门控制。
+// 屏蔽期（现状）：整句直接走 parseNL 当单条草稿返回（标题含原文全句，日期/优先级
+// 语义照常解析），绝不产出多条——QuickAdd.commitText 的 >1 分支因此永不触发，
+// 语音/回车/粘贴同口径。恢复开关后行为与 parseNLBatchSegments 完全一致。
 export function parseNLBatch(text: string, now: number = Date.now()): NLTaskDraft[] {
+    if (!BATCH_SPLIT_ENABLED) {
+        if (!text || !text.trim()) return [];
+        const draft = parseNL(text, now);
+        return draft.title.trim() ? [draft] : [];
+    }
+    return parseNLBatchSegments(text, now);
+}
+
+// parseNLBatchSegments 拆分实现（原 parseNLBatch 主体，代码保留）：按
+// BATCH_SEPARATOR 切段，每段独立走 parseNL（时间/优先级口径与单条完全一致），
+// 空段（parseNL 后 title 为空）丢弃。纯函数、零 IO，now 可注入，便于确定单测。
+// 典型用法：「明天交周报、周五缴电话费」→ 两条各带日期。
+export function parseNLBatchSegments(text: string, now: number = Date.now()): NLTaskDraft[] {
     if (!text || !text.trim()) return [];
     const segments = text.split(BATCH_SEPARATOR);
     const drafts: NLTaskDraft[] = [];

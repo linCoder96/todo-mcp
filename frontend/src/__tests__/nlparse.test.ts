@@ -1,7 +1,7 @@
 // nlparse.ts 纯函数单测（2026-12-09 方向B1）。注入固定 now 保证确定性：
 // now = 2026-12-09 10:00:00 本地（周三，getDay()=3）。
 import { describe, it, expect } from "vitest";
-import { parseNL, parseNLBatch } from "../nlparse";
+import { parseNL, parseNLBatch, parseNLBatchSegments } from "../nlparse";
 
 // 固定参考时刻：本地 2026-12-09 10:00:00.000
 const NOW = new Date(2026, 11, 9, 10, 0, 0, 0).getTime();
@@ -127,9 +127,9 @@ describe("parseNL 组合", () => {
     });
 });
 
-describe("parseNLBatch 一句话拆多任务", () => {
+describe("parseNLBatchSegments 拆分实现（代码保留，总开关见下）", () => {
     it("顿号分隔 → 两条各自带日期", () => {
-        const r = parseNLBatch("明天交周报、周五缴电话费", NOW);
+        const r = parseNLBatchSegments("明天交周报、周五缴电话费", NOW);
         expect(r).toHaveLength(2);
         expect(r[0].title).toBe("交周报");
         expect(r[0].dueAt).toBe(endOfDay(1));
@@ -138,38 +138,68 @@ describe("parseNLBatch 一句话拆多任务", () => {
     });
 
     it("逗号 / 分号 / 换行 / 然后 都是分隔符", () => {
-        const r = parseNLBatch("买菜，做饭；洗碗\n然后拖地", NOW);
+        const r = parseNLBatchSegments("买菜，做饭；洗碗\n然后拖地", NOW);
         expect(r.map((d) => d.title)).toEqual(["买菜", "做饭", "洗碗", "拖地"]);
     });
 
-    it("单条输入 → 与 parseNL 结果一致（1 条）", () => {
-        const r = parseNLBatch("明天下午3点交周报 !!", NOW);
-        expect(r).toHaveLength(1);
-        expect(r[0]).toEqual(parseNL("明天下午3点交周报 !!", NOW));
-    });
-
     it("每条独立解析优先级与日期", () => {
-        const r = parseNLBatch("交周报 !!!, 缴费 !", NOW);
+        const r = parseNLBatchSegments("交周报 !!!, 缴费 !", NOW);
         expect(r).toHaveLength(2);
         expect(r[0].priority).toBe(3);
         expect(r[1].priority).toBe(1);
     });
 
     it("空段 / 连续分隔符 / 首尾分隔符被丢弃", () => {
-        const r = parseNLBatch("、交周报,,；；缴费、", NOW);
+        const r = parseNLBatchSegments("、交周报,,；；缴费、", NOW);
         expect(r.map((d) => d.title)).toEqual(["交周报", "缴费"]);
     });
 
     it("空输入 → 空数组", () => {
-        expect(parseNLBatch("  ", NOW)).toEqual([]);
-        expect(parseNLBatch("", NOW)).toEqual([]);
+        expect(parseNLBatchSegments("  ", NOW)).toEqual([]);
+        expect(parseNLBatchSegments("", NOW)).toEqual([]);
     });
 
     it("语音转写残留标点与句尾句号被清掉", () => {
-        const r = parseNLBatch("明天交周报。、后天缴费。", NOW);
+        const r = parseNLBatchSegments("明天交周报。、后天缴费。", NOW);
         expect(r.map((d) => d.title)).toEqual(["交周报", "缴费"]);
         expect(r[0].dueAt).toBe(endOfDay(1));
         expect(r[1].dueAt).toBe(endOfDay(2));
+    });
+});
+
+// 2026-12-16 屏蔽期回归（todo 01a27cbd）：拆分规则实测效果差，生效入口短路——
+// 一条输入只产出一条任务；若恢复 BATCH_SPLIT_ENABLED，这批断言将失效，属预期。
+describe("parseNLBatch 屏蔽期：一条输入只产出一条任务", () => {
+    it("多段输入不再拆多条 → 整句 1 条，标题含原文全句", () => {
+        const r = parseNLBatch("明天交周报、周五缴电话费", NOW);
+        expect(r).toHaveLength(1);
+        expect(r[0]).toEqual(parseNL("明天交周报、周五缴电话费", NOW));
+        expect(r[0].title).toContain("、");
+    });
+
+    it("逗号/分号/换行/然后也不再拆 → 仍 1 条", () => {
+        const r = parseNLBatch("买菜，做饭；洗碗\n然后拖地", NOW);
+        expect(r).toHaveLength(1);
+        expect(r[0].title).toBe(parseNL("买菜，做饭；洗碗 然后拖地", NOW).title);
+    });
+
+    it("屏蔽期不误伤日期语义：整句的日期/优先级照常解析", () => {
+        const r = parseNLBatch("明天下午3点交周报 !!!", NOW);
+        expect(r).toHaveLength(1);
+        expect(r[0].dueAt).toBe(new Date(2026, 11, 10, 15, 0, 0, 0).getTime());
+        expect(r[0].priority).toBe(3);
+        expect(r[0].title).toBe("交周报");
+    });
+
+    it("单条输入与屏蔽前一致（1 条，同 parseNL）", () => {
+        const r = parseNLBatch("明天下午3点交周报 !!", NOW);
+        expect(r).toHaveLength(1);
+        expect(r[0]).toEqual(parseNL("明天下午3点交周报 !!", NOW));
+    });
+
+    it("空输入 → 空数组（与原口径一致）", () => {
+        expect(parseNLBatch("  ", NOW)).toEqual([]);
+        expect(parseNLBatch("", NOW)).toEqual([]);
     });
 });
 
