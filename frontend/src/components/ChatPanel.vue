@@ -17,7 +17,7 @@ import {
 } from "../chat";
 import { toast } from "../state";
 import { Dialogs } from "@wailsio/runtime";
-import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity, parseAttachments, chatAttachmentURL } from "../chat-logic";
+import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity, parseAttachments, chatAttachmentURL, chatInputHistory, historyStep } from "../chat-logic";
 import type { ChatMessage, ToolState } from "../chat-logic";
 import { confirmAction } from "../confirm";
 
@@ -200,8 +200,59 @@ async function sendText(text: string): Promise<boolean> {
 }
 async function doSend(e?: KeyboardEvent) {
     if (e?.isComposing) return; // 中文输入法选词回车不发送
-    if (await sendText(draft.value)) draft.value = "";
+    if (await sendText(draft.value)) {
+        draft.value = "";
+        historyIndex.value = -1; // 新输入已入历史，回溯态归位
+    }
 }
+
+// ---------- 输入历史回溯（2026-12-16：↑/↓ 快速填回已发送消息） ----------
+// 输入框为空（或正处于回溯态）时 ↑/↓ 在当前会话已发送的用户消息间游走：
+// ↑ 取更旧一条、↓ 取更新一条，到两端不动；回填后可继续编辑再发送。手动
+// 编辑输入即退出回溯态，此后 ↑/↓ 恢复默认光标移动，不打扰多行编辑。
+const historyIndex = ref(-1); // 当前历史游标；-1 = 未在回溯态
+
+// onDraftInput 用户手动编辑：退出回溯态（程序回填 draft 不触发 input 事件，
+// 不会误清回溯态）。
+function onDraftInput() {
+    historyIndex.value = -1;
+    autoGrow();
+}
+
+// caretToEnd 回填后把光标放到文末（多行历史同样适用）。
+function caretToEnd() {
+    const el = footerEl.value;
+    if (!el) return;
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+}
+
+// onFooterKeydown ↑/↓ 历史回溯接管：只在输入框为空（开始回溯）或已在回溯
+// 态（继续游走）时劫持按键，其余场景——有内容时的光标移动、IME 组合词
+// 上下选词——一律放行，不干扰既有输入体验。
+function onFooterKeydown(e: KeyboardEvent) {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    if (e.isComposing) return;
+    // 带修饰键的上下键（Shift 选区 / Ctrl/Alt 系统快捷键）一律放行，保住
+    // 「回填后可再编辑」的选区与光标操作。
+    if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+    const browsing = historyIndex.value >= 0;
+    if (draft.value !== "" && !browsing) return;
+    const history = chatInputHistory(chatMessages.value);
+    if (history.length === 0) return;
+    const step = historyStep(history, historyIndex.value, e.key === "ArrowUp" ? -1 : 1);
+    if (!browsing && !step.text) return; // 空输入按 ↓：没有「后一条」，不动作
+    e.preventDefault();
+    historyIndex.value = step.index;
+    draft.value = step.text;
+    void nextTick(() => {
+        autoGrow();
+        caretToEnd();
+    });
+}
+
+// 切会话历史换一套，回溯态随之归位。
+watch(chatSessionId, () => { historyIndex.value = -1; });
 
 // ---------- 附件（2026-12-15：粘贴 / 选择器 / 拖拽） ----------
 
@@ -587,8 +638,9 @@ function onSessionChange(e: Event) {
                             ref="footerEl"
                             v-model="draft"
                             rows="1"
-                            placeholder="问点什么…（回车发送，Shift+回车换行，可粘贴图片或附加文件）"
-                            @input="autoGrow"
+                            placeholder="问点什么…（回车发送，Shift+回车换行，↑↓ 填回历史，可粘贴图片或附加文件）"
+                            @input="onDraftInput"
+                            @keydown="onFooterKeydown"
                             @keydown.enter.exact.prevent="doSend($event)"
                         />
                         <button

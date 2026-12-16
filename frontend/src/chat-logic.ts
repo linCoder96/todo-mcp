@@ -1,5 +1,5 @@
 // AI 聊天的纯逻辑（零 IO、零 Vue 依赖）：增量文本拼接、会话标题推导、
-// wire 消息与流式缓冲的视图归并、时间与耗时展示格式化。
+// wire 消息与流式缓冲的视图归并、时间与耗时展示格式化、输入历史回溯。
 // 测试见 __tests__/chat-logic.test.ts。
 // 与 nlparse.ts 同一套纪律：入口只依赖入参，不碰 store/网络/DOM。
 
@@ -368,4 +368,35 @@ export function formatClock(ms: number | null | undefined, now = Date.now()): st
     const day = String(d.getDate()).padStart(2, "0");
     if (d.getFullYear() === n.getFullYear()) return `${mo}-${day} ${clock}`;
     return `${d.getFullYear()}-${mo}-${day} ${clock}`;
+}
+
+// ---------- 输入历史回溯（2026-12-16：↑/↓ 快速填回已发送消息） ----------
+// shell 风格的输入历史：输入框为空按 ↑ 取上一条已发送的用户消息、↓ 返回后
+// 一条，到两端不再变化；回填后可继续编辑再发送。纯函数，组件层只管接线
+//（接管时机与光标处理见 ChatPanel.vue）。
+
+// chatInputHistory 收集会话里可回填的用户输入（旧→新，保序）：只留有正文
+// 的 user 消息——纯附件消息没有可填文本，空白正文同样跳过。
+export function chatInputHistory(messages: { Role: string; Content?: string }[]): string[] {
+    const out: string[] = [];
+    for (const m of messages) {
+        if (m.Role === "user" && (m.Content ?? "").trim()) out.push(m.Content ?? "");
+    }
+    return out;
+}
+
+// historyStep 历史游标推进一步：dir=-1 是 ↑（取更旧一条），+1 是 ↓（取更新
+// 一条）。index 为当前游标，-1 表示未在回溯态（↑ 从最新一条开始；↓ 无处可
+// 去原样返回空文本）。到两端夹住不动——「到头不再变化」。
+export function historyStep(history: string[], index: number, dir: -1 | 1): { index: number; text: string } {
+    if (history.length === 0) return { index: -1, text: "" };
+    // 游标越界（回溯中途消息被删/重拉变短）先夹回最新一条，再走这一步。
+    const cur = index >= history.length ? history.length - 1 : index;
+    if (dir === -1) {
+        const next = cur < 0 ? history.length - 1 : Math.max(0, cur - 1);
+        return { index: next, text: history[next] };
+    }
+    if (cur < 0) return { index: cur, text: "" };
+    const next = Math.min(history.length - 1, cur + 1);
+    return { index: next, text: history[next] };
 }

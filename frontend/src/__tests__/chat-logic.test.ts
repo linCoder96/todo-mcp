@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
     appendDelta, badgeText, deriveTitle, formatClock, formatDuration, mergeWireMessages, STREAMING_ID,
     toolCallNames, toolCalls, toolCallDescription, groupToolActivity, bottomGap, CHAT_BOTTOM_SNAP_PX,
-    parseAttachments, chatAttachmentURL,
+    parseAttachments, chatAttachmentURL, chatInputHistory, historyStep,
 } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
 
@@ -313,5 +313,56 @@ describe("chatAttachmentURL", () => {
     it("拼 /chat-attachment 路由并编码各段", () => {
         expect(chatAttachmentURL("s1", "a.png")).toBe("/chat-attachment/s1/a.png");
         expect(chatAttachmentURL("s 1", "a b.png")).toBe("/chat-attachment/s%201/a%20b.png");
+    });
+});
+
+// ---------- 输入历史回溯（2026-12-16 ↑/↓ 快速填回已发送消息） ----------
+
+describe("chatInputHistory", () => {
+    it("只留有正文的 user 消息，旧→新保序", () => {
+        const msgs = [
+            { ID: "1", Role: "user", Content: "第一条", CreatedAt: 1 },
+            { ID: "2", Role: "assistant", Content: "回复", CreatedAt: 2 },
+            { ID: "3", Role: "user", Content: "   ", CreatedAt: 3 }, // 纯空白不算
+            { ID: "4", Role: "tool", Content: "工具结果", CreatedAt: 4 },
+            { ID: "5", Role: "user", Content: "第二条", CreatedAt: 5 },
+            { ID: "6", Role: "user", Content: "", CreatedAt: 6 }, // 纯附件消息无正文
+        ] as ChatMessage[];
+        expect(chatInputHistory(msgs)).toEqual(["第一条", "第二条"]);
+    });
+    it("空列表返回空", () => {
+        expect(chatInputHistory([])).toEqual([]);
+    });
+});
+
+describe("historyStep", () => {
+    const h = ["a", "b", "c"];
+    it("空输入按上键取最新一条", () => {
+        expect(historyStep(h, -1, -1)).toEqual({ index: 2, text: "c" });
+    });
+    it("连续按上键逐条回溯", () => {
+        expect(historyStep(h, 2, -1)).toEqual({ index: 1, text: "b" });
+        expect(historyStep(h, 1, -1)).toEqual({ index: 0, text: "a" });
+    });
+    it("到最旧一条再按上键不再变化", () => {
+        expect(historyStep(h, 0, -1)).toEqual({ index: 0, text: "a" });
+    });
+    it("按下键返回后一条", () => {
+        expect(historyStep(h, 0, 1)).toEqual({ index: 1, text: "b" });
+        expect(historyStep(h, 1, 1)).toEqual({ index: 2, text: "c" });
+    });
+    it("到最新一条再按下键不再变化", () => {
+        expect(historyStep(h, 2, 1)).toEqual({ index: 2, text: "c" });
+    });
+    it("未在回溯态按下键不动作", () => {
+        expect(historyStep(h, -1, 1)).toEqual({ index: -1, text: "" });
+    });
+    it("空历史不动作", () => {
+        expect(historyStep([], -1, -1)).toEqual({ index: -1, text: "" });
+        expect(historyStep([], 2, 1)).toEqual({ index: -1, text: "" });
+    });
+    it("游标越界（回溯中消息被删/重拉变短）夹回最新一条再走", () => {
+        expect(historyStep(h, 5, -1)).toEqual({ index: 1, text: "b" });
+        expect(historyStep(["x"], 9, -1)).toEqual({ index: 0, text: "x" });
     });
 });
