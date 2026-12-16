@@ -13,8 +13,9 @@ import {
     isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
     renameSession, deleteSession, chatLayout, setChatLayout,
     chatDraftAttachments, addDraftPaths, removeDraftAttachment,
-    classifyDraftPaste,
+    classifyDraftPaste, canRetry, retryLastUser, copyToClipboard,
 } from "../chat";
+import { toast } from "../state";
 import { Dialogs } from "@wailsio/runtime";
 import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity, parseAttachments, chatAttachmentURL } from "../chat-logic";
 import type { ChatMessage, ToolState } from "../chat-logic";
@@ -70,13 +71,19 @@ function toggleTool(id: string | undefined) {
 
 // 视图渲染单元：普通消息 + 连续工具调用折叠组（live 工具事件并入末尾组）。
 const viewEntries = computed(() => groupToolActivity(view.value, liveTools.value));
-// 折叠组收起集合（默认展开：组内每项占一行，点击组头可整体收起）。
-const collapsedGroups = ref(new Set<string>());
+// 折叠组展开集合（2026-12-15：默认收起，长对话减负；点击组头展开看明细）。
+// 存「已展开」的 key 集合，默认空 = 全收起；含运行中工具的组强制展开（下方
+// isGroupOpen），让用户实时看到执行进度。
+const expandedGroups = ref(new Set<string>());
 function toggleGroup(key: string) {
-    const next = new Set(collapsedGroups.value);
+    const next = new Set(expandedGroups.value);
     if (next.has(key)) next.delete(key);
     else next.add(key);
-    collapsedGroups.value = next;
+    expandedGroups.value = next;
+}
+function isGroupOpen(entry: { key: string; items: { state: ToolState }[] }): boolean {
+    // 有工具正在执行时强制展开，结束前不让用户误收起看不到进度。
+    return expandedGroups.value.has(entry.key) || entry.items.some((it) => it.state === "running");
 }
 function toolStateLabel(state: ToolState): string {
     if (state === "running") return "执行中";
@@ -94,6 +101,20 @@ function msgClock(m: ChatMessage): string {
 }
 function hasMeta(m: ChatMessage): boolean {
     return !!msgClock(m) || !!msgDuration(m);
+}
+
+// 复制助手正文（纯文本，不含工具 announce）；流式占位不提供复制。
+async function copyMessage(m: ChatMessage) {
+    if (m.ID === STREAMING_ID || !m.Content) return;
+    const ok = await copyToClipboard(m.Content);
+    toast(ok ? "已复制回复内容" : "复制失败，请手动选择文本", ok ? "ok" : "error");
+}
+
+// 重试：重发最后一条用户输入。仅在存在失败回合、非流式中可用。
+async function retry() {
+    if (!canRetry()) return;
+    const ok = await retryLastUser();
+    if (!ok) toast("重试失败：请检查输入后手动发送", "error");
 }
 
 // 自动滚动到底部：新消息或流式增量时（用户手动上滚时不打扰——简化处理：
@@ -429,6 +450,15 @@ function onSessionChange(e: Event) {
                             </template>
                             <template v-else-if="entry.message.Role === 'assistant'">
                                 <div class="assistant-body" :class="{ streaming: entry.message.ID === STREAMING_ID }">
+                                    <!-- 轻量 AI 标识：× 与用户气泡形成角色区分，正文仍直出不套盒 -->
+                                    <div class="assistant-ident" aria-hidden="true">
+                                        <span class="ident-mark">
+                                            <svg v-bind="svgAttrs" :width="11" :height="11">
+                                                <path d="M10 2.8c.7 4 2.7 6 6.7 6.7-4 .7-6 2.7-6.7 6.7-.7-4-2.7-6-6.7-6.7 4-.7 6-2.7 6.7-6.7Z" fill="currentColor" stroke="none" />
+                                            </svg>
+                                        </span>
+                                        <span>AI</span>
+                                    </div>
                                     <div v-if="toolCallNames(entry.message.ToolCallsJSON).length" class="tool-announce">
                                         调用 {{ toolCallNames(entry.message.ToolCallsJSON).join("、") }}
                                     </div>
@@ -437,9 +467,21 @@ function onSessionChange(e: Event) {
                                     <span v-if="entry.message.ID === STREAMING_ID && !entry.message.Content" class="cursor" aria-hidden="true"></span>
                                 </div>
                             </template>
-                            <div v-if="hasMeta(entry.message)" class="msg-meta">
+                            <div v-if="hasMeta(entry.message) || (entry.message.Role === 'assistant' && entry.message.ID !== STREAMING_ID && entry.message.Content)" class="msg-meta">
                                 <span v-if="msgClock(entry.message)" class="meta-time">{{ msgClock(entry.message) }}</span>
                                 <span v-if="msgDuration(entry.message)" class="meta-dur" :title="`耗时 ${msgDuration(entry.message)}`">{{ msgDuration(entry.message) }}</span>
+                                <button
+                                    v-if="entry.message.Role === 'assistant' && entry.message.ID !== STREAMING_ID && entry.message.Content"
+                                    class="msg-action"
+                                    title="复制回复"
+                                    aria-label="复制回复"
+                                    @click="copyMessage(entry.message)"
+                                >
+                                    <svg v-bind="svgAttrs" :width="12" :height="12">
+                                        <rect x="6.5" y="6.5" width="9" height="9" rx="1.8" />
+                                        <path d="M13.5 6.5V5a1.8 1.8 0 0 0-1.8-1.8H5A1.8 1.8 0 0 0 3.2 5v6.7a1.8 1.8 0 0 0 1.8 1.8h1.5" />
+                                    </svg>
+                                </button>
                             </div>
                         </div>
                         <!-- 单次工具调用保持原 pill 卡片形态 -->
@@ -459,7 +501,8 @@ function onSessionChange(e: Event) {
                             </button>
                             <pre v-if="entry.items[0].result && expandedTools.has(entry.items[0].callId)" class="tool-detail">{{ entry.items[0].result }}</pre>
                         </div>
-                        <!-- 连续多次工具调用折叠成一组：组头汇总条数，组内每项一行、点开看输出 -->
+                        <!-- 连续多次工具调用折叠成一组：默认收起，组头汇总条数，
+                             点击展开看明细；组内有工具执行中时强制展开看进度 -->
                         <div v-else class="tool-group">
                             <button class="tool-group-head" @click="toggleGroup(entry.key)">
                                 <svg v-bind="svgAttrs" class="group-icon" :width="14" :height="14">
@@ -467,11 +510,11 @@ function onSessionChange(e: Event) {
                                     <path d="M6.5 2.75v3.5M13.5 2.75v3.5M7.5 10h5" />
                                 </svg>
                                 <span class="tool-group-title">{{ entry.title }}</span>
-                                <svg v-bind="svgAttrs" class="chev" :class="{ open: !collapsedGroups.has(entry.key) }" :width="12" :height="12">
+                                <svg v-bind="svgAttrs" class="chev" :class="{ open: isGroupOpen(entry) }" :width="12" :height="12">
                                     <path d="M6.5 8.5l3.5 3.5 3.5-3.5" />
                                 </svg>
                             </button>
-                            <div v-if="!collapsedGroups.has(entry.key)" class="tool-group-list">
+                            <div v-if="isGroupOpen(entry)" class="tool-group-list">
                                 <div v-for="item in entry.items" :key="item.callId" class="tool-item">
                                     <button class="tool-row" :class="{ failed: item.state === 'failed' }" @click="toggleTool(item.callId)">
                                         <span class="tool-check" :class="item.state" aria-hidden="true">
@@ -498,6 +541,14 @@ function onSessionChange(e: Event) {
                         </div>
                     </template>
                     <p v-if="chatLoading && view.length === 0" class="chat-loading">加载中…</p>
+                    <!-- 会话级失败提示 + 重试入口：ai:error 不落库失败消息，故挂在列表末尾 -->
+                    <div v-if="canRetry()" class="chat-error-bar">
+                        <svg v-bind="svgAttrs" :width="14" :height="14" aria-hidden="true">
+                            <circle cx="10" cy="10" r="7" /><path d="M10 6.5v4M10 13v.1" />
+                        </svg>
+                        <span>上次回复未完成</span>
+                        <button class="retry-btn" :disabled="chatSending || chatStreaming" @click="retry">重试</button>
+                    </div>
                 </div>
                 <!-- 滚离底部后亮出：一键回最新回答；流式中带脉冲点提示下方有新内容 -->
                 <button
@@ -805,6 +856,19 @@ function onSessionChange(e: Event) {
     max-width: 92%; min-width: 0;
     font-size: 13px; line-height: 1.65; word-break: break-word;
 }
+/* 轻量 AI 标识：一行小字 + 渐变星标，明确角色但不抢正文 */
+.assistant-ident {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 10.5px; font-weight: 650; letter-spacing: .04em;
+    color: var(--primary); margin-bottom: 4px;
+    opacity: .85;
+}
+.assistant-ident .ident-mark {
+    display: grid; place-items: center;
+    width: 16px; height: 16px; border-radius: 5px;
+    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+    color: #fff;
+}
 /* v-html 注入的 markdown 元素不带 data-v 属性，scoped 选择器必须 :deep 穿透才能命中 */
 .assistant-body.streaming :deep(.md > :last-child)::after {
     content: ""; display: inline-block;
@@ -834,6 +898,40 @@ function onSessionChange(e: Event) {
     background: var(--hover); border: 1px solid var(--border);
     border-radius: 5px; padding: 0 5px; line-height: 1.5;
 }
+/* 消息操作按钮（复制 / 重试）：平时淡出，hover 整条消息时显现；
+   键盘聚焦时同样显现，保证可访问性。 */
+.msg-action {
+    display: grid; place-items: center; flex-shrink: 0;
+    width: 20px; height: 20px; padding: 0;
+    border: none; background: none; cursor: pointer;
+    color: var(--faint); border-radius: 5px;
+    opacity: 0; transition: opacity .15s, color .15s, background .15s;
+}
+.msg:hover .msg-action, .msg-action:focus-visible { opacity: 1; }
+.msg-action:hover { color: var(--primary); background: var(--hover); }
+@media (hover: none) {
+    .msg-action { opacity: 1; } /* 触屏无 hover：始终可见 */
+}
+
+/* 会话级失败条：出错回合末尾的提示 + 重试入口 */
+.chat-error-bar {
+    display: flex; align-items: center; gap: 8px;
+    align-self: flex-start;
+    font-size: 12px; color: var(--danger);
+    background: var(--danger-bg);
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+    border-radius: 9px; padding: 6px 10px;
+}
+.chat-error-bar svg { flex-shrink: 0; }
+.retry-btn {
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+    background: transparent; color: var(--danger);
+    border-radius: 6px; padding: 2px 10px;
+    font-size: 11.5px; font-weight: 600; cursor: pointer;
+    transition: background .15s;
+}
+.retry-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.retry-btn:disabled { opacity: .4; cursor: default; }
 
 /* 思考流（推理模型）：暗色小字，超高限高内滚——透明度优先于完整性 */
 .reasoning {

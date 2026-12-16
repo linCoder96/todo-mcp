@@ -14,7 +14,7 @@ import SettingsView from "./components/SettingsView.vue";
 import EditDialog from "./components/EditDialog.vue";
 import DetailDrawer from "./components/DetailDrawer.vue";
 import ChatPanel from "./components/ChatPanel.vue";
-import { loading, result, state, flatTasks, setSearch, clearSelection, selection, stageAttachments, attachToTask, toast, savePrefsSoon, type StagedAttach } from "./state";
+import { loading, result, state, flatTasks, setSearch, clearSelection, selection, stageAttachments, attachToTask, toast, savePrefsSoon, setNavHandler, type StagedAttach } from "./state";
 import { mode, resolvedTheme, toggleMode } from "./theme";
 import { detailTaskId } from "./detail";
 import { chatOpen, chatUnread, chatStreaming, openChat, closeChat } from "./chat";
@@ -100,10 +100,16 @@ async function onPaste(e: ClipboardEvent) {
 onMounted(() => {
     document.addEventListener("keydown", onKeydown);
     document.addEventListener("paste", onPaste);
+    // 通知操作入口（如「发现新版本 → 去更新」）经 state.navigate 回调切页签；
+    // 注册/注销成对，避免热重载残留旧闭包。
+    setNavHandler((section) => {
+        if ((sections as readonly string[]).includes(section)) activeSection.value = section as typeof activeSection.value;
+    });
 });
 onBeforeUnmount(() => {
     document.removeEventListener("keydown", onKeydown);
     document.removeEventListener("paste", onPaste);
+    setNavHandler(null);
 });
 
 // 底部状态条数据：当前视图（筛选后 flatTasks 同一口径）的状态构成 + 右侧上下文。

@@ -10,6 +10,9 @@ import { fontFamily, fontScale, initAppearance } from "./appearance";
 import { LAST_CHECK_KEY, shouldCheckToday, updateDone, updateProgress } from "./updater";
 import { parseNL, parseNLBatch } from "./nlparse";
 import { bytesToBase64 } from "./clipboard";
+import { capList, dedupeBefore, normalize, type Notification, type NewNotification } from "./notification-logic";
+
+export type { Notification, NotificationKind, NotificationAction } from "./notification-logic";
 
 export interface Group {
     Key: string;
@@ -40,13 +43,107 @@ const state = reactive({
 const fields = ref<Field[]>([]);
 const result = ref<ListResult>({ Total: 0, Tasks: [], Groups: null });
 const loading = ref(false);
-const toasts = ref<{ id: number; text: string; kind: "error" | "ok" }[]>([]);
+// 通知中心（2026-12-15 通知重做）：结构化通知列表，旧 toasts 保留为兼容别名
+// （外部只读展示；写路径统一走 notify/pushNotification）。
+const toasts = ref<Notification[]>([]);
 const selection = ref<Set<string>>(new Set());
 const hiddenCols = ref<Set<string>>(loadHiddenCols());
 
 let toastSeq = 0;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+// ---------- 通知（2026-12-15 通知系统重做） ----------
+// 分档：error/ok/info 为轻提示（自动消失）；reminder/reply 为重要通知（常驻，
+// 用户拍板：不自动消失，等手动关闭或点操作入口）。堆叠上限见 capList。
+
+// 重要（常驻）类型自动消失计时兜底：常驻通知不排超时，由用户手动关闭。
+// 每条通知一个计时器句柄，dismiss 时清掉，避免幽灵计时器。
+const notifyTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+// 各类型自动消失毫秒（常驻类型不查表）。
+const NOTIFY_TTL: Record<string, number> = { error: 6000, ok: 2000, info: 2500 };
+// 自动消失截止时刻（悬停暂停用）：pause 时记「还剩多少」，resume 时续上。
+const notifyDeadlines = new Map<number, number>();
+
+// pushNotification 通知入列的统一入口：规范化 → 同键去重 → 追加 → 上限裁剪
+// → 排自动消失计时器（常驻跳过）。返回通知 id。
+export function pushNotification(input: NewNotification): number {
+    const n = normalize(input);
+    const id = ++toastSeq;
+    const item: Notification = {
+        id,
+        kind: n.kind,
+        title: n.title,
+        text: n.text,
+        sticky: n.sticky,
+        ...(n.action !== undefined ? { action: n.action } : {}),
+        ...(n.dedupeKey !== undefined ? { dedupeKey: n.dedupeKey } : {}),
+        createdAt: Date.now(),
+    };
+    toasts.value = capList([...dedupeBefore(toasts.value, { dedupeKey: n.dedupeKey, kind: n.kind }), item]);
+    if (!n.sticky) {
+        notifyDeadlines.set(id, Date.now() + (NOTIFY_TTL[n.kind] ?? 2500));
+        const timer = setTimeout(() => dismissNotification(id), NOTIFY_TTL[n.kind] ?? 2500);
+        notifyTimers.set(id, timer);
+    }
+    return id;
+}
+
+// notify 面向业务代码的轻量入口（无操作按钮、无去重键的场景）。
+export function notify(kind: NewNotification["kind"], text: string, title?: string) {
+    return pushNotification({ kind, text, title });
+}
+
+// dismissNotification 移除一条通知并清掉其自动消失计时器。
+export function dismissNotification(id: number) {
+    const timer = notifyTimers.get(id);
+    if (timer) {
+        clearTimeout(timer);
+        notifyTimers.delete(id);
+    }
+    notifyDeadlines.delete(id);
+    toasts.value = toasts.value.filter((t) => t.id !== id);
+}
+
+// pauseNotification 暂停一条通知的自动消失（悬停时调用），返回剩余毫秒
+//（常驻通知无计时器，返回 0）。剩余按「截止时刻 - 当前」计算。
+export function pauseNotification(id: number): number {
+    const timer = notifyTimers.get(id);
+    if (!timer) return 0;
+    clearTimeout(timer);
+    notifyTimers.delete(id);
+    const deadline = notifyDeadlines.get(id);
+    if (deadline == null) return 0;
+    return Math.max(0, deadline - Date.now());
+}
+
+// resumeNotification 以剩余毫秒恢复自动消失（剩余 ≤0 立即消失）。
+export function resumeNotification(id: number, remain: number) {
+    if (!toasts.value.some((t) => t.id === id)) return; // 已关闭
+    if (remain <= 0) { dismissNotification(id); return; }
+    notifyDeadlines.set(id, Date.now() + remain);
+    const timer = setTimeout(() => dismissNotification(id), remain);
+    notifyTimers.set(id, timer);
+}
+
+// toast 兼容简写（全项目既有调用点零改动）：error/ok 两档，语义与旧版一致
+// （error 6s、ok 2s），内部走结构化通知模型。
+export function toast(text: string, kind: "error" | "ok" = "error") {
+    pushNotification({ kind, text, sticky: false });
+}
+
+// 页面导航回调（2026-12-15）：App.vue 挂载时注册「切页签」，供通知操作入口
+// （如「发现新版本 → 去更新」）从 state 层触达页面切换，避免循环依赖。
+type NavHandler = (section: string) => void;
+let navHandler: NavHandler | null = null;
+export function setNavHandler(fn: NavHandler | null) {
+    navHandler = fn;
+}
+// navigate 触发页面切换（未注册时静默——通知操作入口降级为普通移除）。
+export function navigate(section: string) {
+    navHandler?.(section);
+}
 
 function loadHiddenCols(): Set<string> {
     try {
@@ -64,14 +161,6 @@ function persistHiddenCols() {
     } catch {
         // localStorage 不可用时静默（列显隐是会话级体验，非关键数据）
     }
-}
-
-export function toast(text: string, kind: "error" | "ok" = "error") {
-    const id = ++toastSeq;
-    toasts.value.push({ id, text, kind });
-    setTimeout(() => {
-        toasts.value = toasts.value.filter((t) => t.id !== id);
-    }, kind === "error" ? 6000 : 2000);
 }
 
 function report(err: unknown, prefix = "") {
@@ -539,11 +628,12 @@ export async function init() {
         refresh();
     });
 
-    // 到期提醒（方向C1）：Go 侧 remindLoop 扫到即将到期/新逾期经此事件推来，用
-    // toast 展示（web 版无平台系统通知，走应用内事件零平台耦合）。
+    // 到期提醒（方向C1）：Go 侧 remindLoop 扫到即将到期/新逾期经此事件推来。
+    // 2026-12-15 通知重做：走 reminder 重要档（常驻、不自动消失），标题进
+    // 标题位、正文明细，与「保存成功」类轻提示明确分离。
     Events.On("due:reminder", (ev: { data?: { title?: string; body?: string } }) => {
         const d = ev.data;
-        if (d && d.body) toast(`${d.title ?? "到期提醒"}：${d.body}`, "ok");
+        if (d && d.body) pushNotification({ kind: "reminder", title: d.title ?? "到期提醒", text: d.body });
     });
 
     // 更新进度/完成（Go 侧 update:progress / update:done；设置页「关于」卡片
@@ -573,7 +663,15 @@ async function silentUpdateCheck() {
         if (!appVersion) return; // 开发构建：后端会拒检查，直接跳过
         const st = await api.CheckUpdate();
         if (st && st.has_update) {
-            toast(`发现新版本 ${st.latest}：设置 → 关于 可一键更新`, "ok");
+            // 2026-12-15 通知重做：新版本提示带「去更新」操作入口，一键切到
+            // 设置页；同键去重避免重复堆叠。
+            pushNotification({
+                kind: "info",
+                title: "发现新版本",
+                text: `新版本 ${st.latest} 已就绪，可一键更新`,
+                dedupeKey: "update",
+                action: { label: "去更新", run: () => navigate("设置") },
+            });
         }
     } catch {
         // 静默：无网/限流/后端异常都不打扰用户

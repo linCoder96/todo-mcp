@@ -5,7 +5,8 @@ import { reactive, ref } from "vue";
 import { Events } from "@wailsio/runtime";
 import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { ChatAttachment as StoreChatAttachment } from "./wailsjs/todo-mcp/app/store";
-import { toast } from "./state";
+import { toast, pushNotification } from "./state";
+import { summarize, lastUserContent } from "./notification-logic";
 import { appendDelta, deriveTitle, mergeWireMessages } from "./chat-logic";
 import type { ChatMessage, ChatSession } from "./chat-logic";
 import { bytesToBase64, classifyPaste, MAX_PASTE_BYTES } from "./clipboard";
@@ -44,6 +45,9 @@ export const chatReady = ref<boolean | null>(null); // 模型配置是否齐备�
 // chatUnread 未读回复提醒：面板关闭时收到 AI 回复/出错即 +1，打开面板清零。
 // App 侧 AI 入口按钮据此亮徽标 + 脉冲——回复就绪/出错不再无人知晓。
 export const chatUnread = ref(0);
+// chatFailedSession 记录最近出错的会话 id（2026-12-15：ai:error 不落库失败
+// 消息，重试入口靠这个状态驱动，而非消息正文前缀）。发送成功即清空。
+export const chatFailedSession = ref("");
 
 // ToolRun 是一次工具调用的实时状态（ai:tool 事件；持久化后的卡片以消息
 // 为准，live 卡片只负责「执行中」的即时反馈）。
@@ -80,6 +84,34 @@ export function isStreamingHere(): boolean {
 }
 
 let inited = false;
+
+// sessionTitle reply 通知标题取会话标题，找不到回落「AI 助手」。
+function sessionTitle(sid: string): string {
+    return chatSessions.value.find((s) => s.ID === sid)?.Title || "AI 助手";
+}
+
+// pushReplyNotice 面板关闭时的回复就绪提醒（2026-12-15）：常驻 reply 通知，
+// 含会话标题 + 内容摘要 + 「查看回复」入口，点击打开面板并直达该会话。
+// reply 类型天然去重（只保留最新一条），无需 dedupeKey；cancelled 不调用此函数。
+function pushReplyNotice(sid: string, text: string) {
+    if (!sid || chatOpen.value) return;
+    pushNotification({
+        kind: "reply",
+        title: sessionTitle(sid),
+        text,
+        action: {
+            label: "查看回复",
+            run: () => {
+                void openChat().then(() => {
+                    // 会话可能已被删——仍在列表里才切，否则留在当前会话。
+                    if (chatSessions.value.some((s) => s.ID === sid) && sid !== chatSessionId.value) {
+                        void selectSession(sid);
+                    }
+                });
+            },
+        },
+    });
+}
 
 // initChat 注册流式事件监听（仅 wails 环境调用一次）。
 export function initChat() {
@@ -135,9 +167,14 @@ export function initChat() {
         }
         chatStreaming.value = false;
         chatStreamingSession.value = "";
-        if (ev?.data?.cancelled) return; // 取消：不落 assistant 消息，无需刷新
-        // 面板关着时回复就绪：入口按钮亮未读提醒（打开面板即清零）。
-        if (!chatOpen.value) chatUnread.value += 1;
+        if (ev?.data?.cancelled) return; // 取消：不落 assistant 消息，无需刷新、不发提醒
+        if (sid === chatSessionId.value) chatFailedSession.value = ""; // 本回合成功：清掉失败态
+        // 面板关着时回复就绪：入口徽标 + 常驻 reply 通知（含摘要、点击直达）。
+        if (!chatOpen.value) {
+            chatUnread.value += 1;
+            const content = String(ev?.data?.message?.Content ?? "");
+            pushReplyNotice(sid, summarize(content) || "回复已完成");
+        }
         void reloadMessages(sid);
         void refreshSessionOrder();
     });
@@ -152,9 +189,16 @@ export function initChat() {
         }
         chatStreaming.value = false;
         chatStreamingSession.value = "";
-        // 面板关着时出错同样计数提醒——toast 稍纵即逝，徽标持久可点。
-        if (!chatOpen.value) chatUnread.value += 1;
-        toast(`AI 回复出错：${ev?.data?.error ?? "未知错误"}`, "error");
+        // 面板关着时出错：徽标 + 常驻 reply 通知（含错误摘要、点击直达）。
+        // 面板开着则就地 toast（用户正看着，不需要常驻通知）。
+        const errText = String(ev?.data?.error ?? "未知错误");
+        if (sid === chatSessionId.value) chatFailedSession.value = sid; // 失败态：驱动重试入口
+        if (!chatOpen.value) {
+            chatUnread.value += 1;
+            pushReplyNotice(sid, `回复出错：${summarize(errText)}`);
+        } else {
+            toast(`AI 回复出错：${errText}`, "error");
+        }
     });
 }
 
@@ -362,6 +406,7 @@ export async function send(text: string): Promise<boolean> {
         chatStreaming.value = true;
         chatStreamingSession.value = chatSessionId.value;
         chatStreamingText.value = "";
+        chatFailedSession.value = ""; // 新一轮开始：清掉上一轮的失败态
         // 首条消息自动命名（「新会话」且只有这一条时）：文本优先，空文本用首个附件名
         const session = chatSessions.value.find((s) => s.ID === chatSessionId.value);
         if (session && session.Title === "新会话" && chatMessages.value.length === 1) {
@@ -381,6 +426,36 @@ export async function send(text: string): Promise<boolean> {
 // cancel 取消当前生成。
 export function cancelChat() {
     void api.AICancel().catch(() => { /* 引擎侧事件负责收尾 */ });
+}
+
+// canRetry 当前会话是否有可重试的失败回合：最近一次出错发生在当前会话。
+// ai:error 不落库失败消息，故用 chatFailedSession 状态驱动，而非消息正文。
+export function canRetry(): boolean {
+    return !!chatFailedSession.value && chatFailedSession.value === chatSessionId.value;
+}
+
+// retryLastUser 重发当前会话最后一条用户输入（用户拍板口径：复用 send()，
+// 会新增一条用户消息；零后端改动）。无输入、或在途/流式中不动作，返回 false。
+export async function retryLastUser(): Promise<boolean> {
+    if (chatSending.value || chatStreaming.value) return false;
+    const content = lastUserContent(chatMessages.value as unknown as { Role: string; Content: string }[]);
+    if (!content.trim()) return false;
+    // 复用 send：走同一条上传/落库/启动生成路径，草稿附件此时为空。
+    return send(content);
+}
+
+// copyToClipboard 复制文本到系统剪贴板；WebView 里 navigator.clipboard 可能
+// 不可用，失败返回 false 由调用方提示手动复制。
+export async function copyToClipboard(text: string): Promise<boolean> {
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch {
+        // 权限/上下文不可用：下方降级
+    }
+    return false;
 }
 
 // renameSession 重命名（列表与当前选中同步）。
