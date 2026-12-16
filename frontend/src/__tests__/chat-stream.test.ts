@@ -27,12 +27,17 @@ vi.mock("../wailsjs/todo-mcp/app/guiweb/taskservice", () => ({
     AIDeleteSession: vi.fn(async () => null),
     AIMessages: vi.fn(async () => []),
     AICancel: vi.fn(async () => null),
+    AICancelSession: vi.fn(async () => null),
     AIConfig: vi.fn(async () => null),
 }));
 
-vi.mock("../state", () => ({ toast: vi.fn() }));
+vi.mock("../state", () => ({ toast: vi.fn(), pushNotification: vi.fn() }));
 
-import { chatSessionId, chatStreamingText, chatViewMessages, initChat, selectSession } from "../chat";
+import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
+import {
+    chatSessionId, chatSessions, chatMessages, chatStreamingText, chatViewMessages, initChat, selectSession,
+    agentStatus, chatStreaming, isStreamingHere, canRetry, cancelChat, chatToolRuns, send, deleteSession,
+} from "../chat";
 import { STREAMING_ID } from "../chat-logic";
 
 // initChat 有幂等守卫（模块级 inited），只在套件开头调一次。
@@ -95,5 +100,65 @@ describe("AI 流式缓冲的响应性（回归：普通 Map 吞增量）", () =>
         await nextTick();
         await selectSession("rs-4");
         expect(streamingText()).toBe("另一会话进行中");
+    });
+});
+
+describe("多会话并发：运行态与事件隔离", () => {
+    it("每会话独立 working/done/error，其他会话仍跑时全局保持忙碌", async () => {
+        emit("ai:status", { sessionId: "multi-a", status: "working" });
+        emit("ai:status", { sessionId: "multi-b", status: "working" });
+        chatSessionId.value = "multi-a";
+        expect(agentStatus("multi-a")).toBe("working");
+        expect(agentStatus("multi-b")).toBe("working");
+        expect(isStreamingHere()).toBe(true);
+        expect(chatStreaming.value).toBe(true);
+
+        emit("ai:done", { sessionId: "multi-a", message: { Content: "A 完成" } });
+        await nextTick();
+        expect(agentStatus("multi-a")).toBe("done");
+        expect(agentStatus("multi-b")).toBe("working");
+        expect(chatStreaming.value).toBe(true); // B 还在生成，不能整体转空闲
+
+        chatSessionId.value = "multi-b";
+        emit("ai:error", { sessionId: "multi-b", error: "挂了" });
+        expect(agentStatus("multi-b")).toBe("error");
+        expect(chatStreaming.value).toBe(false);
+        expect(canRetry()).toBe(true); // 失败态按会话，当前会话可重试
+        // 清场，避免影响后续用例
+        emit("ai:status", { sessionId: "multi-a", status: "idle" });
+        emit("ai:status", { sessionId: "multi-b", status: "idle" });
+    });
+
+    it("后台会话的工具事件不串进当前视图，切回后可见", async () => {
+        chatSessionId.value = "tool-a";
+        emit("ai:tool", { sessionId: "tool-b", callId: "call-b", name: "统计", args: "{}", phase: "start" });
+        expect(Object.keys(chatToolRuns.value)).toEqual([]);
+        await selectSession("tool-b");
+        expect(chatToolRuns.value["call-b"]?.name).toBe("统计");
+    });
+
+    it("停止生成按会话调用 AICancelSession", () => {
+        cancelChat("cancel-a");
+        expect(api.AICancelSession).toHaveBeenCalledWith("cancel-a");
+    });
+
+    it("新会话首条消息仍自动命名（重拉取消息前就判定）", async () => {
+        chatSessionId.value = "name-test";
+        chatSessions.value = [{ ID: "name-test", Title: "新会话", CreatedAt: 0, UpdatedAt: 0 }];
+        chatMessages.value = [];
+        await send("今天有什么到期任务");
+        expect(api.AIRenameSession).toHaveBeenCalledWith("name-test", "今天有什么到期任务");
+    });
+
+    it("删除会话清掉其运行态与 live 工具卡片", async () => {
+        chatSessionId.value = "del-a";
+        chatSessions.value = [{ ID: "del-a", Title: "待删", CreatedAt: 0, UpdatedAt: 0 }];
+        emit("ai:status", { sessionId: "del-a", status: "working" });
+        emit("ai:tool", { sessionId: "del-a", callId: "del-call", name: "查询", args: "{}", phase: "start" });
+        expect(agentStatus("del-a")).toBe("working");
+        expect(chatToolRuns.value["del-call"]).toBeDefined();
+        await deleteSession("del-a");
+        expect(agentStatus("del-a")).toBe("idle");
+        expect(chatToolRuns.value["del-call"]).toBeUndefined();
     });
 });
