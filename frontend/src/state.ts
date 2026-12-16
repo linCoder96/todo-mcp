@@ -470,7 +470,7 @@ export async function attachToTask(taskId: string, items: StagedAttach[]): Promi
 // values 补丁只带当前键，其它自定义值不受影响（store 三态语义）。
 export async function setFieldValue(taskId: string, fieldName: string, value: unknown | null): Promise<boolean> {
     try {
-        await api.UpdateTask(taskId, { Values: { [fieldName]: value } } as never);
+        await api.UpdateTask(taskId, { values: { [fieldName]: value } } as never);
         await refresh();
         return true;
     } catch (err) {

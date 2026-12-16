@@ -241,6 +241,7 @@ func newTaskOut(task *store.Task) taskOut {
 		CompletedAt: millisToRFC3339(task.CompletedAt),
 		CreatedAt:   formatMillis(task.CreatedAt),
 		UpdatedAt:   formatMillis(task.UpdatedAt),
+		Values:      values,
 		Images:      newImageOuts(task.Images),
 		Files:       newFileOuts(task.Files),
 	}
