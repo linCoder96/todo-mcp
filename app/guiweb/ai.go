@@ -39,15 +39,37 @@ const aiToolDirective = "\n\n你可以调用提供的工具直接读写待办数
 // aiContextMaxMessages 回放历史的条数预算（超出从最旧开始丢，见 aiTrimMessages）。
 const aiContextMaxMessages = 60
 
+// 会话运行态（2026-12-16 多会话并发）：working=生成中，done=本回合完成，
+// error=本回合失败，idle=空闲/已取消（前端无状态即 idle）。
+const (
+	aiStatusWorking = "working"
+	aiStatusDone    = "done"
+	aiStatusError   = "error"
+	aiStatusIdle    = "idle"
+)
+
 // aiEvents 是生成事件的出口（gui.Run 注入 app.Event.Emit 包装；nil 安全）。
 var aiEvents func(event string, payload map[string]any)
 
-// aiGen 是全局唯一的生成回合运行态：同一时刻只允许一个流式生成（本地单
-// 用户应用的简化并发模型，避免同一会话事件交错）。
-var aiGen struct {
-	mu      sync.Mutex
-	session string             // 正在生成的会话 id（空 = 空闲）
-	cancel  context.CancelFunc // 非 nil 可取消当前生成
+// aiRunning 按会话记录正在进行的生成：每个会话独立一把 cancel，互不阻塞。
+// 单会话内仍只允许一个回合（避免同会话事件/落库交错）；空 sessionID 的
+// 取消表示「全部」（停止全部 / 退出路径），指定 id 只取消那一个会话。
+// map 里放指针而非 cancel 函数值：函数值不可比较，结束时要确认登记的还是
+// 自己，避免旧回合误删新回合的运行态。
+type aiGeneration struct {
+	sessionID string
+	cancel    context.CancelFunc
+}
+
+var aiRunning = struct {
+	mu        sync.Mutex
+	bySession map[string]*aiGeneration
+}{bySession: make(map[string]*aiGeneration)}
+
+// aiEmitStatus 会话状态变更事件（前端据此在会话列表显示 working/done/
+// error/idle；与 ai:done/ai:error 同一出口，面板关闭时也能收到）。
+func aiEmitStatus(sessionID, status string) {
+	aiEmit("ai:status", map[string]any{"sessionId": sessionID, "status": status})
 }
 
 // aiProviderConfig store.AIConfig → ai.ProviderConfig（字段同口径直转）。
@@ -134,7 +156,8 @@ func (s *TaskService) AIMessages(sessionID string) ([]*store.AIMessage, error) {
 // AISend 追加用户消息并立刻启动一次流式生成（异步：本方法返回即表示消息
 // 已落库、生成已在后台开始，增量经 ai:delta 事件推送）。attachments 为
 // 随消息上传的附件元数据（2026-12-15 聊天附件；nil/空 = 纯文本消息）。
-// 文本与附件都为空时报错；全局同时只允许一个生成，冲突报错由前端提示。
+// 文本与附件都为空时报错；同一会话同时只允许一个生成（其他会话可并发），
+// 冲突报错由前端提示。
 func (s *TaskService) AISend(sessionID, text string, attachments []store.ChatAttachment) (*store.AIMessage, error) {
 	text = strings.TrimSpace(text)
 	if text == "" && len(attachments) == 0 {
@@ -166,13 +189,19 @@ func (s *TaskService) AISend(sessionID, text string, attachments []store.ChatAtt
 	}
 
 	attachmentsJSON := store.MarshalChatAttachments(attachments)
-	userMsg, err := s.repo.AppendMessage(sessionID, store.AIMessageInput{
-		Role: store.AIRoleUser, Content: text, AttachmentsJSON: attachmentsJSON,
+	var userMsg *store.AIMessage
+	// 先占会话槽位、再落 user 消息：同会话并发时在 aiBegin 内就被拒绝，
+	// 不会留下「发了却没生成」的孤立用户消息（多会话并发前的旧口径）。
+	err = aiBegin(sessionID, s.repo, cfg, s.changed, s.skillsDir, func() error {
+		msg, err := s.repo.AppendMessage(sessionID, store.AIMessageInput{
+			Role: store.AIRoleUser, Content: text, AttachmentsJSON: attachmentsJSON,
+		})
+		if err == nil {
+			userMsg = msg
+		}
+		return err
 	})
 	if err != nil {
-		return nil, err
-	}
-	if err := aiBegin(sessionID, s.repo, cfg, s.changed, s.skillsDir); err != nil {
 		return nil, err
 	}
 	return userMsg, nil
@@ -189,51 +218,74 @@ func (s *TaskService) AIPutChatAttachmentFromPath(sessionID, path string) (*stor
 	return s.repo.AddChatAttachmentFromPath(sessionID, path)
 }
 
-// AICancel 取消当前生成（无生成时空操作）。
+// AICancel 取消所有正在进行的生成（无生成时空操作）。
 func (s *TaskService) AICancel() {
 	aiCancelSession("")
 }
 
+// AICancelSession 只取消指定会话的生成（聊天面板「停止生成」按会话粒度；
+// 其他会话继续跑）。无该会话生成时空操作。
+func (s *TaskService) AICancelSession(sessionID string) {
+	aiCancelSession(sessionID)
+}
+
 // --- 引擎内部 ---
 
-// aiBegin 记录并启动一次生成回合；已有生成时返回冲突错误。
-func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterTool func(), skillsDir string) error {
-	aiGen.mu.Lock()
-	if aiGen.cancel != nil {
-		aiGen.mu.Unlock()
-		return fmt.Errorf("已有一次 AI 回复正在生成，请等待完成或先停止")
+// aiBegin 登记并启动一次生成回合；同会话已有回合时返回冲突错误，不同
+// 会话互不干扰（2026-12-16 多会话并发）。
+func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterTool func(), skillsDir string, beforeStart func() error) error {
+	aiRunning.mu.Lock()
+	if aiRunning.bySession[sessionID] != nil {
+		aiRunning.mu.Unlock()
+		return fmt.Errorf("该会话已有一次 AI 回复正在生成，请等待完成或先停止")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	aiGen.session, aiGen.cancel = sessionID, cancel
-	aiGen.mu.Unlock()
+	gen := &aiGeneration{sessionID: sessionID, cancel: cancel}
+	aiRunning.bySession[sessionID] = gen
+	aiRunning.mu.Unlock()
+	// 槽位已占，落库发生在 goroutine 启动前：生成回合读历史必定看到这条
+	// user 消息；落库失败则释放槽位，不让会话卡住。
+	if beforeStart != nil {
+		if err := beforeStart(); err != nil {
+			aiEnd(gen)
+			return err
+		}
+	}
 
 	go func() {
-		defer aiEnd()
+		defer aiEnd(gen)
+		aiEmitStatus(sessionID, aiStatusWorking)
 		aiGenerate(ctx, repo, cfg, sessionID, afterTool, skillsDir)
 	}()
 	return nil
 }
 
-// aiEnd 清空运行态（幂等）。
-func aiEnd() {
-	aiGen.mu.Lock()
-	aiGen.session, aiGen.cancel = "", nil
-	aiGen.mu.Unlock()
+// aiEnd 清掉自己那次登记（幂等；只删仍属于自己的条目）。
+func aiEnd(gen *aiGeneration) {
+	aiRunning.mu.Lock()
+	if aiRunning.bySession[gen.sessionID] == gen {
+		delete(aiRunning.bySession, gen.sessionID)
+	}
+	aiRunning.mu.Unlock()
 }
 
-// aiCancelSession 取消当前生成；sessionID 非空时仅当生成属于该会话才取消
-// （删会话场景），空串表示无条件取消（停止按钮）。
+// aiCancelSession 取消生成：sessionID 为空 = 取消全部；非空 = 只取消该
+// 会话。取消后不立即删登记——回合会看到 ctx.Err 并发 ai:done(cancelled)，
+// 由 aiEnd 收尾；期间同会话再发消息仍报冲突，避免事件交错。
 func aiCancelSession(sessionID string) {
-	aiGen.mu.Lock()
-	defer aiGen.mu.Unlock()
-	if aiGen.cancel == nil {
-		return
+	aiRunning.mu.Lock()
+	var targets []*aiGeneration
+	if sessionID == "" {
+		for _, gen := range aiRunning.bySession {
+			targets = append(targets, gen)
+		}
+	} else if gen := aiRunning.bySession[sessionID]; gen != nil {
+		targets = append(targets, gen)
 	}
-	if sessionID != "" && aiGen.session != sessionID {
-		return
+	aiRunning.mu.Unlock()
+	for _, gen := range targets {
+		gen.cancel()
 	}
-	aiGen.cancel()
-	aiGen.cancel, aiGen.session = nil, ""
 }
 
 // aiGenerate 一次完整的 agent 回合（M3 function calling 循环）：
@@ -245,10 +297,16 @@ func aiCancelSession(sessionID string) {
 //
 // 每轮的 assistant / tool 消息即时落库：中途取消或出错，已发生的工具调用
 // 与结果都保留在会话里（可追溯）；下一轮发送时作为历史完整回放。
-func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, sessionID string, afterTool func(), skillsDir string) {
+func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, sessionID string, afterTool func(), skillsDir string) (status string) {
+	// 终态由这里统一广播：默认 error；正常完成 = done；所有失败出口
+	// 都经 aiGenerateFail（内部按 ctx 判定取消 = idle，避免删会话后落库
+	// 失败误报 ai:error）。终态在此前已确定，不再按 defer 时的 ctx 改写，
+	// 防止把刚发出的 error 覆盖成 idle 导致重试入口消失。
+	status = aiStatusError
+	defer func() { aiEmitStatus(sessionID, status) }()
 	provider, err := ai.NewProvider(aiProviderConfig(cfg))
 	if err != nil {
-		aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
+		status = aiGenerateFail(ctx, sessionID, err)
 		return
 	}
 	// MCP 自洽：与 stdio server 消费同一份 24 工具定义（BuildToolDefs），
@@ -261,7 +319,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 
 	history, err := repo.ListMessages(sessionID)
 	if err != nil {
-		aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
+		status = aiGenerateFail(ctx, sessionID, err)
 		return
 	}
 	// 联网搜索（2026-12-12）：配置了搜索源就叠加 web_search 工具与使用说明
@@ -297,7 +355,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 			return nil
 		})
 		if err != nil {
-			aiGenerateFail(ctx, sessionID, err)
+			status = aiGenerateFail(ctx, sessionID, err)
 			return
 		}
 		// 本轮生成耗时（本机与模型端点之间一次完整请求-流式往返）
@@ -311,12 +369,13 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 			DurationMs: &stepMs,
 		})
 		if err != nil {
-			aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
+			status = aiGenerateFail(ctx, sessionID, err)
 			return
 		}
 		messages = append(messages, msg)
 
 		if len(msg.ToolCalls) == 0 {
+			status = aiStatusDone
 			aiEmit("ai:done", map[string]any{"sessionId": sessionID, "message": saved})
 			return
 		}
@@ -330,7 +389,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 				ToolCallID: call.ID, ToolName: call.Name,
 				DurationMs: &elapsedMs,
 			}); err != nil {
-				aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
+				status = aiGenerateFail(ctx, sessionID, err)
 				return
 			}
 			messages = append(messages, ai.Message{
@@ -341,15 +400,17 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 	}
 }
 
-// aiGenerateFail 统一的回合失败出口：取消 → ai:done(cancelled)；其余 → ai:error。
-func aiGenerateFail(ctx context.Context, sessionID string, err error) {
+// aiGenerateFail 统一的回合失败出口：取消 → ai:done(cancelled)+idle；其余
+// → ai:error+error。返回终态供 aiGenerate 的 status 广播使用。
+func aiGenerateFail(ctx context.Context, sessionID string, err error) string {
 	if ctx.Err() != nil {
 		log.Printf("AI 生成被取消 session=%s", sessionID)
 		aiEmit("ai:done", map[string]any{"sessionId": sessionID, "cancelled": true})
-		return
+		return aiStatusIdle
 	}
 	log.Printf("AI 生成失败 session=%s: %v", sessionID, err)
 	aiEmit("ai:error", map[string]any{"sessionId": sessionID, "error": err.Error()})
+	return aiStatusError
 }
 
 // aiInvokeTool 执行一次工具调用：ai:tool start 事件 → 进程内直调 → 结果

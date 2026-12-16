@@ -26,10 +26,18 @@ import * as update$0 from "../update/models.js";
 import * as $models from "./models.js";
 
 /**
- * AICancel 取消当前生成（无生成时空操作）。
+ * AICancel 取消所有正在进行的生成（无生成时空操作）。
  */
 export function AICancel(): $CancellablePromise<void> {
     return $Call.ByID(213980334);
+}
+
+/**
+ * AICancelSession 只取消指定会话的生成（聊天面板「停止生成」按会话粒度；
+ * 其他会话继续跑）。无该会话生成时空操作。
+ */
+export function AICancelSession(sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(1626624482, sessionID);
 }
 
 /**
@@ -105,7 +113,8 @@ export function AISaveConfig($in: store$0.AIConfig): $CancellablePromise<store$0
  * AISend 追加用户消息并立刻启动一次流式生成（异步：本方法返回即表示消息
  * 已落库、生成已在后台开始，增量经 ai:delta 事件推送）。attachments 为
  * 随消息上传的附件元数据（2026-12-15 聊天附件；nil/空 = 纯文本消息）。
- * 文本与附件都为空时报错；全局同时只允许一个生成，冲突报错由前端提示。
+ * 文本与附件都为空时报错；同一会话同时只允许一个生成（其他会话可并发），
+ * 冲突报错由前端提示。
  */
 export function AISend(sessionID: string, text: string, attachments: store$0.ChatAttachment[]): $CancellablePromise<store$0.AIMessage | null> {
     return $Call.ByID(1670696786, sessionID, text, attachments).then(($result: any) => {

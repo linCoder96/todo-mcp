@@ -217,6 +217,238 @@ func TestAICancel(t *testing.T) {
 	svc.AICancel()
 }
 
+// aiCaptureStatusEvents 捕获全部事件（含 ai:status），用于多会话并发/状态测试。
+func aiCaptureStatusEvents(t *testing.T) (status, done, failed chan map[string]any) {
+	t.Helper()
+	status, done, failed = make(chan map[string]any, 32), make(chan map[string]any, 16), make(chan map[string]any, 16)
+	prev := aiEvents
+	aiEvents = func(event string, payload map[string]any) {
+		switch event {
+		case "ai:status":
+			status <- payload
+		case "ai:done":
+			done <- payload
+		case "ai:error":
+			failed <- payload
+		}
+	}
+	t.Cleanup(func() { aiEvents = prev })
+	return
+}
+
+// closeOnce 供「测试中途显式放行 + defer 兜底放行」的 gate 使用，避免重复 close panic。
+func closeOnce(ch chan struct{}) func() {
+	var once sync.Once
+	return func() { once.Do(func() { close(ch) }) }
+}
+
+// waitAIStatus 等到指定会话的指定状态（跳过其他会话/中间状态）。
+func waitAIStatus(t *testing.T, ch chan map[string]any, sessionID, want string) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case p := <-ch:
+			if p["sessionId"] == sessionID && p["status"] == want {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("等待会话 %s 状态 %s 超时", sessionID, want)
+		}
+	}
+}
+
+func TestAIMultiSessionConcurrency(t *testing.T) {
+	gateA, gateB := make(chan struct{}), make(chan struct{})
+	srvA := fakeOpenAI(t, "A回复", gateA)
+	defer srvA.Close()
+	srvB := fakeOpenAI(t, "B回复", gateB)
+	defer srvB.Close()
+	defer close(gateA)
+	closeB := closeOnce(gateB)
+	defer closeB()
+	svc, repo := newTestService(t)
+	statuses, done, failed := aiCaptureStatusEvents(t)
+
+	saveCfg := func(baseURL string) {
+		t.Helper()
+		if _, err := svc.AISaveConfig(store.AIConfig{
+			Protocol: store.AIProtocolOpenAI, BaseURL: baseURL, Model: "m",
+		}); err != nil {
+			t.Fatalf("存配置失败: %v", err)
+		}
+	}
+	saveCfg(srvA.URL)
+	sessA, _ := svc.AINewSession("A")
+	sessB, _ := svc.AINewSession("B")
+
+	if _, err := svc.AISend(sessA.ID, "a", nil); err != nil {
+		t.Fatalf("会话 A 发送失败: %v", err)
+	}
+	waitAIStatus(t, statuses, sessA.ID, aiStatusWorking)
+	// 换配置后再发 B：两条生成各用自己回合开始时的配置，互不阻塞。
+	saveCfg(srvB.URL)
+	if _, err := svc.AISend(sessB.ID, "b", nil); err != nil {
+		t.Fatalf("会话 B 应可与 A 并发发送: %v", err)
+	}
+	waitAIStatus(t, statuses, sessB.ID, aiStatusWorking)
+
+	// 同一会话内仍拒绝并发（避免事件/落库交错）。
+	if _, err := svc.AISend(sessA.ID, "a2", nil); err == nil || !strings.Contains(err.Error(), "正在生成") {
+		t.Fatalf("同会话并发应报冲突: %v", err)
+	}
+
+	// 只停 A：A 取消并转 idle，B 仍在生成（再发 B 仍冲突即证明）。
+	svc.AICancelSession(sessA.ID)
+	select {
+	case p := <-done:
+		if p["sessionId"] != sessA.ID || p["cancelled"] != true {
+			t.Fatalf("应只取消会话 A: %+v", p)
+		}
+	case p := <-failed:
+		t.Fatalf("取消不应报错: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待 A 取消超时")
+	}
+	waitAIStatus(t, statuses, sessA.ID, aiStatusIdle)
+	if _, err := svc.AISend(sessB.ID, "b2", nil); err == nil || !strings.Contains(err.Error(), "正在生成") {
+		t.Fatalf("B 应仍在生成: %v", err)
+	}
+
+	closeB()
+	select {
+	case p := <-done:
+		if p["sessionId"] != sessB.ID || p["cancelled"] == true {
+			t.Fatalf("B 应正常完成: %+v", p)
+		}
+	case p := <-failed:
+		t.Fatalf("B 生成报错: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待 B 完成超时")
+	}
+	waitAIStatus(t, statuses, sessB.ID, aiStatusDone)
+
+	msgsA, _ := repo.ListMessages(sessA.ID)
+	msgsB, _ := repo.ListMessages(sessB.ID)
+	if len(msgsA) != 1 {
+		t.Fatalf("取消的 A 不应落 assistant: %+v", msgsA)
+	}
+	if len(msgsB) != 2 || msgsB[1].Content != "B回复" {
+		t.Fatalf("B 回复未正确落库: %+v", msgsB)
+	}
+	// A 的槽位已释放（不再起新回合，避免遗留 goroutine 串进后续测试）。
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		aiRunning.mu.Lock()
+		_, busy := aiRunning.bySession[sessA.ID]
+		aiRunning.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("A 取消后运行态未释放")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestAICancelAllSessions(t *testing.T) {
+	gateA, gateB := make(chan struct{}), make(chan struct{})
+	srvA := fakeOpenAI(t, "A", gateA)
+	defer srvA.Close()
+	srvB := fakeOpenAI(t, "B", gateB)
+	defer srvB.Close()
+	defer close(gateA)
+	defer close(gateB)
+	svc, _ := newTestService(t)
+	statuses, done, failed := aiCaptureStatusEvents(t)
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srvA.URL, Model: "m",
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	sessA, _ := svc.AINewSession("A")
+	sessB, _ := svc.AINewSession("B")
+	for _, sid := range []string{sessA.ID, sessB.ID} {
+		if _, err := svc.AISend(sid, "问题", nil); err != nil {
+			t.Fatalf("发送失败: %v", err)
+		}
+		waitAIStatus(t, statuses, sid, aiStatusWorking)
+	}
+	svc.AICancel()
+	for i := 0; i < 2; i++ {
+		select {
+		case p := <-done:
+			if p["cancelled"] != true {
+				t.Fatalf("取消应带 cancelled: %+v", p)
+			}
+		case p := <-failed:
+			t.Fatalf("取消不应报错: %+v", p)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("等待全部取消超时")
+		}
+	}
+	waitAIStatus(t, statuses, sessA.ID, aiStatusIdle)
+	waitAIStatus(t, statuses, sessB.ID, aiStatusIdle)
+}
+
+func TestAIDeleteSessionKeepsOtherGeneration(t *testing.T) {
+	gateA, gateB := make(chan struct{}), make(chan struct{})
+	srvA := fakeOpenAI(t, "A", gateA)
+	defer srvA.Close()
+	srvB := fakeOpenAI(t, "B", gateB)
+	defer srvB.Close()
+	defer close(gateA)
+	closeB := closeOnce(gateB)
+	defer closeB()
+	svc, _ := newTestService(t)
+	statuses, done, failed := aiCaptureStatusEvents(t)
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srvA.URL, Model: "m",
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	sessA, _ := svc.AINewSession("A")
+	sessB, _ := svc.AINewSession("B")
+	if _, err := svc.AISend(sessA.ID, "a", nil); err != nil {
+		t.Fatalf("A 发送失败: %v", err)
+	}
+	waitAIStatus(t, statuses, sessA.ID, aiStatusWorking)
+	// B 用另一端点：A 的 gate 不放行时 B 仍能独立走完。
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: srvB.URL, Model: "m",
+	}); err != nil {
+		t.Fatalf("切配置失败: %v", err)
+	}
+	if _, err := svc.AISend(sessB.ID, "b", nil); err != nil {
+		t.Fatalf("B 发送失败: %v", err)
+	}
+	waitAIStatus(t, statuses, sessB.ID, aiStatusWorking)
+
+	if err := svc.AIDeleteSession(sessA.ID); err != nil {
+		t.Fatalf("删 A 失败: %v", err)
+	}
+	select {
+	case p := <-done:
+		if p["sessionId"] != sessA.ID || p["cancelled"] != true {
+			t.Fatalf("应只取消被删会话 A: %+v", p)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待 A 取消超时")
+	}
+	closeB()
+	select {
+	case p := <-done:
+		if p["sessionId"] != sessB.ID {
+			t.Fatalf("B 应继续完成: %+v", p)
+		}
+	case p := <-failed:
+		t.Fatalf("B 报错: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待 B 完成超时")
+	}
+}
+
 func TestAIDeleteSessionCancelsGeneration(t *testing.T) {
 	gate := make(chan struct{})
 	defer close(gate)
@@ -255,6 +487,31 @@ func TestAIDeleteSessionCancelsGeneration(t *testing.T) {
 		t.Fatalf("删除后应可立即重新生成: %v", err)
 	}
 	svc.AICancel()
+}
+
+func TestAISendErrorStatus(t *testing.T) {
+	svc, _ := newTestService(t)
+	statuses, done, failed := aiCaptureStatusEvents(t)
+	if _, err := svc.AISaveConfig(store.AIConfig{
+		Protocol: store.AIProtocolOpenAI, BaseURL: "http://127.0.0.1:1", Model: "m",
+	}); err != nil {
+		t.Fatalf("存配置失败: %v", err)
+	}
+	sess, _ := svc.AINewSession("")
+	if _, err := svc.AISend(sess.ID, "你好", nil); err != nil {
+		t.Fatalf("发送失败: %v", err)
+	}
+	waitAIStatus(t, statuses, sess.ID, aiStatusError)
+	select {
+	case p := <-failed:
+		if p["sessionId"] != sess.ID {
+			t.Fatalf("错误事件会话不对: %+v", p)
+		}
+	case p := <-done:
+		t.Fatalf("不可达端点不该正常完成: %+v", p)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("等待错误事件超时")
+	}
 }
 
 // 序列化形状自检：事件 payload 的 assistant 消息字段名与 bindings wire 一致

@@ -8,9 +8,9 @@ import { computed, nextTick, ref, watch } from "vue";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import {
-    chatOpen, chatSessions, chatSessionId, chatMessages, chatLoading, chatSending,
-    chatStreaming, chatStreamingText, chatReasoningText, chatReady, chatViewMessages, chatToolRuns,
-    isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
+    chatOpen, chatSessions, chatSessionId, chatMessages, chatLoading,
+    chatStreamingText, chatReasoningText, chatReady, chatViewMessages, chatToolRuns,
+    agentStatus, isSendingHere, isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
     renameSession, deleteSession, chatLayout, setChatLayout,
     chatDraftAttachments, addDraftPaths, removeDraftAttachment,
     classifyDraftPaste, canRetry, retryLastUser, copyToClipboard,
@@ -50,6 +50,11 @@ const suggestions = [
 
 const view = computed(() => chatViewMessages());
 const currentSession = computed(() => chatSessions.value.find((s) => s.ID === chatSessionId.value) ?? null);
+
+// 会话状态 chip（ai:status 驱动）：生成中/已完成/出错才显示，idle 不占位。
+const AGENT_STATUS_LABEL: Record<string, string> = { working: "生成中", done: "已完成", error: "出错", idle: "" };
+function agentStatusOf(id: string): string { return agentStatus(id); }
+function statusLabel(id: string): string { return AGENT_STATUS_LABEL[agentStatusOf(id)] ?? ""; }
 
 // 仅全屏用左侧会话列表栏（空间充裕）；抽屉与左右分栏都在顶部管理会话。
 const fullscreen = computed(() => chatLayout.value === "fullscreen");
@@ -192,7 +197,7 @@ function scrollToBottom() {
 const draft = ref("");
 const footerEl = ref<HTMLTextAreaElement | null>(null);
 async function sendText(text: string): Promise<boolean> {
-    if (isStreamingHere() || chatSending.value) return false;
+    if (isStreamingHere() || isSendingHere()) return false;
     if (!text.trim() && chatDraftAttachments.value.length === 0) return false;
     const ok = await send(text);
     if (ok) void nextTick(() => autoGrow());
@@ -390,7 +395,7 @@ function onSessionChange(e: Event) {
                 </template>
                 <template v-else>
                     <select class="session-select" :value="chatSessionId" @change="onSessionChange">
-                        <option v-for="s in chatSessions" :key="s.ID" :value="s.ID">{{ s.Title }}</option>
+                        <option v-for="s in chatSessions" :key="s.ID" :value="s.ID">{{ s.Title }}{{ statusLabel(s.ID) ? ' · ' + statusLabel(s.ID) : '' }}</option>
                     </select>
                     <button class="icon-btn" title="新建会话" aria-label="新建会话" @click="newSession">
                         <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M10 5v10M5 10h10" /></svg>
@@ -425,6 +430,7 @@ function onSessionChange(e: Event) {
                         @click="selectSession(s.ID)"
                     >
                         <span class="rail-title">{{ s.Title }}</span>
+                        <span v-if="statusLabel(s.ID)" class="rail-status" :class="agentStatusOf(s.ID)">{{ statusLabel(s.ID) }}</span>
                         <span class="rail-time">{{ formatClock(s.UpdatedAt) }}</span>
                     </button>
                     <p v-if="chatSessions.length === 0" class="rail-empty">还没有会话</p>
@@ -598,7 +604,7 @@ function onSessionChange(e: Event) {
                             <circle cx="10" cy="10" r="7" /><path d="M10 6.5v4M10 13v.1" />
                         </svg>
                         <span>上次回复未完成</span>
-                        <button class="retry-btn" :disabled="chatSending || chatStreaming" @click="retry">重试</button>
+                        <button class="retry-btn" :disabled="isSendingHere() || isStreamingHere()" @click="retry">重试</button>
                     </div>
                 </div>
                 <!-- 滚离底部后亮出：一键回最新回答；流式中带脉冲点提示下方有新内容 -->
@@ -648,7 +654,7 @@ function onSessionChange(e: Event) {
                             class="send-btn stop"
                             title="停止生成"
                             aria-label="停止生成"
-                            @click="cancelChat"
+                            @click="cancelChat()"
                         >
                             <svg v-bind="svgAttrs" :width="14" :height="14">
                                 <rect x="6" y="6" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />
@@ -659,7 +665,7 @@ function onSessionChange(e: Event) {
                             class="send-btn"
                             title="发送"
                             aria-label="发送"
-                            :disabled="chatSending || chatStreaming || !canSend"
+                            :disabled="isSendingHere() || isStreamingHere() || !canSend"
                             @click="doSend()"
                         >
                             <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M10 15.5V4.5M5.5 9L10 4.5 14.5 9" /></svg>
@@ -803,6 +809,13 @@ function onSessionChange(e: Event) {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .rail-item.on .rail-title { color: var(--primary); font-weight: 600; }
+.rail-status {
+    align-self: flex-start; font-size: 10px; line-height: 1.5; padding: 0 5px;
+    border-radius: 6px; border: 1px solid currentColor;
+}
+.rail-status.working { color: var(--primary); }
+.rail-status.done { color: #2e9e6b; }
+.rail-status.error { color: #d9534f; }
 .rail-time { font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .rail-empty { color: var(--faint); font-size: 12px; text-align: center; margin: 14px 0; }
 .rail-foot {

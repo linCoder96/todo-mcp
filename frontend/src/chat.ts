@@ -1,7 +1,7 @@
 // AI 聊天状态（detail.ts 同款模块级单例）：会话列表、当前会话、消息、
 // 流式缓冲与发送动作。流式增量来自 Go 侧 ai:delta 事件（initChat 注册监听，
 // main.ts 在 wails 环境调用一次）。
-import { reactive, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { Events } from "@wailsio/runtime";
 import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { ChatAttachment as StoreChatAttachment } from "./wailsjs/todo-mcp/app/store";
@@ -36,21 +36,31 @@ export const chatSessions = ref<ChatSession[]>([]);
 export const chatSessionId = ref("");
 export const chatMessages = ref<ChatMessage[]>([]); // 当前会话持久化消息
 export const chatLoading = ref(false); // 消息/会话加载中
-export const chatSending = ref(false); // 发送请求在途
-export const chatStreaming = ref(false); // 有生成回合在进行（全局）
-export const chatStreamingSession = ref(""); // 正在生成的会话 id
+// 发送在途按会话记：会话 A 上传附件/发请求不再阻塞会话 B 发送。
+const pendingSends = reactive(new Set<string>());
+export function isSendingHere(): boolean { return pendingSends.has(chatSessionId.value); }
+// 会话运行态（2026-12-16 多会话并发）：由 Go 的 ai:status 事件驱动。idle=
+// 无记录；done/error 保留到下次发送或删会话，切回后台会话也能看到结果。
+export type AgentStatus = "working" | "done" | "error" | "idle";
+export const chatSessionStatus = reactive(new Map<string, AgentStatus>());
+export function agentStatus(id: string): AgentStatus { return chatSessionStatus.get(id) ?? "idle"; }
+function setAgentStatus(id: string, status: AgentStatus) {
+    if (!id) return;
+    if (status === "idle") chatSessionStatus.delete(id);
+    else chatSessionStatus.set(id, status);
+}
+// 任意会话在生成（App 徽标用）；当前会话是否生成为 isStreamingHere。
+export const chatStreaming = computed(() => [...chatSessionStatus.values()].some((s) => s === "working"));
 export const chatStreamingText = ref(""); // 当前会话的流式缓冲（跨会话切换时各自独立渲染）
 export const chatReasoningText = ref(""); // 当前会话的思考流缓冲（推理模型「思考中」暗色块）
 export const chatReady = ref<boolean | null>(null); // 模型配置是否齐备（null=未知）
 // chatUnread 未读回复提醒：面板关闭时收到 AI 回复/出错即 +1，打开面板清零。
 // App 侧 AI 入口按钮据此亮徽标 + 脉冲——回复就绪/出错不再无人知晓。
 export const chatUnread = ref(0);
-// chatFailedSession 记录最近出错的会话 id（2026-12-15：ai:error 不落库失败
-// 消息，重试入口靠这个状态驱动，而非消息正文前缀）。发送成功即清空。
-export const chatFailedSession = ref("");
 
 // ToolRun 是一次工具调用的实时状态（ai:tool 事件；持久化后的卡片以消息
-// 为准，live 卡片只负责「执行中」的即时反馈）。
+// 为准，live 卡片只负责「执行中」的即时反馈）。按会话分开存，后台会话的
+// 工具事件不串进当前视图。
 export interface ToolRun {
     callId: string;
     name: string;
@@ -60,7 +70,16 @@ export interface ToolRun {
     result?: string;
     elapsedMs?: number;
 }
-export const chatToolRuns = ref<Record<string, ToolRun>>({});
+const toolRunsBySession = reactive(new Map<string, Record<string, ToolRun>>());
+export const chatToolRuns = computed<Record<string, ToolRun>>(
+    () => toolRunsBySession.get(chatSessionId.value) ?? {},
+);
+function setToolRun(sid: string, run: ToolRun) {
+    toolRunsBySession.set(sid, { ...(toolRunsBySession.get(sid) ?? {}), [run.callId]: run });
+}
+function clearToolRuns(sid: string) {
+    toolRunsBySession.delete(sid);
+}
 
 // 各会话独立的流式缓冲：切换会话时保留另一会话的进行中文本。
 // 必须是响应式 Map：chatViewMessages() 里的 .get 会被视图 computed 追踪，
@@ -80,7 +99,7 @@ export function chatViewMessages(): ChatMessage[] {
 }
 
 export function isStreamingHere(): boolean {
-    return chatStreaming.value && chatStreamingSession.value === chatSessionId.value;
+    return agentStatus(chatSessionId.value) === "working";
 }
 
 let inited = false;
@@ -146,29 +165,24 @@ export function initChat() {
                 void reloadMessages(sid);
             }
         }
-        if (sid !== chatSessionId.value) return;
-        chatToolRuns.value = {
-            ...chatToolRuns.value,
-            [d.callId]: {
-                callId: d.callId, name: String(d.name ?? ""), args: String(d.args ?? ""),
-                phase: d.phase === "end" ? "end" : "start",
-                ok: d.ok, result: d.result, elapsedMs: d.elapsedMs,
-            },
-        };
+        setToolRun(sid, {
+            callId: d.callId, name: String(d.name ?? ""), args: String(d.args ?? ""),
+            phase: d.phase === "end" ? "end" : "start",
+            ok: d.ok, result: d.result, elapsedMs: d.elapsedMs,
+        });
     });
     Events.On("ai:done", (ev: { data?: { sessionId?: string; cancelled?: boolean; message?: ChatMessage } }) => {
         const sid = String(ev?.data?.sessionId ?? "");
         streamBuffers.delete(sid);
         reasoningBuffers.delete(sid);
+        clearToolRuns(sid);
         if (sid === chatSessionId.value) {
             chatStreamingText.value = "";
             chatReasoningText.value = "";
-            chatToolRuns.value = {}; // 持久化卡片已可见，live 卡片退场
         }
-        chatStreaming.value = false;
-        chatStreamingSession.value = "";
+        // 只清该会话状态：其他会话仍在生成时徽标/按钮保持原样。
+        setAgentStatus(sid, ev?.data?.cancelled ? "idle" : "done");
         if (ev?.data?.cancelled) return; // 取消：不落 assistant 消息，无需刷新、不发提醒
-        if (sid === chatSessionId.value) chatFailedSession.value = ""; // 本回合成功：清掉失败态
         // 面板关着时回复就绪：入口徽标 + 常驻 reply 通知（含摘要、点击直达）。
         if (!chatOpen.value) {
             chatUnread.value += 1;
@@ -182,23 +196,27 @@ export function initChat() {
         const sid = String(ev?.data?.sessionId ?? "");
         streamBuffers.delete(sid);
         reasoningBuffers.delete(sid);
+        clearToolRuns(sid);
         if (sid === chatSessionId.value) {
             chatStreamingText.value = "";
             chatReasoningText.value = "";
-            chatToolRuns.value = {};
         }
-        chatStreaming.value = false;
-        chatStreamingSession.value = "";
+        setAgentStatus(sid, "error"); // 失败态驱动该会话的重试入口
         // 面板关着时出错：徽标 + 常驻 reply 通知（含错误摘要、点击直达）。
         // 面板开着则就地 toast（用户正看着，不需要常驻通知）。
         const errText = String(ev?.data?.error ?? "未知错误");
-        if (sid === chatSessionId.value) chatFailedSession.value = sid; // 失败态：驱动重试入口
         if (!chatOpen.value) {
             chatUnread.value += 1;
             pushReplyNotice(sid, `回复出错：${summarize(errText)}`);
         } else {
             toast(`AI 回复出错：${errText}`, "error");
         }
+    });
+    // Go 侧权威运行态：会话开始生成/终态时广播；面板关闭、切会话也不会漏。
+    Events.On("ai:status", (ev: { data?: { sessionId?: string; status?: AgentStatus } }) => {
+        const sid = String(ev?.data?.sessionId ?? "");
+        if (!sid || !ev?.data?.status) return;
+        setAgentStatus(sid, ev.data.status);
     });
 }
 
@@ -258,22 +276,21 @@ export function closeChat() {
     chatOpen.value = false;
 }
 
-// selectSession 切换会话：拉消息、把流式缓冲指到该会话（live 工具卡片随
-// 会话走，切走即清）。
+// selectSession 切换会话：拉消息、把流式缓冲指到该会话（工具卡片按会话
+// 分别保留，切回来还能看到后台会话的进行中工具）。
 export async function selectSession(id: string) {
     if (id === chatSessionId.value) return;
     chatSessionId.value = id;
     chatMessages.value = [];
     chatStreamingText.value = streamBuffers.get(id) ?? "";
     chatReasoningText.value = reasoningBuffers.get(id) ?? "";
-    chatToolRuns.value = {};
     await reloadMessages(id);
 }
 
 // newSession 新建并切入（当前会话为空且无流式时复用，避免堆积空会话）。
 export async function newSession() {
     const current = chatMessages.value;
-    if (!chatStreaming.value && chatSessionId.value && current.length === 0) {
+    if (!isStreamingHere() && !isSendingHere() && chatSessionId.value && current.length === 0) {
         return; // 已在空会话里，不再新建
     }
     try {
@@ -379,14 +396,18 @@ export async function classifyDraftPaste(e: ClipboardEvent): Promise<boolean> {
 export async function send(text: string): Promise<boolean> {
     const content = text.trim();
     const drafts = chatDraftAttachments.value;
-    if ((!content && drafts.length === 0) || chatSending.value) return false;
+    if (!content && drafts.length === 0) return false;
     if (!chatSessionId.value) {
         await newSession();
         if (!chatSessionId.value) return false;
     }
-    chatSending.value = true;
+    const sessionID = chatSessionId.value;
+    if (pendingSends.has(sessionID) || agentStatus(sessionID) === "working") {
+        toast("该会话已有 AI 回复正在生成", "error");
+        return false;
+    }
+    pendingSends.add(sessionID);
     try {
-        const sessionID = chatSessionId.value;
         const uploaded: StoreChatAttachment[] = [];
         for (const d of drafts) {
             if (d.path) {
@@ -400,16 +421,17 @@ export async function send(text: string): Promise<boolean> {
                 uploaded.push(att);
             }
         }
-        const msg = await api.AISend(sessionID, content, uploaded);
-        chatMessages.value = [...chatMessages.value, msg as unknown as ChatMessage];
+        const firstMessage = chatMessages.value.length === 0;
+        await api.AISend(sessionID, content, uploaded);
+        // 生成可能在 AISend 返回前就完成（ai:done 已到）。此时不再追加本地
+        // 消息/改写状态，直接重拉持久化真相，避免重复用户消息或把终态
+        // 覆盖回 working。working 状态由 Go 的 ai:status 权威事件驱动。
+        void reloadMessages(sessionID);
         clearDraftAttachments();
-        chatStreaming.value = true;
-        chatStreamingSession.value = chatSessionId.value;
-        chatStreamingText.value = "";
-        chatFailedSession.value = ""; // 新一轮开始：清掉上一轮的失败态
-        // 首条消息自动命名（「新会话」且只有这一条时）：文本优先，空文本用首个附件名
-        const session = chatSessions.value.find((s) => s.ID === chatSessionId.value);
-        if (session && session.Title === "新会话" && chatMessages.value.length === 1) {
+        if (sessionID === chatSessionId.value) chatStreamingText.value = "";
+        // 首条消息自动命名（「新会话」且发送前无消息时）：文本优先，空文本用首个附件名
+        const session = chatSessions.value.find((s) => s.ID === sessionID);
+        if (session && session.Title === "新会话" && firstMessage) {
             const title = deriveTitle(content || drafts[0]?.name || "");
             session.Title = title;
             void api.AIRenameSession(session.ID, title).catch(() => { /* 命名失败不打扰 */ });
@@ -419,25 +441,26 @@ export async function send(text: string): Promise<boolean> {
         toast(err instanceof Error ? err.message : String(err), "error");
         return false;
     } finally {
-        chatSending.value = false;
+        pendingSends.delete(sessionID);
     }
 }
 
-// cancel 取消当前生成。
-export function cancelChat() {
-    void api.AICancel().catch(() => { /* 引擎侧事件负责收尾 */ });
+// cancel 停止指定会话（默认当前）的生成；其他会话不受影响。
+export function cancelChat(sessionID = chatSessionId.value) {
+    if (!sessionID) return;
+    void api.AICancelSession(sessionID).catch(() => { /* 引擎侧事件负责收尾 */ });
 }
 
 // canRetry 当前会话是否有可重试的失败回合：最近一次出错发生在当前会话。
-// ai:error 不落库失败消息，故用 chatFailedSession 状态驱动，而非消息正文。
+// ai:error 不落库失败消息，重试入口由会话运行态（error）驱动，而非消息正文。
 export function canRetry(): boolean {
-    return !!chatFailedSession.value && chatFailedSession.value === chatSessionId.value;
+    return agentStatus(chatSessionId.value) === "error";
 }
 
 // retryLastUser 重发当前会话最后一条用户输入（用户拍板口径：复用 send()，
 // 会新增一条用户消息；零后端改动）。无输入、或在途/流式中不动作，返回 false。
 export async function retryLastUser(): Promise<boolean> {
-    if (chatSending.value || chatStreaming.value) return false;
+    if (isSendingHere() || isStreamingHere()) return false;
     const content = lastUserContent(chatMessages.value as unknown as { Role: string; Content: string }[]);
     if (!content.trim()) return false;
     // 复用 send：走同一条上传/落库/启动生成路径，草稿附件此时为空。
@@ -477,13 +500,15 @@ export async function deleteSession(id: string) {
         await api.AIDeleteSession(id);
         streamBuffers.delete(id);
         reasoningBuffers.delete(id);
+        setAgentStatus(id, "idle");
+        clearToolRuns(id);
+        pendingSends.delete(id);
         chatSessions.value = chatSessions.value.filter((s) => s.ID !== id);
         if (chatSessionId.value === id) {
             chatSessionId.value = "";
             chatMessages.value = [];
             chatStreamingText.value = "";
             chatReasoningText.value = "";
-            chatToolRuns.value = {};
             if (chatSessions.value.length > 0) {
                 await selectSession(chatSessions.value[0].ID);
             } else {
