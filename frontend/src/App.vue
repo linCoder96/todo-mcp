@@ -10,6 +10,7 @@ import Toasts from "./components/Toasts.vue";
 import ConfirmModal from "./components/ConfirmModal.vue";
 import CalendarView from "./components/CalendarView.vue";
 import DashboardView from "./components/DashboardView.vue";
+import NotesView from "./components/NotesView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import EditDialog from "./components/EditDialog.vue";
 import DetailDrawer from "./components/DetailDrawer.vue";
@@ -23,7 +24,7 @@ import { confirmState } from "./confirm";
 import { classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "./clipboard";
 
 // 左侧主导航（navSections 移植：任务清单 / 日历 / 仪表盘 / 设置）。
-const sections = ["任务清单", "日历", "仪表盘", "设置"] as const;
+const sections = ["任务清单", "日历", "仪表盘", "笔记", "设置"] as const;
 const activeSection = ref<(typeof sections)[number]>("任务清单");
 
 // Esc：确认框开着时归它自己管；AI 面板开着先关面板；否则取消行选择。
@@ -206,7 +207,8 @@ const footerStats = computed(() => {
         </div>
         <CalendarView v-else-if="activeSection === '日历'" class="main-panel" />
         <DashboardView v-else-if="activeSection === '仪表盘'" class="main-panel" />
-        <SettingsView v-else class="main-panel" />
+        <NotesView v-else-if="activeSection === '笔记'" class="main-panel" />
+        <SettingsView v-else-if="activeSection === '设置'" class="main-panel" />
         <DetailDrawer />
         <ChatPanel />
         <EditDialog />

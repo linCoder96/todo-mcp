@@ -225,53 +225,6 @@ export function AppVersion(): $CancellablePromise<string> {
 }
 
 /**
- * BackupConfig 读取备份设置（无配置返回默认：开启、保留 7 份）。
- */
-export function BackupConfig(): $CancellablePromise<store$0.BackupConfig | null> {
-    return $Call.ByID(2112546454).then(($result: any) => {
-        return $$createType40($result);
-    });
-}
-
-/**
- * BackupNow 立即做一次备份，返回备份文件名。
- */
-export function BackupNow(): $CancellablePromise<string> {
-    return $Call.ByID(3635172960);
-}
-
-/**
- * DeleteBackup 删除指定备份（只认白名单名，穿越拒绝）。
- */
-export function DeleteBackup(name: string): $CancellablePromise<void> {
-    return $Call.ByID(3213296187, name);
-}
-
-/**
- * ListBackups 列出备份（按时间倒序）。
- */
-export function ListBackups(): $CancellablePromise<(store$0.BackupInfo | null)[] | null> {
-    return $Call.ByID(1999233373).then(($result: any) => {
-        return $$createType43($result);
-    });
-}
-
-/**
- * OpenBackupsDir 用资源管理器打开数据目录（备份所在处），返回目录路径。
- * 恢复指引在设置页 UI 文案里（requirements.md Q4 口径：不做热恢复）。
- */
-export function OpenBackupsDir(): $CancellablePromise<string> {
-    return $Call.ByID(2006055520);
-}
-
-/**
- * SaveBackupConfig 保存备份设置（keep 越界由 store 钳制）。
- */
-export function SaveBackupConfig(cfg: store$0.BackupConfig | null): $CancellablePromise<void> {
-    return $Call.ByID(165680267, cfg);
-}
-
-/**
  * ApplyUpdate 下载更新包并自替换当前 exe（仅 Windows；其它平台返回
  * update.ErrUnsupported）。下载进度以 update:progress 事件推前端（约每
  * 64KB 一次）；成功后发 update:done 并延迟 600ms 退出进程（让前端先渲染
@@ -296,6 +249,22 @@ export function Archive(id: string): $CancellablePromise<store$0.Task | null> {
  */
 export function AttachmentPath(kind: string, taskID: string, storedName: string): $CancellablePromise<string> {
     return $Call.ByID(740093500, kind, taskID, storedName);
+}
+
+/**
+ * BackupConfig 读取备份设置（无配置返回默认：开启、保留 7 份）。
+ */
+export function BackupConfig(): $CancellablePromise<store$0.BackupConfig | null> {
+    return $Call.ByID(2112546454).then(($result: any) => {
+        return $$createType19($result);
+    });
+}
+
+/**
+ * BackupNow 立即做一次备份，返回备份文件名。
+ */
+export function BackupNow(): $CancellablePromise<string> {
+    return $Call.ByID(3635172960);
 }
 
 export function BatchArchive(ids: string[]): $CancellablePromise<void> {
@@ -328,7 +297,7 @@ export function BatchUnarchive(ids: string[]): $CancellablePromise<void> {
  */
 export function CalendarRange(fromMs: number, toMs: number): $CancellablePromise<(store$0.Task | null)[]> {
     return $Call.ByID(725558069, fromMs, toMs).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType20($result);
     });
 }
 
@@ -338,7 +307,7 @@ export function CalendarRange(fromMs: number, toMs: number): $CancellablePromise
  */
 export function ChangeStorage(dir: string, useExisting: boolean): $CancellablePromise<store$0.StorageInfo | null> {
     return $Call.ByID(290640111, dir, useExisting).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType22($result);
     });
 }
 
@@ -348,7 +317,7 @@ export function ChangeStorage(dir: string, useExisting: boolean): $CancellablePr
  */
 export function CheckUpdate(): $CancellablePromise<update$0.Status | null> {
     return $Call.ByID(3426789495).then(($result: any) => {
-        return $$createType22($result);
+        return $$createType24($result);
     });
 }
 
@@ -357,7 +326,7 @@ export function CheckUpdate(): $CancellablePromise<update$0.Status | null> {
  */
 export function Comments(taskID: string): $CancellablePromise<(store$0.TaskComment | null)[]> {
     return $Call.ByID(872022144, taskID).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType27($result);
     });
 }
 
@@ -366,7 +335,7 @@ export function Comments(taskID: string): $CancellablePromise<(store$0.TaskComme
  */
 export function CreateField($in: store$0.FieldInput): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(4079904878, $in).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType29($result);
     });
 }
 
@@ -377,6 +346,13 @@ export function CreateTask($in: store$0.TaskInput): $CancellablePromise<store$0.
     return $Call.ByID(1761610839, $in).then(($result: any) => {
         return $$createType17($result);
     });
+}
+
+/**
+ * DeleteBackup 删除指定备份（只认白名单名，穿越拒绝）。
+ */
+export function DeleteBackup(name: string): $CancellablePromise<void> {
+    return $Call.ByID(3213296187, name);
 }
 
 /**
@@ -393,7 +369,7 @@ export function GetTask(id: string): $CancellablePromise<store$0.Task | null> {
  */
 export function InspectStorageDir(dir: string): $CancellablePromise<store$0.StorageDirState | null> {
     return $Call.ByID(3776391046, dir).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType31($result);
     });
 }
 
@@ -403,7 +379,16 @@ export function InspectStorageDir(dir: string): $CancellablePromise<store$0.Stor
  */
 export function ListAllTasks(): $CancellablePromise<(store$0.Task | null)[]> {
     return $Call.ByID(591444521).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType20($result);
+    });
+}
+
+/**
+ * ListBackups 列出备份（按时间倒序）。
+ */
+export function ListBackups(): $CancellablePromise<store$0.BackupInfo[]> {
+    return $Call.ByID(1999233373).then(($result: any) => {
+        return $$createType33($result);
     });
 }
 
@@ -412,7 +397,7 @@ export function ListAllTasks(): $CancellablePromise<(store$0.Task | null)[]> {
  */
 export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
     return $Call.ByID(1977936567).then(($result: any) => {
-        return $$createType30($result);
+        return $$createType34($result);
     });
 }
 
@@ -421,7 +406,7 @@ export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
  */
 export function LoadPrefs(): $CancellablePromise<store$0.ViewPrefs | null> {
     return $Call.ByID(2287485520).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType36($result);
     });
 }
 
@@ -439,7 +424,7 @@ export function Log(line: string): $CancellablePromise<void> {
  */
 export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(2964619052).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType38($result);
     });
 }
 
@@ -450,8 +435,132 @@ export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> 
  */
 export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(1698338566).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType38($result);
     });
+}
+
+/**
+ * NoteConfigInfo 返回当前笔记目录与笔记数量（设置页展示）。
+ */
+export function NoteConfigInfo(): $CancellablePromise<$models.NoteConfigInfo | null> {
+    return $Call.ByID(1360364840).then(($result: any) => {
+        return $$createType40($result);
+    });
+}
+
+/**
+ * NoteCreate 新建笔记；已存在同名笔记报错。
+ */
+export function NoteCreate(folder: string, name: string, content: string): $CancellablePromise<store$0.NoteEntry | null> {
+    return $Call.ByID(2746482926, folder, name, content).then(($result: any) => {
+        return $$createType42($result);
+    });
+}
+
+/**
+ * NoteDelete 删除笔记（移入 .trash/，不物理删除）。
+ */
+export function NoteDelete(folder: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(669337669, folder, name);
+}
+
+/**
+ * NoteFilePath 把 /notefile/ 路由的相对路径解析为磁盘绝对路径。
+ */
+export function NoteFilePath(rel: string): $CancellablePromise<string> {
+    return $Call.ByID(2025058875, rel);
+}
+
+/**
+ * NoteFolderCreate 新建文件夹。
+ */
+export function NoteFolderCreate(folder: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(3660755958, folder, name);
+}
+
+/**
+ * NoteFolderDelete 删除文件夹（整目录移入 .trash/）。
+ */
+export function NoteFolderDelete(folder: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(3899092477, folder, name);
+}
+
+/**
+ * NoteFolderRename 重命名文件夹。
+ */
+export function NoteFolderRename(folder: string, name: string, newName: string): $CancellablePromise<void> {
+    return $Call.ByID(2876698412, folder, name, newName);
+}
+
+/**
+ * NoteRead 读取一篇笔记正文。
+ */
+export function NoteRead(folder: string, name: string): $CancellablePromise<string> {
+    return $Call.ByID(3666621314, folder, name);
+}
+
+/**
+ * NoteRename 重命名/移动笔记。newName 空 = 不改名；newFolder 空 = 不移动，
+ * "/" 表示移到根目录。
+ */
+export function NoteRename(folder: string, name: string, newName: string, newFolder: string): $CancellablePromise<void> {
+    return $Call.ByID(3506649412, folder, name, newName, newFolder);
+}
+
+/**
+ * NoteSave 保存一篇笔记（自动保存高频路径：不广播 tasks:changed，避免
+ * 每个键入周期触发各窗口全量刷新）。
+ */
+export function NoteSave(folder: string, name: string, content: string): $CancellablePromise<void> {
+    return $Call.ByID(3654390343, folder, name, content);
+}
+
+/**
+ * NoteSearch 全文检索笔记（名称或正文，大小写不敏感）。
+ */
+export function NoteSearch(query: string): $CancellablePromise<store$0.NoteEntry[]> {
+    return $Call.ByID(1462186226, query).then(($result: any) => {
+        return $$createType43($result);
+    });
+}
+
+/**
+ * NoteSetDir 切换笔记目录（空串重置为默认目录；非空须绝对路径）。
+ */
+export function NoteSetDir(dir: string): $CancellablePromise<void> {
+    return $Call.ByID(2104179073, dir);
+}
+
+/**
+ * NoteTree 返回笔记目录树（文件夹 + 笔记元数据）。
+ */
+export function NoteTree(): $CancellablePromise<store$0.NoteTree | null> {
+    return $Call.ByID(203541718).then(($result: any) => {
+        return $$createType45($result);
+    });
+}
+
+/**
+ * NoteUploadAsset 把剪贴板粘贴 / 拖放的图片字节存入笔记目录 assets/，
+ * 返回相对笔记根目录的路径（"assets/<文件名>"）。属自动保存链路，不广播。
+ */
+export function NoteUploadAsset(name: string, data: string): $CancellablePromise<string> {
+    return $Call.ByID(3308646217, name, data);
+}
+
+/**
+ * OpenBackupsDir 用资源管理器打开备份目录（数据目录下 backups/），返回路径。
+ * 恢复指引在设置页 UI 文案里（requirements.md Q4 口径：不做热恢复）。
+ */
+export function OpenBackupsDir(): $CancellablePromise<string> {
+    return $Call.ByID(2006055520);
+}
+
+/**
+ * OpenNotesDir 用资源管理器打开当前笔记目录。
+ */
+export function OpenNotesDir(): $CancellablePromise<string> {
+    return $Call.ByID(2870477162);
 }
 
 /**
@@ -467,7 +576,7 @@ export function OpenStorageDir(): $CancellablePromise<string> {
  */
 export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.ListResult | null> {
     return $Call.ByID(792409300, q).then(($result: any) => {
-        return $$createType36($result);
+        return $$createType47($result);
     });
 }
 
@@ -492,7 +601,7 @@ export function Remove(id: string): $CancellablePromise<void> {
  */
 export function RemoveField(id: string): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(1939078382, id).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType29($result);
     });
 }
 
@@ -519,6 +628,13 @@ export function RestartApp(): $CancellablePromise<void> {
 }
 
 /**
+ * SaveBackupConfig 保存备份设置（keep 越界由 store 钳制）。
+ */
+export function SaveBackupConfig(cfg: store$0.BackupConfig | null): $CancellablePromise<void> {
+    return $Call.ByID(165680267, cfg);
+}
+
+/**
  * SavePrefs 全量覆盖写入视图偏好（UPSERT）。列显隐是前端本地态
  * （localStorage），不进 prefs——与旧 GUI 一致（列显隐不持久化）。
  * 不广播 tasks:changed：前端保存后自行按新偏好重查。
@@ -541,7 +657,7 @@ export function StartTask(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
     return $Call.ByID(2148665317).then(($result: any) => {
-        return $$createType38($result);
+        return $$createType49($result);
     });
 }
 
@@ -550,7 +666,7 @@ export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
  */
 export function StorageInfo(): $CancellablePromise<store$0.StorageInfo | null> {
     return $Call.ByID(4076453807).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType22($result);
     });
 }
 
@@ -574,7 +690,7 @@ export function Unarchive(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function UpdateField(id: string, patch: store$0.FieldPatch): $CancellablePromise<$models.FieldDTO | null> {
     return $Call.ByID(2541969817, id, patch).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType29($result);
     });
 }
 
@@ -606,29 +722,35 @@ const $$createType14 = store$0.TaskImage.createFrom;
 const $$createType15 = $Create.Nullable($$createType14);
 const $$createType16 = store$0.Task.createFrom;
 const $$createType17 = $Create.Nullable($$createType16);
-const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = store$0.StorageInfo.createFrom;
-const $$createType20 = $Create.Nullable($$createType19);
-const $$createType21 = update$0.Status.createFrom;
+const $$createType18 = store$0.BackupConfig.createFrom;
+const $$createType19 = $Create.Nullable($$createType18);
+const $$createType20 = $Create.Array($$createType17);
+const $$createType21 = store$0.StorageInfo.createFrom;
 const $$createType22 = $Create.Nullable($$createType21);
-const $$createType23 = store$0.TaskComment.createFrom;
+const $$createType23 = update$0.Status.createFrom;
 const $$createType24 = $Create.Nullable($$createType23);
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = $models.FieldDTO.createFrom;
-const $$createType27 = $Create.Nullable($$createType26);
-const $$createType28 = store$0.StorageDirState.createFrom;
+const $$createType25 = store$0.TaskComment.createFrom;
+const $$createType26 = $Create.Nullable($$createType25);
+const $$createType27 = $Create.Array($$createType26);
+const $$createType28 = $models.FieldDTO.createFrom;
 const $$createType29 = $Create.Nullable($$createType28);
-const $$createType30 = $Create.Array($$createType27);
-const $$createType31 = store$0.ViewPrefs.createFrom;
-const $$createType32 = $Create.Nullable($$createType31);
-const $$createType33 = $models.MobileInfoDTO.createFrom;
-const $$createType34 = $Create.Nullable($$createType33);
-const $$createType35 = store$0.ListResult.createFrom;
+const $$createType30 = store$0.StorageDirState.createFrom;
+const $$createType31 = $Create.Nullable($$createType30);
+const $$createType32 = store$0.BackupInfo.createFrom;
+const $$createType33 = $Create.Array($$createType32);
+const $$createType34 = $Create.Array($$createType29);
+const $$createType35 = store$0.ViewPrefs.createFrom;
 const $$createType36 = $Create.Nullable($$createType35);
-const $$createType37 = store$0.TaskStats.createFrom;
+const $$createType37 = $models.MobileInfoDTO.createFrom;
 const $$createType38 = $Create.Nullable($$createType37);
-const $$createType39 = store$0.BackupConfig.createFrom;
+const $$createType39 = $models.NoteConfigInfo.createFrom;
 const $$createType40 = $Create.Nullable($$createType39);
-const $$createType41 = store$0.BackupInfo.createFrom;
+const $$createType41 = store$0.NoteEntry.createFrom;
 const $$createType42 = $Create.Nullable($$createType41);
-const $$createType43 = $Create.Array($$createType42);
+const $$createType43 = $Create.Array($$createType41);
+const $$createType44 = store$0.NoteTree.createFrom;
+const $$createType45 = $Create.Nullable($$createType44);
+const $$createType46 = store$0.ListResult.createFrom;
+const $$createType47 = $Create.Nullable($$createType46);
+const $$createType48 = store$0.TaskStats.createFrom;
+const $$createType49 = $Create.Nullable($$createType48);

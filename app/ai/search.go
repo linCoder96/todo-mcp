@@ -2,7 +2,7 @@
 // 接口 + 两个实现——bing（抓取 Bing 中文搜索结果页解析，免 key 低配）与
 // tavily（Tavily 搜索 API，稳定、需 key）。引擎按 ai_config.search_provider
 // 装配：未配置不暴露工具；配置了就叠加进 GUI 对话的工具清单（不进 MCP 的
-// 24 工具口径，stdio server 不感知）。
+// 30 工具口径，stdio server 不感知）。
 //
 // 纪律同本包：标准库 net/http + 正则解析，零新依赖；不 import wails、无
 // 包级 init 副作用。Bing 抓取的脆弱点明确已知：改版或反爬会导致解析不出

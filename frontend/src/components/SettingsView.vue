@@ -2,13 +2,14 @@
 // 设置页：主题（跟随系统/浅色/深色，写 ViewPrefs.ThemeMode 持久化）+
 // 数据存放位置（数据库/图片/文件/技能，写 location.json 指针）+
 // AI 模型接入（协议/base_url/key/model/人设，写 ai_config 单行表）+
-// 移动端扫码 + MCP 接入介绍（24 工具、--mcp stdio 双模式、AI 协作回路）。
+// 移动端扫码 + MCP 接入介绍（30 工具、--mcp stdio 双模式、AI 协作回路）。
 // 主题以 data-theme 覆盖 CSS 变量；"system" 移除覆盖、由 prefers-color-scheme 决定。
 // 2026-12-11-theme-quick-toggle：主题状态与顶栏快捷按钮共用 theme.ts 的
 // mode 真源（双向同步零额外代码），本页不再维护本地副本。
 import { computed, onMounted, ref } from "vue";
 import { Browser, Dialogs } from "@wailsio/runtime";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
+import type { BackupInfo } from "../wailsjs/todo-mcp/app/store";
 import type { Status as UpdateStatus } from "../wailsjs/todo-mcp/app/update/models";
 import { toast, savePrefsSoon } from "../state";
 import { applyMode, mode, type ThemeMode } from "../theme";
@@ -104,6 +105,59 @@ async function openStorageDir() {
     }
 }
 
+// ---------- Markdown 笔记目录（note_config，真实 .md 文件目录） ----------
+const noteConfig = ref<{ dir: string; noteCount: number } | null>(null);
+const noteBusy = ref(false);
+
+async function loadNoteConfig() {
+    try {
+        noteConfig.value = await api.NoteConfigInfo();
+    } catch {
+        noteConfig.value = null;
+    }
+}
+
+async function openNotesDir() {
+    try {
+        await api.OpenNotesDir();
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
+async function changeNotesDir() {
+    if (noteBusy.value) return;
+    let picked: string | string[];
+    try {
+        picked = await Dialogs.OpenFile({
+            Title: "选择笔记存放目录",
+            CanChooseDirectories: true,
+            CanChooseFiles: false,
+            CanCreateDirectories: true,
+            Directory: noteConfig.value?.dir ?? "",
+        });
+    } catch {
+        return; // 用户取消
+    }
+    const dir = (Array.isArray(picked) ? picked[0] : picked) ?? "";
+    if (!dir) return;
+    const ok = await confirmAction(
+        `把笔记目录切换为：\n\n${dir}\n\n该目录内的 .md 笔记将直接使用（不会移动当前笔记）。是否继续？`,
+        "切换",
+    );
+    if (!ok) return;
+    noteBusy.value = true;
+    try {
+        await api.NoteSetDir(dir);
+        toast("笔记目录已切换", "ok");
+        await loadNoteConfig();
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        noteBusy.value = false;
+    }
+}
+
 async function changeStorage() {
     if (storageBusy.value) return;
     let picked: string | string[];
@@ -158,13 +212,11 @@ async function changeStorage() {
     }
 }
 
-// ---------- 本地备份（2026-12-17，backup_config v19 + 数据目录 todo-*.db）----------
-
-type BackupInfoT = { Name: string; Size: number; At: number };
+// ---------- 本地备份（2026-12-17，backup_config v20 + 数据目录 todo-*.db）----------
 
 const backupEnabled = ref(true);
 const backupKeep = ref(7);
-const backupList = ref<BackupInfoT[]>([]);
+const backupList = ref<BackupInfo[]>([]);
 const backupBusy = ref(false); // 立即备份进行中
 const backupSaved = ref(false); // 「已保存」闪现标记
 
@@ -175,7 +227,7 @@ async function loadBackup() {
             backupEnabled.value = cfg.Enabled;
             backupKeep.value = cfg.Keep;
         }
-        backupList.value = ((await api.ListBackups()) ?? []).filter(Boolean) as BackupInfoT[];
+        backupList.value = ((await api.ListBackups()) ?? []).filter(Boolean);
     } catch {
         // 备份功能不可用：UI 保持默认值，操作时会报具体错误
     }
@@ -207,7 +259,7 @@ async function backupNow() {
     try {
         await api.BackupNow();
         toast("备份完成", "ok");
-        backupList.value = ((await api.ListBackups()) ?? []).filter(Boolean) as BackupInfoT[];
+        backupList.value = ((await api.ListBackups()) ?? []).filter(Boolean);
     } catch (err) {
         toast(err instanceof Error ? err.message : String(err), "error");
     } finally {
@@ -220,7 +272,7 @@ async function deleteBackup(name: string) {
     if (!ok) return;
     try {
         await api.DeleteBackup(name);
-        backupList.value = backupList.value.filter((b) => b.Name !== name);
+        backupList.value = backupList.value.filter((b) => b.name !== name);
     } catch (err) {
         toast(err instanceof Error ? err.message : String(err), "error");
     }
@@ -232,6 +284,8 @@ onMounted(async () => {
     await loadStorage();
     // 备份设置与备份列表（2026-12-17）
     await loadBackup();
+    // 笔记目录与数量
+    await loadNoteConfig();
     // 移动端连接信息（扫码卡片）：失败时静默，按未启用兜底。
     try {
         const info = await api.MobileInfo();
@@ -705,15 +759,30 @@ function openReleasePage() {
                 </div>
 
                 <div v-if="backupList.length" class="backup-list">
-                    <div v-for="b in backupList" :key="b.Name" class="backup-item">
-                        <code class="backup-name">{{ b.Name }}</code>
-                        <span class="backup-meta">{{ backupTime(b.At) }} · {{ formatBytes(b.Size) }}</span>
-                        <button class="small ghost backup-del" @click="deleteBackup(b.Name)">删除</button>
+                    <div v-for="b in backupList" :key="b.name" class="backup-item">
+                        <code class="backup-name">{{ b.name }}</code>
+                        <span class="backup-meta">{{ backupTime(b.at) }} · {{ formatBytes(b.size) }}</span>
+                        <button class="small ghost backup-del" @click="deleteBackup(b.name)">删除</button>
                     </div>
                 </div>
                 <p class="section-hint storage-note">
                     恢复方法：关闭本应用，把 <code>backups/</code> 里的备份文件重命名为 <code>todo.db</code> 替换数据目录里的同名文件（或把备份复制到一个空目录后用「更改位置 → 直接使用」切换过去），再启动应用。
                 </p>
+                <h4 class="section-subtitle">Markdown 笔记目录</h4>
+                <p class="section-hint">
+                    笔记以真实 <code>.md</code> 文件保存在独立目录（默认在数据目录下的 <code>notes/</code>），可指向任意本地目录（如已有笔记文件夹）；GUI 与 MCP 共用。
+                </p>
+                <div class="storage-row">
+                    <span class="storage-label">笔记目录</span>
+                    <code class="storage-path">{{ noteConfig?.dir ?? "读取中…" }}</code>
+                    <span class="storage-badge">{{ noteConfig ? noteConfig.noteCount + " 篇笔记" : "" }}</span>
+                </div>
+                <div class="update-actions">
+                    <button class="small ghost" @click="openNotesDir">打开</button>
+                    <button class="small primary" :disabled="noteBusy" @click="changeNotesDir">
+                        {{ noteBusy ? "处理中…" : "修改" }}
+                    </button>
+                </div>
             </section>
 
             <section
@@ -896,7 +965,7 @@ function openReleasePage() {
                     <span class="intro-key">{{ row.k }}</span>
                     <span class="intro-value">{{ row.v }}</span>
                 </div>
-                <p class="section-hint">24 个工具涵盖任务（含 start_task 开始 / reopen_task 重开）、字段、附件、归档与协作动态；详情见 docs/mcp.md。</p>
+                <p class="section-hint">30 个工具涵盖任务（含 start_task 开始 / reopen_task 重开）、字段、附件、归档、协作动态与 Markdown 笔记；详情见 docs/mcp.md。</p>
 
                 <div class="install">
                     <h4 class="install-title">本地接入 AI 客户端</h4>
@@ -1141,6 +1210,7 @@ function openReleasePage() {
 .storage-badge.custom { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
 .storage-meta { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--faint); margin-bottom: 10px; word-break: break-all; }
 .storage-note code { font-size: 11.5px; }
+.section-subtitle { margin: 18px 0 4px; font-size: 13px; font-weight: 600; color: var(--text); }
 
 /* 本地备份（2026-12-17）：开关 + 保留份数 + 备份列表 */
 .backup-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }

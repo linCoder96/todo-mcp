@@ -251,6 +251,21 @@ func (r *TaskRepo) ReadChatAttachmentText(sessionID string, att ChatAttachment) 
 	if len(data) > MaxChatTextInlineBytes {
 		data = data[:MaxChatTextInlineBytes]
 	}
+	text, ok := decodeTextBytes(data)
+	if !ok {
+		return "", nil
+	}
+	return text, nil
+}
+
+// decodeTextBytes 把文件字节解码为文本：合法 UTF-8 原样返回（剥 BOM）；
+// 否则按 GBK 解码（中文 Windows 的默认编码）；可打印率过低（looksTextual）
+// 视为二进制。返回 ok=false 表示无法按文本解码。聊天附件与笔记共用。
+func decodeTextBytes(data []byte) (string, bool) {
+	// 空内容是合法文本（新建的空笔记 / 空附件），不能落入 looksTextual 的二分闸门。
+	if len(data) == 0 {
+		return "", true
+	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var text string
 	switch {
@@ -259,14 +274,14 @@ func (r *TaskRepo) ReadChatAttachmentText(sessionID string, att ChatAttachment) 
 	default:
 		decoded, err := simplifiedchinese.GBK.NewDecoder().Bytes(data)
 		if err != nil || !utf8.Valid(decoded) {
-			return "", nil
+			return "", false
 		}
 		text = string(decoded)
 	}
 	if !looksTextual(text) {
-		return "", nil
+		return "", false
 	}
-	return text, nil
+	return text, true
 }
 
 // looksTextual 粗判解码结果是否像文本：NUL 与控制符（\n\r\t 除外）占比超过

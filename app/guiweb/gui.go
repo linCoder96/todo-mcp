@@ -49,10 +49,22 @@ type attachmentRouter struct {
 }
 
 func (h *attachmentRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !strings.HasPrefix(r.URL.Path, "/attachment/") {
+	path := r.URL.Path
+	switch {
+	case strings.HasPrefix(path, "/attachment/"):
+		h.serveAttachment(w, r)
+	case strings.HasPrefix(path, "/notefile/"):
+		h.serveNoteFile(w, r)
+	case strings.HasPrefix(path, "/chat-attachment/"):
+		h.serveChatAttachment(w, r)
+	default:
 		h.next.ServeHTTP(w, r)
-		return
 	}
+}
+
+// serveAttachment 处理 /attachment/<kind>/<taskID>/<storedName>：从磁盘
+// 流式回附件（图片缩略图 / 文件下载），避免二进制走 bindings 的 base64 往返。
+func (h *attachmentRouter) serveAttachment(w http.ResponseWriter, r *http.Request) {
 	// path 形如 /attachment/<kind>/<taskID>/<storedName>，storedName 由本应用
 	// 写入（uuid+ext），分段解析并拒绝越界（.. / 空段）。
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -80,6 +92,60 @@ func (h *attachmentRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", "attachment")
 	}
 	http.ServeFile(w, r, path) // 自带 ETag/Range/续传
+}
+
+// serveNoteFile 处理 /notefile/<相对路径>：笔记内嵌资源（assets/ 图片等）
+// 与图片预览，路径逐段校验且必须落在当前笔记目录内。
+func (h *attachmentRouter) serveNoteFile(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimPrefix(r.URL.Path, "/notefile/")
+	path, err := h.svc.NoteFilePath(rel)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	ctype := mime.TypeByExtension(filepath.Ext(path))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ctype)
+	http.ServeFile(w, r, path)
+}
+
+// serveChatAttachment 处理 /chat-attachment/<sessionID>/<storedName>：聊天
+// 附件回放（图片/文本），存储名由应用生成，拒绝越界。
+func (h *attachmentRouter) serveChatAttachment(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/chat-attachment/"), "/"), "/")
+	if len(parts) != 2 {
+		http.NotFound(w, r)
+		return
+	}
+	sessionID, storedName := parts[0], parts[1]
+	if sessionID == "" || storedName == "" ||
+		sessionID != filepath.Base(sessionID) || strings.Contains(sessionID, "..") ||
+		storedName != filepath.Base(storedName) || strings.Contains(storedName, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	path, err := h.svc.repo.ChatAttachmentPath(sessionID, storedName)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	ctype := mime.TypeByExtension(filepath.Ext(storedName))
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ctype)
+	http.ServeFile(w, r, path)
 }
 
 // Run 启动 GUI（web 版）。version 由 main 包 -X main.version 注入（本地构建设为空），

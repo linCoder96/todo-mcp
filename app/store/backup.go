@@ -1,4 +1,4 @@
-// 本地备份（2026-12-17，backup_config 单行表，v19 迁移）：把主库一致性快照
+// 本地备份（2026-12-17，backup_config 单行表，v20 迁移）：把主库一致性快照
 // 到数据目录（VACUUM INTO），按份数滚动清理。纯 GUI 侧能力，MCP 模式不感知。
 //
 // 设计口径（.docs/2026-12-17-backup/requirements.md）：

@@ -10,5 +10,6 @@ export {
     AISkillInfo,
     AISkillsResult,
     FieldDTO,
-    MobileInfoDTO
+    MobileInfoDTO,
+    NoteConfigInfo
 } from "./models.js";

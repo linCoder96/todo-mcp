@@ -148,7 +148,7 @@ ZCode 配置的几个硬规则:
 
 ### 3.1 看工具列表
 
-任一客户端里让 AI 调用 `list_tasks`,或直接看客户端的 MCP 工具面板,应看到 **24 个工具**(见第 4 节清单)。
+任一客户端里让 AI 调用 `list_tasks`,或直接看客户端的 MCP 工具面板,应看到 **30 个工具**(见第 4 节清单)。
 
 ### 3.2 MCP Inspector 预检(不依赖任何客户端)
 
@@ -156,7 +156,7 @@ ZCode 配置的几个硬规则:
 npx @modelcontextprotocol/inspector
 ```
 
-浏览器打开 Inspector 后:Transport 选 **STDIO**,Command 填 exe 完整路径,Arguments 填 `--mcp`,点 Connect。`tools/list` 应返回 24 个工具;随便 `tools/call` 一条 `create_task` 即可验证写入(注意:默认连的是真实库,测完删掉测试任务)。
+浏览器打开 Inspector 后:Transport 选 **STDIO**,Command 填 exe 完整路径,Arguments 填 `--mcp`,点 Connect。`tools/list` 应返回 30 个工具;随便 `tools/call` 一条 `create_task` 即可验证写入(注意:默认连的是真实库,测完删掉测试任务)。
 
 ### 3.3 命令行冒烟测试(零依赖)
 
@@ -183,7 +183,7 @@ npx @modelcontextprotocol/inspector
 
 ---
 
-## 4. 工具清单(24 个)
+## 4. 工具清单(30 个)
 
 ### 任务(9 个)
 
@@ -246,18 +246,31 @@ npx @modelcontextprotocol/inspector
 
 批量工具省去 AI 逐条调用的往返。批量**语义在 MCP 层编排**(循环调用既有 store 方法),不新增 store 行为;单条失败降级为该条 `error`、不打断整批。批量建任务时,物理顺序与 `tasks` 数组顺序一致。
 
+### 笔记(6 个,2026-12-17)
+
+| 工具 | 用途 |
+|---|---|
+| `create_note` | 新建笔记:`name`(不含 `.md`,自动补后缀)必填;`folder`(相对路径,空=根目录)、`content`(Markdown 正文)可选。已存在同名报错 |
+| `list_notes` | 返回笔记目录树:`folders`(含空文件夹,`/` 分隔相对路径) + `notes`(每条含 `folder`/`name`/`size`/`modTime`);跳过 `.` 开头目录与根下 `assets/` |
+| `get_note` | 读取一篇笔记:`name`(必填)、`folder` 可选;返回 `folder`/`name`/`content`(UTF-8 或 GBK 解码) |
+| `update_note` | 部分更新:`name` 必填;`content` 缺席不改、给值整篇覆盖;`new_name` 改名;`new_folder` 移动目录(`""`=移回根目录) |
+| `remove_note` | 删除笔记(移入笔记目录下 `.trash/`,不物理删除);出参 `folder`/`name` |
+| `search_notes` | 全文检索:`query` 必填,不区分大小写匹配笔记名与正文,返回 `{"notes":[NoteEntry]}` |
+
+笔记是真实 `.md` 文件,默认存 `<数据目录>/notes/`,可在 GUI 设置页「存储」分区改到任意本地目录(如 `D:\md`;与 DBX 的 AI.MD 插件可共用同一目录,不触碰其 `.mdnotes/` 索引)。笔记不与任务关联,移动端页面不提供笔记。
+
 ### 工具注解(v0.9.0)
 
 工具定义附带 MCP 标准注解(annotations),供支持的客户端做调用前确认与展示:
 
-- **只读提示**(`readOnlyHint=true`):`list_tasks` / `list_comments` / `list_fields` / `get_stats`
+- **只读提示**(`readOnlyHint=true`):`list_tasks` / `list_comments` / `list_fields` / `get_stats` / `list_notes` / `get_note` / `search_notes`
 - **破坏性提示**(`destructiveHint=true`):`remove_task` / `remove_field` / `remove_image` / `remove_file`——物理删除不可恢复,`remove_task` 还会级联删子任务;客户端应在执行前向用户确认
 
-其余工具(创建/更新/开始/完成/附件/批量)不带注解,保持中性。注解只是提示,不改变任何工具的参数与行为;不支持注解的客户端完全无感。
+其余工具(创建/更新/开始/完成/附件/批量/笔记写入)不带注解,保持中性——`remove_note` 移入 `.trash/` 可恢复,不算破坏性。注解只是提示,不改变任何工具的参数与行为;不支持注解的客户端完全无感。
 
 ### 协作 prompt 与只读资源(v0.9.0)
 
-除 24 个工具外,server 另注册 **1 个 prompt** 与 **1 个只读资源**(不计入工具数):
+除 30 个工具外,server 另注册 **1 个 prompt** 与 **1 个只读资源**(不计入工具数):
 
 - **prompt `collaboration-loop`**(协作回路指引):`prompts/get` 取回一条用户角色消息,引导 AI 概览(`get_stats`)→ 认领(`start_task`)→ 记进度(`add_comment`)→ 交回(`complete_task`),并强调删除前确认、先查再答。客户端 `prompts/list` 可见。
 - **resource `todo://overview`**(任务概览):`resources/read` 返回 JSON,与 `get_stats` 出参同口径(`total`/`active`/`completed`/`overdue`/`due_today`/`archived`/`by_priority`)。客户端零配置即可读取任务全貌。

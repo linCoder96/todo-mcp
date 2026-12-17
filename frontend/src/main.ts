@@ -3,6 +3,7 @@ import App from "./App.vue";
 import { init, toast } from "./state";
 import { detailTaskId, attachImagePaths, attachFilePaths } from "./detail";
 import { initChat, addDraftPaths } from "./chat";
+import { initNotes } from "./notes";
 import { Events } from "@wailsio/runtime";
 
 // 前端异常全量上报到 Go 侧 stderr（TaskService.Log），web 壳排障通道。
@@ -17,6 +18,7 @@ const inWails = location.hostname === "wails.localhost";
 if (inWails) {
     init().catch((err) => toast(`启动失败: ${err}`));
     initChat(); // AI 流式事件回路（ai:delta / ai:done / ai:error）
+    initNotes(); // 笔记目录刷新回路（tasks:changed 由 AI 工具调用后广播）
 
     // 原生文件拖放：Go 侧 WindowFilesDropped → DOM 落点识别 → 附加到当前目标。
     // 落点带 dropzone 标记的各自处理（详情抽屉附件区 / AI 聊天输入框），其余忽略。

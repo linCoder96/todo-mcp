@@ -56,8 +56,8 @@ func TestToolAnnotationsWire(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tools/list 失败: %v", err)
 	}
-	if len(res.Tools) != 24 {
-		t.Fatalf("应有 24 个工具，实际 %d", len(res.Tools))
+	if len(res.Tools) != 30 {
+		t.Fatalf("应有 30 个工具，实际 %d", len(res.Tools))
 	}
 	byName := map[string]*mcp.Tool{}
 	for _, tool := range res.Tools {

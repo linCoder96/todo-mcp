@@ -1,0 +1,368 @@
+// Markdown 笔记模块级单例（chat.ts 同款）：目录树、当前选中、正文编辑态、
+// 自动保存（800ms 防抖）、检索、重命名/移动/删除动作与配置目录。
+// 数据为真实 .md 文件（Go store 层管理），笔记改动不写 SQLite 任务表；
+// 仅 AI/MCP 调用工具后会经 tasks:changed 事件触发目录树刷新。
+import { ref, watch } from "vue";
+import { Events } from "@wailsio/runtime";
+import * as api from "./wailsjs/todo-mcp/app/guiweb/taskservice";
+import type { NoteEntry, NoteTree } from "./wailsjs/todo-mcp/app/store";
+import { toast } from "./state";
+import { confirmAction } from "./confirm";
+import { noteRel } from "./note-logic";
+
+export type NoteSelection =
+    | { kind: "note"; folder: string; name: string }
+    | { kind: "folder"; folder: string; name: string };
+
+export type NoteSaveState = "saved" | "saving" | "error";
+export type NoteViewMode = "split" | "source" | "preview";
+
+export const noteTree = ref<NoteTree | null>(null);
+export const selected = ref<NoteSelection | null>(null);
+export const content = ref("");
+export const dirty = ref(false);
+export const saveState = ref<NoteSaveState>("saved");
+export const savedAt = ref<number | null>(null);
+export const query = ref("");
+export const matched = ref<Set<string> | null>(null);
+export const viewMode = ref<NoteViewMode>("split");
+export const configDir = ref("");
+
+export function setQuery(text: string): void {
+    query.value = text;
+}
+
+export function setViewMode(m: NoteViewMode): void {
+    viewMode.value = m;
+}
+
+export const AUTO_SAVE_MS = 800;
+export const SEARCH_DEBOUNCE_MS = 250;
+
+let saveTimer: number | null = null;
+let searchTimer: number | null = null;
+let saving: Promise<void> | null = null;
+let searchSeq = 0;
+
+function clearSaveTimer() {
+    if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+    }
+}
+
+function selectedNote(): { folder: string; name: string } | null {
+    const s = selected.value;
+    return s && s.kind === "note" ? { folder: s.folder, name: s.name } : null;
+}
+
+function joinFolder(parent: string, child: string): string {
+    return parent ? `${parent}/${child}` : child;
+}
+
+function targetFolder(): string {
+    const s = selected.value;
+    if (!s) return "";
+    if (s.kind === "folder") return joinFolder(s.folder, s.name);
+    return s.folder;
+}
+
+function errorText(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
+}
+
+function isExistsError(err: unknown): boolean {
+    const text = errorText(err);
+    return text.includes("已存在") || text.toLowerCase().includes("exist");
+}
+
+/** refreshTree 重新读取目录树与笔记目录配置，并校验当前选中仍存在。 */
+export async function refreshTree(): Promise<void> {
+    try {
+        const [tree, cfg] = await Promise.all([api.NoteTree(), api.NoteConfigInfo()]);
+        noteTree.value = tree;
+        configDir.value = cfg?.dir ?? "";
+        const s = selected.value;
+        if (s) {
+            if (s.kind === "note") {
+                const entry = (tree?.notes ?? []).find((n) => n.folder === s.folder && n.name === s.name);
+                if (!entry) {
+                    selected.value = null;
+                    content.value = "";
+                    dirty.value = false;
+                    saveState.value = "saved";
+                } else if (!dirty.value) {
+                    // 无脏改动时重读正文：外部编辑器/AI 改了文件，刷新要看得见。
+                    // 有脏改动一律不动，避免把未保存输入覆盖掉。
+                    const text = await api.NoteRead(s.folder, s.name);
+                    if (content.value !== text) {
+                        clearSaveTimer();
+                        content.value = text;
+                        savedAt.value = null;
+                        saveState.value = "saved";
+                    }
+                }
+            } else {
+                const path = joinFolder(s.folder, s.name);
+                if (!(tree?.folders ?? []).includes(path)) {
+                    selected.value = null;
+                }
+            }
+        }
+        if (query.value.trim()) void search();
+    } catch (err) {
+        toast(`读取笔记目录失败：${errorText(err)}`, "error");
+    }
+}
+
+/** selectNote 打开一篇笔记：先冲刷当前脏内容（保存失败则中止，避免丢改动）。 */
+export async function selectNote(folder: string, name: string): Promise<void> {
+    if (dirty.value) {
+        await saveNow();
+        if (dirty.value) return;
+    }
+    try {
+        const text = await api.NoteRead(folder, name);
+        clearSaveTimer();
+        selected.value = { kind: "note", folder, name };
+        content.value = text;
+        dirty.value = false;
+        saveState.value = "saved";
+        savedAt.value = null;
+    } catch (err) {
+        toast(`读取笔记失败：${errorText(err)}`, "error");
+    }
+}
+
+/** selectFolder 选中一个文件夹（供新建/重命名/删除定位）。 */
+export function selectFolder(folder: string, name: string): void {
+    selected.value = { kind: "folder", folder, name };
+}
+
+/** setContent 编辑正文：标记脏并重置 800ms 防抖自动保存。 */
+export function setContent(text: string): void {
+    content.value = text;
+    dirty.value = true;
+    clearSaveTimer();
+    saveTimer = setTimeout(() => {
+        saveTimer = null;
+        void saveNow();
+    }, AUTO_SAVE_MS);
+}
+
+/** saveNow 立即保存当前笔记（自动保存/切换前冲刷/Ctrl+S/卸载前）。 */
+export function saveNow(): Promise<void> {
+    if (saving) return saving;
+    const target = selectedNote();
+    if (!target || !dirty.value) return Promise.resolve();
+    clearSaveTimer();
+    saving = (async () => {
+        const text = content.value;
+        saveState.value = "saving";
+        dirty.value = false;
+        try {
+            await api.NoteSave(target.folder, target.name, text);
+            const cur = selectedNote();
+            if (cur && cur.folder === target.folder && cur.name === target.name) {
+                if (content.value === text) {
+                    saveState.value = "saved";
+                    savedAt.value = Date.now();
+                } else {
+                    // 保存期间又有新输入：保持脏态并再排一次防抖保存
+                    dirty.value = true;
+                    setContent(content.value);
+                }
+            }
+        } catch (err) {
+            dirty.value = true;
+            saveState.value = "error";
+            toast(`保存笔记失败：${errorText(err)}`, "error");
+        }
+    })();
+    saving.finally(() => {
+        saving = null;
+    });
+    return saving;
+}
+
+/** createNote 在目标文件夹新建「未命名笔记」（冲突依次 -2 / -3…）。 */
+export async function createNote(): Promise<void> {
+    const target = targetFolder();
+    for (let i = 1; i <= 100; i++) {
+        const name = i === 1 ? "未命名笔记" : `未命名笔记-${i}`;
+        try {
+            await api.NoteCreate(target, name, "");
+            await refreshTree();
+            await selectNote(target, name);
+            return;
+        } catch (err) {
+            if (!isExistsError(err)) {
+                toast(`新建笔记失败：${errorText(err)}`, "error");
+                return;
+            }
+        }
+    }
+    toast("同名笔记过多，请先重命名现有笔记", "error");
+}
+
+/** createFolder 在目标文件夹下新建「新建文件夹」（冲突依次 -2 / -3…）。 */
+export async function createFolder(): Promise<void> {
+    const parent = targetFolder();
+    for (let i = 1; i <= 100; i++) {
+        const name = i === 1 ? "新建文件夹" : `新建文件夹-${i}`;
+        try {
+            await api.NoteFolderCreate(parent, name);
+            await refreshTree();
+            selected.value = { kind: "folder", folder: parent, name };
+            return;
+        } catch (err) {
+            if (!isExistsError(err)) {
+                toast(`新建文件夹失败：${errorText(err)}`, "error");
+                return;
+            }
+        }
+    }
+    toast("同名文件夹过多，请先重命名现有文件夹", "error");
+}
+
+/** renameSelected 重命名当前选中的笔记或文件夹；返回是否成功（供弹层关闭判断）。 */
+export async function renameSelected(newName: string): Promise<boolean> {
+    const s = selected.value;
+    if (!s) return false;
+    const trimmed = newName.trim();
+    if (!trimmed) {
+        toast("名称不能为空", "error");
+        return false;
+    }
+    try {
+        if (s.kind === "note") {
+            const old = { folder: s.folder, name: s.name };
+            if (trimmed === old.name) return true;
+            await api.NoteRename(old.folder, old.name, trimmed, "");
+            await refreshTree();
+            await selectNote(old.folder, trimmed);
+            return true;
+        }
+        if (trimmed === s.name) return true;
+        await api.NoteFolderRename(s.folder, s.name, trimmed);
+        selected.value = { kind: "folder", folder: s.folder, name: trimmed };
+        await refreshTree();
+        return true;
+    } catch (err) {
+        toast(`重命名失败：${errorText(err)}`, "error");
+        return false;
+    }
+}
+
+/** moveSelected 移动当前选中的笔记到目标文件夹（"" = 根目录）；返回是否成功。 */
+export async function moveSelected(newFolder: string): Promise<boolean> {
+    const s = selected.value;
+    if (!s || s.kind !== "note") return false;
+    const folder = newFolder.trim().replace(/^\/+|\/+$/g, "");
+    if (folder === s.folder) return true;
+    try {
+        if (dirty.value) {
+            await saveNow();
+            if (dirty.value) return false;
+        }
+        // store 约定：newFolder 空串 = 不移动；"/" 哨兵 = 移到根目录
+        await api.NoteRename(s.folder, s.name, "", folder === "" ? "/" : folder);
+        await refreshTree();
+        await selectNote(folder, s.name);
+        return true;
+    } catch (err) {
+        toast(`移动失败：${errorText(err)}`, "error");
+        return false;
+    }
+}
+
+/** deleteSelected 删除当前选中的笔记或文件夹（二次确认；笔记移入 .trash）。 */
+export async function deleteSelected(): Promise<void> {
+    const s = selected.value;
+    if (!s) return;
+    const label = s.kind === "note" ? `笔记「${s.name}」` : `文件夹「${s.name}」及其全部内容`;
+    const ok = await confirmAction(`确定删除${label}吗？\n\n删除后会移入笔记目录下的 .trash/，不会物理清除。`, "删除");
+    if (!ok) return;
+    try {
+        if (s.kind === "note") {
+            clearSaveTimer();
+            await api.NoteDelete(s.folder, s.name);
+            const cur = selectedNote();
+            if (cur && cur.folder === s.folder && cur.name === s.name) {
+                selected.value = null;
+                content.value = "";
+                dirty.value = false;
+                saveState.value = "saved";
+            }
+        } else {
+            const path = joinFolder(s.folder, s.name);
+            await api.NoteFolderDelete(s.folder, s.name);
+            const cur = selected.value;
+            if (cur) {
+                const curPath = cur.kind === "folder" ? joinFolder(cur.folder, cur.name) : joinFolder(cur.folder, cur.name);
+                if (cur.kind === "note" && curPath.startsWith(path + "/")) {
+                    selected.value = null;
+                    content.value = "";
+                    dirty.value = false;
+                    saveState.value = "saved";
+                } else if (cur.kind === "folder" && (curPath === path || curPath.startsWith(path + "/"))) {
+                    selected.value = null;
+                }
+            }
+        }
+        await refreshTree();
+    } catch (err) {
+        toast(`删除失败：${errorText(err)}`, "error");
+    }
+}
+
+/** search 按 query 全文检索（250ms 防抖）：空查询清空过滤；命中集合按 rel 记。 */
+export async function search(): Promise<void> {
+    if (searchTimer !== null) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+    }
+    const q = query.value.trim();
+    if (!q) {
+        matched.value = null;
+        return;
+    }
+    const seq = ++searchSeq;
+    try {
+        const notes: NoteEntry[] = await api.NoteSearch(q);
+        if (seq !== searchSeq) return;
+        matched.value = new Set(notes.map((n) => noteRel(n.folder, n.name)));
+    } catch (err) {
+        if (seq !== searchSeq) return;
+        toast(`检索失败：${errorText(err)}`, "error");
+    }
+}
+
+watch(query, () => {
+    if (searchTimer !== null) clearTimeout(searchTimer);
+    const q = query.value.trim();
+    if (!q) {
+        searchSeq++;
+        matched.value = null;
+        return;
+    }
+    searchTimer = setTimeout(() => {
+        searchTimer = null;
+        void search();
+    }, SEARCH_DEBOUNCE_MS);
+});
+
+let inited = false;
+/** initNotes 注册 tasks:changed 监听（AI/MCP 调笔记工具后刷新目录树）。 */
+export function initNotes(): void {
+    if (inited) return;
+    inited = true;
+    let refreshTimer: number | null = null;
+    Events.On("tasks:changed", () => {
+        if (refreshTimer !== null) return;
+        refreshTimer = setTimeout(() => {
+            refreshTimer = null;
+            void refreshTree();
+        }, 300);
+    });
+}
