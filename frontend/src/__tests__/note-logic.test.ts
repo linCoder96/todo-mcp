@@ -1,0 +1,104 @@
+// 笔记纯逻辑单测：目录树构建（排序/计数/空树）、检索过滤（祖先保留/计数重算/
+// 全滤）、相对标识、字数行数统计（空白/多行/空串）。
+import { describe, expect, it } from "vitest";
+import { countStats, filterNoteTree, noteRel, parseNoteTree, type NoteNode } from "../note-logic";
+
+type FolderNode = Extract<NoteNode, { type: "folder" }>;
+
+function folder(nodes: NoteNode[], path: string): FolderNode | undefined {
+    // 递归查文件夹节点，未命中 undefined
+    for (const n of nodes) {
+        if (n.type !== "folder") continue;
+        if (n.path === path) return n;
+        const found = folder(n.children, path);
+        if (found) return found;
+    }
+    return undefined;
+}
+
+describe("noteRel", () => {
+    it("根目录笔记无前缀，子目录带路径", () => {
+        expect(noteRel("", "标题")).toBe("标题.md");
+        expect(noteRel("a/b", "标题")).toBe("a/b/标题.md");
+    });
+});
+
+describe("parseNoteTree", () => {
+    it("空树返回空数组", () => {
+        expect(parseNoteTree({ folders: [], notes: [] })).toEqual([]);
+    });
+
+    it("同层文件夹在前、笔记在后并各自排序，文件夹计数含子树", () => {
+        const nodes = parseNoteTree({
+            folders: ["b", "a", "a/sub"],
+            notes: [
+                { folder: "", name: "z笔记" },
+                { folder: "", name: "a笔记" },
+                { folder: "a", name: "子笔记1" },
+                { folder: "a/sub", name: "孙笔记" },
+            ],
+        });
+        expect(nodes.map((n) => n.type)).toEqual(["folder", "folder", "note", "note"]);
+        expect(nodes.map((n) => n.name)).toEqual(["a", "b", "a笔记", "z笔记"]);
+        const a = folder(nodes, "a");
+        expect(a?.count).toBe(2);
+        expect(folder(nodes, "a/sub")?.count).toBe(1);
+        expect(folder(nodes, "b")?.count).toBe(0);
+        // 笔记 rel 正确、层级结构正确
+        const sub = folder(nodes, "a/sub");
+        expect(sub?.children).toEqual([
+            { type: "note", folder: "a/sub", name: "孙笔记", rel: "a/sub/孙笔记.md" },
+        ]);
+    });
+
+    it("仅由笔记路径隐式补齐缺失的中间文件夹", () => {
+        const nodes = parseNoteTree({
+            folders: [],
+            notes: [{ folder: "x/y", name: "深层" }],
+        });
+        expect(folder(nodes, "x")).toBeDefined();
+        expect(folder(nodes, "x/y")?.children[0]).toMatchObject({ type: "note", rel: "x/y/深层.md" });
+        expect(folder(nodes, "x")?.count).toBe(1);
+    });
+});
+
+describe("filterNoteTree", () => {
+    const nodes = parseNoteTree({
+        folders: ["工作", "工作/周报", "空目录"],
+        notes: [
+            { folder: "", name: "根笔记" },
+            { folder: "工作", name: "计划" },
+            { folder: "工作/周报", name: "第一篇" },
+            { folder: "工作/周报", name: "第二篇" },
+        ],
+    });
+
+    it("保留命中笔记及其祖先文件夹并重算 count", () => {
+        const out = filterNoteTree(nodes, new Set(["工作/周报/第一篇.md"]));
+        expect(out.map((n) => n.name)).toEqual(["工作"]);
+        const work = out[0];
+        expect(work.type).toBe("folder");
+        if (work.type !== "folder") return;
+        expect(work.count).toBe(1);
+        const weekly = folder(work.children, "工作/周报");
+        expect(weekly?.count).toBe(1);
+        expect(weekly?.children.map((n) => (n.type === "note" ? n.rel : n.path))).toEqual([
+            "工作/周报/第一篇.md",
+        ]);
+        expect(folder(out, "空目录")).toBeUndefined();
+    });
+
+    it("无命中全部过滤；根笔记命中保留在根层", () => {
+        expect(filterNoteTree(nodes, new Set())).toEqual([]);
+        const out = filterNoteTree(nodes, new Set(["根笔记.md"]));
+        expect(out).toEqual([{ type: "note", folder: "", name: "根笔记", rel: "根笔记.md" }]);
+    });
+});
+
+describe("countStats", () => {
+    it("去除空白后计字符数，按行计数", () => {
+        expect(countStats("")).toEqual({ chars: 0, lines: 0 });
+        expect(countStats("ab c\n  d")).toEqual({ chars: 4, lines: 2 });
+        expect(countStats("# 你好\n\n世界")).toEqual({ chars: 5, lines: 3 });
+    });
+});

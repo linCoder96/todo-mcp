@@ -5,8 +5,7 @@
 // 视觉口径：沿用 App 的靛蓝玻璃 token；助手回复不带气泡盒（正文直出），
 // 工具活动收敛为状态点 chip；图标统一 20 viewBox 线性 SVG（禁字形/emoji）。
 import { computed, nextTick, ref, watch } from "vue";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { renderMD } from "../markdown";
 import {
     chatOpen, chatSessions, chatSessionId, chatMessages, chatLoading,
     chatStreamingText, chatReasoningText, chatReady, chatViewMessages, chatToolRuns,
@@ -21,18 +20,7 @@ import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CH
 import type { ChatMessage, ToolState } from "../chat-logic";
 import { confirmAction } from "../confirm";
 
-// Markdown 渲染：marked 解析 + DOMPurify 消毒（模型输出不可信），链接统一
-// 新开标签。hook 只注册一次（模块级）。
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-    if (node.tagName === "A") {
-        node.setAttribute("target", "_blank");
-        node.setAttribute("rel", "noopener noreferrer");
-    }
-});
-function renderMD(text: string): string {
-    const html = marked.parse(text, { async: false }) as string;
-    return DOMPurify.sanitize(html);
-}
+// Markdown 渲染共用 frontend/src/markdown.ts（与笔记预览同一口径）。
 
 // 线性图标公共属性（stroke 继承 currentColor）；填色图形单独在 path 上覆盖。
 const svgAttrs = {

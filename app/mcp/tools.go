@@ -506,4 +506,5 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 	registerImageTools(reg, repo)
 	registerCollabTools(reg, repo)
 	registerBatchTools(reg, repo)
+	registerNoteTools(reg, repo)
 }

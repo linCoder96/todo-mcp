@@ -695,6 +695,92 @@ export class ListResult {
 }
 
 /**
+ * NoteEntry 是一篇笔记的元数据。
+ */
+export class NoteEntry {
+    /**
+     * "" = 根；"a/b" = 子目录（/ 分隔）
+     */
+    "folder": string;
+
+    /**
+     * 不含 .md
+     */
+    "name": string;
+    "size": number;
+
+    /**
+     * Unix 毫秒
+     */
+    "modTime": number;
+
+    /** Creates a new NoteEntry instance. */
+    constructor($$source: Partial<NoteEntry> = {}) {
+        if (!("folder" in $$source)) {
+            this["folder"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+        if (!("modTime" in $$source)) {
+            this["modTime"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NoteEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): NoteEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new NoteEntry($$parsedSource as Partial<NoteEntry>);
+    }
+}
+
+/**
+ * NoteTree 是笔记目录树快照。
+ */
+export class NoteTree {
+    /**
+     * 相对路径，字典序；含空文件夹
+     */
+    "folders": string[];
+    "notes": NoteEntry[];
+
+    /** Creates a new NoteTree instance. */
+    constructor($$source: Partial<NoteTree> = {}) {
+        if (!("folders" in $$source)) {
+            this["folders"] = [];
+        }
+        if (!("notes" in $$source)) {
+            this["notes"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NoteTree instance from a string or object.
+     */
+    static createFrom($$source: any = {}): NoteTree {
+        const $$createField0_0 = $$createType0;
+        const $$createField1_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("folders" in $$parsedSource) {
+            $$parsedSource["folders"] = $$createField0_0($$parsedSource["folders"]);
+        }
+        if ("notes" in $$parsedSource) {
+            $$parsedSource["notes"] = $$createField1_0($$parsedSource["notes"]);
+        }
+        return new NoteTree($$parsedSource as Partial<NoteTree>);
+    }
+}
+
+/**
  * SortKey 是单个排序键。
  */
 export class SortKey {
@@ -966,9 +1052,9 @@ export class Task {
      * Creates a new Task instance from a string or object.
      */
     static createFrom($$source: any = {}): Task {
-        const $$createField13_0 = $$createType12;
-        const $$createField14_0 = $$createType14;
-        const $$createField15_0 = $$createType16;
+        const $$createField13_0 = $$createType14;
+        const $$createField14_0 = $$createType16;
+        const $$createField15_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Values" in $$parsedSource) {
             $$parsedSource["Values"] = $$createField13_0($$parsedSource["Values"]);
@@ -1219,7 +1305,7 @@ export class TaskInput {
      * Creates a new TaskInput instance from a string or object.
      */
     static createFrom($$source: any = {}): TaskInput {
-        const $$createField7_0 = $$createType12;
+        const $$createField7_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Values" in $$parsedSource) {
             $$parsedSource["Values"] = $$createField7_0($$parsedSource["Values"]);
@@ -1275,7 +1361,7 @@ export class TaskPatch {
      * Creates a new TaskPatch instance from a string or object.
      */
     static createFrom($$source: any = {}): TaskPatch {
-        const $$createField7_0 = $$createType18;
+        const $$createField7_0 = $$createType20;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
             $$parsedSource["values"] = $$createField7_0($$parsedSource["values"]);
@@ -1459,10 +1545,12 @@ const $$createType8 = SortKey.createFrom;
 const $$createType9 = $Create.Array($$createType8);
 const $$createType10 = GroupKey.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = $Create.Map($Create.Any, $Create.Any);
-const $$createType13 = TaskImage.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = TaskFile.createFrom;
+const $$createType12 = NoteEntry.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = $Create.Map($Create.Any, $Create.Any);
+const $$createType15 = TaskImage.createFrom;
 const $$createType16 = $Create.Array($$createType15);
-const $$createType17 = $Create.Nullable($$createType12);
-const $$createType18 = $Create.Nullable($$createType17);
+const $$createType17 = TaskFile.createFrom;
+const $$createType18 = $Create.Array($$createType17);
+const $$createType19 = $Create.Nullable($$createType14);
+const $$createType20 = $Create.Nullable($$createType19);

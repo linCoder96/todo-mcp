@@ -2,7 +2,7 @@
 // 设置页：主题（跟随系统/浅色/深色，写 ViewPrefs.ThemeMode 持久化）+
 // 数据存放位置（数据库/图片/文件/技能，写 location.json 指针）+
 // AI 模型接入（协议/base_url/key/model/人设，写 ai_config 单行表）+
-// 移动端扫码 + MCP 接入介绍（24 工具、--mcp stdio 双模式、AI 协作回路）。
+// 移动端扫码 + MCP 接入介绍（30 工具、--mcp stdio 双模式、AI 协作回路）。
 // 主题以 data-theme 覆盖 CSS 变量；"system" 移除覆盖、由 prefers-color-scheme 决定。
 // 2026-12-11-theme-quick-toggle：主题状态与顶栏快捷按钮共用 theme.ts 的
 // mode 真源（双向同步零额外代码），本页不再维护本地副本。
@@ -104,6 +104,59 @@ async function openStorageDir() {
     }
 }
 
+// ---------- Markdown 笔记目录（note_config，真实 .md 文件目录） ----------
+const noteConfig = ref<{ dir: string; noteCount: number } | null>(null);
+const noteBusy = ref(false);
+
+async function loadNoteConfig() {
+    try {
+        noteConfig.value = await api.NoteConfigInfo();
+    } catch {
+        noteConfig.value = null;
+    }
+}
+
+async function openNotesDir() {
+    try {
+        await api.OpenNotesDir();
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
+async function changeNotesDir() {
+    if (noteBusy.value) return;
+    let picked: string | string[];
+    try {
+        picked = await Dialogs.OpenFile({
+            Title: "选择笔记存放目录",
+            CanChooseDirectories: true,
+            CanChooseFiles: false,
+            CanCreateDirectories: true,
+            Directory: noteConfig.value?.dir ?? "",
+        });
+    } catch {
+        return; // 用户取消
+    }
+    const dir = (Array.isArray(picked) ? picked[0] : picked) ?? "";
+    if (!dir) return;
+    const ok = await confirmAction(
+        `把笔记目录切换为：\n\n${dir}\n\n该目录内的 .md 笔记将直接使用（不会移动当前笔记）。是否继续？`,
+        "切换",
+    );
+    if (!ok) return;
+    noteBusy.value = true;
+    try {
+        await api.NoteSetDir(dir);
+        toast("笔记目录已切换", "ok");
+        await loadNoteConfig();
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        noteBusy.value = false;
+    }
+}
+
 async function changeStorage() {
     if (storageBusy.value) return;
     let picked: string | string[];
@@ -162,6 +215,8 @@ onMounted(async () => {
     // 主题回填已由 state.init() 经 theme.ts 完成（启动早于本页挂载），无需重复读。
     // 数据存放位置（当前路径与数据库大小）
     await loadStorage();
+    // 笔记目录与数量
+    await loadNoteConfig();
     // 移动端连接信息（扫码卡片）：失败时静默，按未启用兜底。
     try {
         const info = await api.MobileInfo();
@@ -596,6 +651,22 @@ function openReleasePage() {
                     切换后 GUI 与 MCP 共用新位置。若 AI 客户端已连接 MCP，切换后请重启该客户端（或重新加载 MCP 服务），让新的 MCP 进程读到新位置。
                     目标目录已有 <code>todo.db</code> 时将直接采用该目录的数据（可用于从备份恢复），不会覆盖它。
                 </p>
+
+                <h4 class="section-subtitle">Markdown 笔记目录</h4>
+                <p class="section-hint">
+                    笔记以真实 <code>.md</code> 文件保存在独立目录（默认在数据目录下的 <code>notes/</code>），可指向任意本地目录（如已有笔记文件夹）；GUI 与 MCP 共用。
+                </p>
+                <div class="storage-row">
+                    <span class="storage-label">笔记目录</span>
+                    <code class="storage-path">{{ noteConfig?.dir ?? "读取中…" }}</code>
+                    <span class="storage-badge">{{ noteConfig ? noteConfig.noteCount + " 篇笔记" : "" }}</span>
+                </div>
+                <div class="update-actions">
+                    <button class="small ghost" @click="openNotesDir">打开</button>
+                    <button class="small primary" :disabled="noteBusy" @click="changeNotesDir">
+                        {{ noteBusy ? "处理中…" : "修改" }}
+                    </button>
+                </div>
             </section>
 
             <section
@@ -778,7 +849,7 @@ function openReleasePage() {
                     <span class="intro-key">{{ row.k }}</span>
                     <span class="intro-value">{{ row.v }}</span>
                 </div>
-                <p class="section-hint">24 个工具涵盖任务（含 start_task 开始 / reopen_task 重开）、字段、附件、归档与协作动态；详情见 docs/mcp.md。</p>
+                <p class="section-hint">30 个工具涵盖任务（含 start_task 开始 / reopen_task 重开）、字段、附件、归档、协作动态与 Markdown 笔记；详情见 docs/mcp.md。</p>
 
                 <div class="install">
                     <h4 class="install-title">本地接入 AI 客户端</h4>
@@ -1023,6 +1094,7 @@ function openReleasePage() {
 .storage-badge.custom { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
 .storage-meta { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--faint); margin-bottom: 10px; word-break: break-all; }
 .storage-note code { font-size: 11.5px; }
+.section-subtitle { margin: 18px 0 4px; font-size: 13px; font-weight: 600; color: var(--text); }
 
 /* 本地接入安装说明：步骤编号 + 可复制 JSON 配置块 */
 .install { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }

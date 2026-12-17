@@ -210,7 +210,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 // search_api_key 两列。
 //   - search_provider：联网搜索源（''=不启用；'bing'=抓 Bing 中文结果页，
 //     免 key；'tavily'=Tavily 搜索 API，需 key）。GUI 内置 AI 引擎据此决定
-//     是否给模型叠加 web_search 工具；MCP 的 24 工具口径不变，不受影响。
+//     是否给模型叠加 web_search 工具；MCP 的 30 工具口径不变，不受影响。
 //   - search_api_key：搜索源 API key。仅 tavily 使用且必填（store 校验），
 //     其余源恒空串。明文存储，与 api_key 同一安全水位（DPAPI 加密同为
 //     后续项）。
@@ -219,7 +219,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 //   - 1 = 给 GUI 内置 AI 助手叠加 run_command 工具（执行本机命令，Windows
 //     cmd），0 = 不暴露。用户 2026-12-14 拍板不做白名单/确认弹窗（工程底线
 //     仍保留：超时杀死、输出截断），开关是整体逃生口。默认 1（用户点名要
-//     该能力）。GUI 专属能力，MCP 的 24 工具口径不变。
+//     该能力）。GUI 专属能力，MCP 的 30 工具口径不变。
 
 // v17（2026-12-15，任务定时/重复）：tasks 增加 recurrence 列。
 //   - NULL 或空串 = 未定时；非空 = 标准 5 段 cron 表达式（分 时 日 月 周），
@@ -238,8 +238,18 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 //     正文，其余二进制文件给出落盘路径（助手可经 run_command 读取）。
 //   - 不存 base64：content 列有 20 万字符上限，图片数据只在请求时从磁盘现读。
 
+// v19（2026-12-17，Markdown 笔记）：note_config 单行表，存笔记存储目录。
+// 与 app_prefs 分表原因同 mobile_config（app_prefs 由前端 SavePrefs 全量覆盖）。
+// 空串 = 用默认目录 <数据目录>/notes；非空 = 用户指定的绝对路径（真实 .md 文件目录）。
+const schemaV19 = `
+CREATE TABLE IF NOT EXISTS note_config (
+    id        INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    notes_dir TEXT    NOT NULL DEFAULT ''
+);
+`
+
 // 当前最新 schema 版本。
-const latestVersion = 18
+const latestVersion = 19
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -277,6 +287,7 @@ var migrationSteps = []migrationStep{
 	{version: 16, alter: &alterStep{"ai_config", "run_command_enabled", "INTEGER NOT NULL DEFAULT 1"}},
 	{version: 17, alter: &alterStep{"tasks", "recurrence", "TEXT"}},
 	{version: 18, alter: &alterStep{"ai_messages", "attachments_json", "TEXT"}},
+	{version: 19, schema: schemaV19},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

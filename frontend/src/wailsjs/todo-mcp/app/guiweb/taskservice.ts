@@ -408,6 +408,122 @@ export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | 
 }
 
 /**
+ * NoteConfigInfo 返回当前笔记目录与笔记数量（设置页展示）。
+ */
+export function NoteConfigInfo(): $CancellablePromise<$models.NoteConfigInfo | null> {
+    return $Call.ByID(1360364840).then(($result: any) => {
+        return $$createType36($result);
+    });
+}
+
+/**
+ * NoteCreate 新建笔记；已存在同名笔记报错。
+ */
+export function NoteCreate(folder: string, name: string, content: string): $CancellablePromise<store$0.NoteEntry | null> {
+    return $Call.ByID(2746482926, folder, name, content).then(($result: any) => {
+        return $$createType38($result);
+    });
+}
+
+/**
+ * NoteDelete 删除笔记（移入 .trash/，不物理删除）。
+ */
+export function NoteDelete(folder: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(669337669, folder, name);
+}
+
+/**
+ * NoteFilePath 把 /notefile/ 路由的相对路径解析为磁盘绝对路径。
+ */
+export function NoteFilePath(rel: string): $CancellablePromise<string> {
+    return $Call.ByID(2025058875, rel);
+}
+
+/**
+ * NoteFolderCreate 新建文件夹。
+ */
+export function NoteFolderCreate(folder: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(3660755958, folder, name);
+}
+
+/**
+ * NoteFolderDelete 删除文件夹（整目录移入 .trash/）。
+ */
+export function NoteFolderDelete(folder: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(3899092477, folder, name);
+}
+
+/**
+ * NoteFolderRename 重命名文件夹。
+ */
+export function NoteFolderRename(folder: string, name: string, newName: string): $CancellablePromise<void> {
+    return $Call.ByID(2876698412, folder, name, newName);
+}
+
+/**
+ * NoteRead 读取一篇笔记正文。
+ */
+export function NoteRead(folder: string, name: string): $CancellablePromise<string> {
+    return $Call.ByID(3666621314, folder, name);
+}
+
+/**
+ * NoteRename 重命名/移动笔记。newName 空 = 不改名；newFolder 空 = 不移动，
+ * "/" 表示移到根目录。
+ */
+export function NoteRename(folder: string, name: string, newName: string, newFolder: string): $CancellablePromise<void> {
+    return $Call.ByID(3506649412, folder, name, newName, newFolder);
+}
+
+/**
+ * NoteSave 保存一篇笔记（自动保存高频路径：不广播 tasks:changed，避免
+ * 每个键入周期触发各窗口全量刷新）。
+ */
+export function NoteSave(folder: string, name: string, content: string): $CancellablePromise<void> {
+    return $Call.ByID(3654390343, folder, name, content);
+}
+
+/**
+ * NoteSearch 全文检索笔记（名称或正文，大小写不敏感）。
+ */
+export function NoteSearch(query: string): $CancellablePromise<store$0.NoteEntry[]> {
+    return $Call.ByID(1462186226, query).then(($result: any) => {
+        return $$createType39($result);
+    });
+}
+
+/**
+ * NoteSetDir 切换笔记目录（空串重置为默认目录；非空须绝对路径）。
+ */
+export function NoteSetDir(dir: string): $CancellablePromise<void> {
+    return $Call.ByID(2104179073, dir);
+}
+
+/**
+ * NoteTree 返回笔记目录树（文件夹 + 笔记元数据）。
+ */
+export function NoteTree(): $CancellablePromise<store$0.NoteTree | null> {
+    return $Call.ByID(203541718).then(($result: any) => {
+        return $$createType41($result);
+    });
+}
+
+/**
+ * NoteUploadAsset 把剪贴板粘贴 / 拖放的图片字节存入笔记目录 assets/，
+ * 返回相对笔记根目录的路径（"assets/<文件名>"）。属自动保存链路，不广播。
+ */
+export function NoteUploadAsset(name: string, data: string): $CancellablePromise<string> {
+    return $Call.ByID(3308646217, name, data);
+}
+
+/**
+ * OpenNotesDir 用资源管理器打开当前笔记目录。
+ */
+export function OpenNotesDir(): $CancellablePromise<string> {
+    return $Call.ByID(2870477162);
+}
+
+/**
  * OpenStorageDir 用资源管理器打开当前数据目录，返回目录路径。
  */
 export function OpenStorageDir(): $CancellablePromise<string> {
@@ -420,7 +536,7 @@ export function OpenStorageDir(): $CancellablePromise<string> {
  */
 export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.ListResult | null> {
     return $Call.ByID(792409300, q).then(($result: any) => {
-        return $$createType36($result);
+        return $$createType43($result);
     });
 }
 
@@ -494,7 +610,7 @@ export function StartTask(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
     return $Call.ByID(2148665317).then(($result: any) => {
-        return $$createType38($result);
+        return $$createType45($result);
     });
 }
 
@@ -576,7 +692,14 @@ const $$createType31 = store$0.ViewPrefs.createFrom;
 const $$createType32 = $Create.Nullable($$createType31);
 const $$createType33 = $models.MobileInfoDTO.createFrom;
 const $$createType34 = $Create.Nullable($$createType33);
-const $$createType35 = store$0.ListResult.createFrom;
+const $$createType35 = $models.NoteConfigInfo.createFrom;
 const $$createType36 = $Create.Nullable($$createType35);
-const $$createType37 = store$0.TaskStats.createFrom;
+const $$createType37 = store$0.NoteEntry.createFrom;
 const $$createType38 = $Create.Nullable($$createType37);
+const $$createType39 = $Create.Array($$createType37);
+const $$createType40 = store$0.NoteTree.createFrom;
+const $$createType41 = $Create.Nullable($$createType40);
+const $$createType42 = store$0.ListResult.createFrom;
+const $$createType43 = $Create.Nullable($$createType42);
+const $$createType44 = store$0.TaskStats.createFrom;
+const $$createType45 = $Create.Nullable($$createType44);

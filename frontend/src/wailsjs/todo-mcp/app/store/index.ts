@@ -16,6 +16,8 @@ export {
     GroupKey,
     ListQuery,
     ListResult,
+    NoteEntry,
+    NoteTree,
     SortKey,
     StorageDirState,
     StorageInfo,

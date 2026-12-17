@@ -44,16 +44,17 @@
 - **自定义字段**：文本 / 单选 / 多选 / 数字 / 百分数 / 货币 / 进度 / 日期 8 类，弹窗内下拉选择类型；列的显示、排序（拖拽把手上移下移）、重命名、删除（二次确认）都在列设置面板完成
 - **筛选 / 排序 / 分组**：多条件 AND 筛选（≤10 条）、多键排序、按任意字段分组，偏好落库重启不丢
 - **归档与知识文档**：已完成任务归档后一键生成 Markdown 知识文档
+- **Markdown 笔记**（2026-12-17）：独立「笔记」板块，真实 `.md` 文件保存在可配置本地目录（默认数据目录下 `notes/`，可指向已有笔记文件夹如 `D:\md`）；文件夹树 + 全文检索 + CodeMirror 6 编辑（行号 / SQL 围栏高亮）+ 双栏 / 源码 / 预览，自动保存与 Ctrl+S 落盘；MCP 提供 6 个笔记工具（AI 助手同样可用）
 - **附件**：图片 + 文件附件，行内「图 N」「文 N」徽标打开详情抽屉
 - **仪表盘**：按状态 / 优先级 / 自定义字段等维度统计，柱状图呈现
 - **移动端扫码访问**（2026-12-10）：设置页出二维码，同一 Wi-Fi 下手机浏览器查看与更新待办（清单/新建含语音听写/详情编辑/动态）；令牌与端口配对持久化，重启后地址不变、扫码一次长期可用，怀疑泄露可一键重新生成令牌（旧地址立即失效）
 - **应用内更新**（v0.7.0）：设置 → 关于 显示当前版本、一键检查 GitHub Releases 新版本；Windows 下载 zip 自动替换本体并重启（数据不动），启动每日静默检查有新版 toast 提醒；macOS / Linux 引导到下载页
-- **内置 AI 助手**（v0.7.0，v0.8.0 增强）：设置 → AI 模型 配 OpenAI 兼容 / Anthropic / Gemini 任一协议，侧板对话可直接读写待办（多轮工具调用，与 MCP 同一份 24 工具定义）；支持用户人设与自定义字段上下文。v0.8.0 增强：联网搜索（Bing 免 key 抓取 / Tavily API 可切）、用户技能（`skills` 目录一个 `.md` 一条提示词包，设置页开关）、消息时间与生成/执行耗时展示、抽屉 / 左右分栏 / 全屏三布局
+- **内置 AI 助手**（v0.7.0，v0.8.0 增强）：设置 → AI 模型 配 OpenAI 兼容 / Anthropic / Gemini 任一协议，侧板对话可直接读写待办（多轮工具调用，与 MCP 同一份 30 工具定义）；支持用户人设与自定义字段上下文。v0.8.0 增强：联网搜索（Bing 免 key 抓取 / Tavily API 可切）、用户技能（`skills` 目录一个 `.md` 一条提示词包，设置页开关）、消息时间与生成/执行耗时展示、抽屉 / 左右分栏 / 全屏三布局
 - **设置**：左下角入口；外观主题（跟随系统 / 浅色 / 深色，立即生效并记住），
   以及 MCP 接入介绍（可执行文件路径与客户端配置 JSON 一键复制、接入步骤、工具一览）
 - **体验细节**：主题可在设置页选择跟随系统 / 浅色 / 深色、批量与删除操作二次确认、单实例锁 + 托盘常驻
 
-### MCP（24 个工具，服务器名 `todo`）
+### MCP（30 个工具，服务器名 `todo`）
 
 | 分组 | 工具 |
 |---|---|
@@ -62,6 +63,7 @@
 | 附件（5） | `attach_image` `remove_image` `attach_file` `attach_file_ref` `remove_file` |
 | 协作（3，v0.3.0） | `add_comment` `list_comments` `get_stats` |
 | 批量（3，v0.5.0） | `batch_create` `batch_update` `batch_complete` |
+| 笔记（6，2026-12-17） | `create_note` `list_notes` `get_note` `update_note` `remove_note` `search_notes` |
 
 支持筛选（任意字段条件 AND）、排序、分组、分页；自定义字段值按类型编码（文本=字符串、数字=数值、日期=RFC3339、单选=字符串、多选=字符串数组）。
 
@@ -123,7 +125,7 @@ go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o to
 }
 ```
 
-重启客户端后即可让 AI 调用 `todo` 的 22 个工具。**ZCode / Cursor / Windsurf / MCP Inspector 的完整配置、部署后验证（含零依赖命令行冒烟测试）见 [docs/mcp.md](docs/mcp.md)**。
+重启客户端后即可让 AI 调用 `todo` 的 30 个工具。**ZCode / Cursor / Windsurf / MCP Inspector 的完整配置、部署后验证（含零依赖命令行冒烟测试）见 [docs/mcp.md](docs/mcp.md)**。
 
 > 小技巧：给 MCP 配 `"env"` 重定向数据目录可让它操作隔离的测试库，与 GUI 的真实库互不干扰：Windows 用 `{"APPDATA": "D:\\tmp\\todo-test"}`，Linux 用 `{"XDG_CONFIG_HOME": "/tmp/todo-test"}`，macOS 用 `{"HOME": "/tmp/todo-test"}`。
 
@@ -145,7 +147,7 @@ go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o to
 ├── main.go          # 进程入口：按 --mcp 参数分发到 MCP 或 GUI（web）模式
 ├── app/
 │   ├── guiweb/      # Wails v3 壳 + store 绑定 + /attachment 路由 + 2 秒外部写同步
-│   ├── mcp/         # MCP 服务器（stdio JSON-RPC，22 个工具的 schema 与分发）
+│   ├── mcp/         # MCP 服务器（stdio JSON-RPC，30 个工具的 schema 与分发）
 │   └── store/       # SQLite 仓储层（GUI 与 MCP 共用同一套语义）
 ├── frontend/        # Vue 3 + Vite + TS web 前端（src/wailsjs 为生成的 bindings）
 │   └── src/         # App.vue / 组件 / format/query/calendar/dashboard 纯逻辑 + 单测

@@ -1,5 +1,5 @@
 // ToolDef 注册表（进程内直调入口）测试：GUI 内 AI 引擎与 stdio 消费同一份
-// 定义，这里验证擦除调用入口的错误分类与 24 个工具的完整性。临时库，不碰真实数据。
+// 定义，这里验证擦除调用入口的错误分类与 30 个工具的完整性。临时库，不碰真实数据。
 package mcp
 
 import (
@@ -27,8 +27,8 @@ func newToolDefRepo(t *testing.T) []*ToolDef {
 
 func TestBuildToolDefsCompleteness(t *testing.T) {
 	defs := newToolDefRepo(t)
-	if len(defs) != 24 {
-		t.Fatalf("应有 24 个工具定义，实际 %d", len(defs))
+	if len(defs) != 30 {
+		t.Fatalf("应有 30 个工具定义，实际 %d", len(defs))
 	}
 	seen := map[string]bool{}
 	for _, def := range defs {

@@ -206,6 +206,41 @@ export class MobileInfoDTO {
     }
 }
 
+/**
+ * NoteConfigInfo 设置页展示的笔记目录概况。
+ */
+export class NoteConfigInfo {
+    /**
+     * 当前生效的笔记目录绝对路径
+     */
+    "dir": string;
+
+    /**
+     * 当前目录下 .md 笔记数量
+     */
+    "noteCount": number;
+
+    /** Creates a new NoteConfigInfo instance. */
+    constructor($$source: Partial<NoteConfigInfo> = {}) {
+        if (!("dir" in $$source)) {
+            this["dir"] = "";
+        }
+        if (!("noteCount" in $$source)) {
+            this["noteCount"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new NoteConfigInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): NoteConfigInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new NoteConfigInfo($$parsedSource as Partial<NoteConfigInfo>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = AISkillInfo.createFrom;
 const $$createType1 = $Create.Array($$createType0);

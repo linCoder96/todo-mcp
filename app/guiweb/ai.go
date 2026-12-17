@@ -1,6 +1,6 @@
 // GUI 内置 AI 的装配层（2026-12-10，M2 对话链路 + M3 agent 工具循环）：
 // TaskService 暴露 AI bindings，引擎在 goroutine 里跑多轮 function calling
-// （进程内直调 mcp.BuildToolDefs 的同一份 24 工具定义 = 「MCP 自洽」），
+// （进程内直调 mcp.BuildToolDefs 的同一份 30 工具定义 = 「MCP 自洽」），
 // 增量与工具事件经 app.Event.Emit 推送（ai:delta / ai:tool / ai:done /
 // ai:error），前端 Events.On 渲染。
 //
@@ -309,7 +309,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 		status = aiGenerateFail(ctx, sessionID, err)
 		return
 	}
-	// MCP 自洽：与 stdio server 消费同一份 24 工具定义（BuildToolDefs），
+	// MCP 自洽：与 stdio server 消费同一份 30 工具定义（BuildToolDefs），
 	// schema/校验/语义零偏差。每个生成回合重建一次（绑定当前 repo）。
 	toolDefs := mcp.BuildToolDefs(repo)
 	tools := make([]ai.Tool, 0, len(toolDefs))
@@ -323,7 +323,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 		return
 	}
 	// 联网搜索（2026-12-12）：配置了搜索源就叠加 web_search 工具与使用说明
-	// （GUI 专属能力，不进 MCP 的 24 工具口径）；构造失败降级为不暴露，
+	// （GUI 专属能力，不进 MCP 的 30 工具口径）；构造失败降级为不暴露，
 	// 不阻断对话。
 	searcher := aiNewSearcher(cfg)
 	if searcher != nil {
