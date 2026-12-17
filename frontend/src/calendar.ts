@@ -121,3 +121,53 @@ export function rangeTitle(days: Date[]): string {
     const b = days[days.length - 1];
     return `${a.getMonth() + 1}月${a.getDate()}日 — ${b.getMonth() + 1}月${b.getDate()}日`;
 }
+
+// 周视图：任务在某个可见日的「时刻源」毫秒——开始 → 到期 → 完成，
+// 取第一个落在当天的（完成日上历的任务只有完成时刻，也要能排）。
+export function dayMoment(t: Task, day: Date): number | null {
+    const key = dateKey(day);
+    for (const src of [t.StartAt, t.DueAt, t.CompletedAt]) {
+        if (src && dateKey(new Date(src)) === key) return src;
+    }
+    return null;
+}
+
+// 时刻是否带钟点：本地 00:00 视为全天（只有日期没有时刻的任务），不显示时间标签。
+export function hasClock(ms: number): boolean {
+    const d = new Date(ms);
+    return d.getHours() !== 0 || d.getMinutes() !== 0;
+}
+
+// 本地时钟标签「09:05」。
+export function clockLabel(ms: number): string {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// 周视图时间轴防重叠：同一天的任务条按顶部落差分配车道并排。
+// poses[i].top 是任务条顶部（0-100，列高百分比）；gap 是任务条视觉高度
+// （同单位，top 落差 ≥ gap 才算不重叠，偏保守：宁可多开车道也不叠条）。
+// 贪心：每条落进第一条「last top + gap ≤ top」的车道，都不行就新车道。
+export interface WeekPose { top: number }
+export interface WeekLanePos { lane: number; lanes: number }
+export function packLanes(poses: WeekPose[], gap = 7): WeekLanePos[] {
+    const laneLast: number[] = [];
+    // 先按 top 升序（稳定排序）再贪心：调用方给的顺序是 bucketTasks 的排序
+    // （到期时间/标题），不保证按当天时刻递增；乱序直接首适配会多开车道白白
+    // 挤窄任务条。
+    const order = poses.map((p, i) => ({ i, top: p.top })).sort((a, b) => a.top - b.top);
+    const laneOf = new Array<number>(poses.length);
+    for (const p of order) {
+        let lane = laneLast.findIndex((last) => p.top >= last + gap);
+        if (lane === -1) {
+            lane = laneLast.length;
+            laneLast.push(p.top);
+        } else {
+            laneLast[lane] = p.top;
+        }
+        laneOf[p.i] = lane;
+    }
+    // 第二趟回填：车道总数要等全部分配完才知道，同列的任务条必须拿到同一个
+    // 总数，宽度才能按 1/lanes 一致均分。
+    return poses.map((_, i) => ({ lane: laneOf[i], lanes: laneLast.length }));
+}
