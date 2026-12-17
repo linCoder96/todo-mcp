@@ -11,7 +11,7 @@ import { chatOpen } from "../chat";
 import { formatClock } from "../chat-logic";
 import { bytesToBase64, classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "../clipboard";
 import { renderNoteMD } from "../markdown";
-import { countStats, filterNoteTree, parseNoteTree, type NoteNode } from "../note-logic";
+import { countStats, filterNoteTree, parseNoteTree, type NoteFormatAction, type NoteNode } from "../note-logic";
 import NoteEditor from "./NoteEditor.vue";
 import {
     configDir,
@@ -50,6 +50,32 @@ const moveOpen = ref(false);
 const moveValue = ref("");
 const moveBusy = ref(false);
 const dark = ref(false);
+
+type FormatItem = { action: NoteFormatAction; label: string; title: string };
+const formatGroups: FormatItem[][] = [
+    [
+        { action: "h1", label: "H1", title: "一级标题" },
+        { action: "h2", label: "H2", title: "二级标题" },
+        { action: "h3", label: "H3", title: "三级标题" },
+    ],
+    [
+        { action: "bold", label: "B", title: "加粗" },
+        { action: "italic", label: "I", title: "斜体" },
+        { action: "inlineCode", label: "</>", title: "行内代码" },
+    ],
+    [
+        { action: "ul", label: "• 列表", title: "无序列表" },
+        { action: "ol", label: "1. 列表", title: "有序列表" },
+        { action: "task", label: "☑ 任务", title: "任务列表" },
+        { action: "quote", label: "❝ 引用", title: "引用" },
+    ],
+    [
+        { action: "link", label: "链接", title: "链接" },
+        { action: "codeBlock", label: "代码块", title: "代码块" },
+        { action: "table", label: "表格", title: "表格" },
+        { action: "divider", label: "分割线", title: "分割线" },
+    ],
+];
 
 const treeNodes = computed<NoteNode[]>(() => {
     const tree = noteTree.value;
@@ -129,6 +155,13 @@ function insertSql(): void {
     else setContent(`${content.value}\n\`\`\`sql\n\n\`\`\`\n`);
 }
 
+function applyFormat(action: NoteFormatAction): void {
+    if (!activeNote.value || viewMode.value === "preview") return;
+    const editor = editorRef.value;
+    if (!editor) return;
+    editor.format(action);
+}
+
 function openAiChat(): void {
     chatOpen.value = true;
 }
@@ -139,6 +172,28 @@ async function openNotesDir(): Promise<void> {
     } catch (err) {
         toast(`打开笔记目录失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
+}
+
+/** exportNote 先冲刷自动保存，再把当前笔记正文下载为 .md 文件。 */
+async function exportNote(): Promise<void> {
+    const note = activeNote.value;
+    if (!note) return;
+    const text = content.value;
+    await saveNow();
+    if (saveState.value === "error") {
+        toast("笔记保存失败，未导出", "error");
+        return;
+    }
+    const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${note.name}.md`;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("已导出 Markdown 文件", "ok");
 }
 
 function openRename(): void {
@@ -312,11 +367,27 @@ onBeforeUnmount(() => {
                     <details class="more">
                         <summary class="small ghost more-summary">更多 ▾</summary>
                         <div class="more-menu">
+                            <button class="small ghost" :disabled="!activeNote" @click="exportNote">导出 Markdown</button>
                             <button class="small ghost" @click="openNotesDir">打开笔记目录</button>
                         </div>
                     </details>
                 </div>
             </header>
+
+            <div v-if="activeNote && viewMode !== 'preview'" class="format-bar" role="toolbar" aria-label="Markdown 格式">
+                <template v-for="(group, groupIndex) in formatGroups" :key="groupIndex">
+                    <span v-if="groupIndex > 0" class="format-sep" aria-hidden="true"></span>
+                    <button
+                        v-for="item in group"
+                        :key="item.action"
+                        class="format-btn"
+                        type="button"
+                        :title="item.title"
+                        :aria-label="item.title"
+                        @click="applyFormat(item.action)"
+                    >{{ item.label }}</button>
+                </template>
+            </div>
 
             <div v-if="!activeNote" class="notes-empty">选择或新建一篇笔记</div>
             <div v-else class="notes-body">
@@ -518,6 +589,44 @@ button:disabled {
     margin-top: 6px;
     font-size: 11px;
     color: var(--faint);
+}
+
+/* ---------- Markdown 快捷工具栏 ---------- */
+.format-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 55%, var(--card));
+}
+.format-btn {
+    min-width: 26px;
+    height: 24px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+}
+.format-btn:hover {
+    background: var(--hover);
+    border-color: var(--border);
+    color: var(--text);
+}
+.format-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+.format-sep {
+    width: 1px;
+    height: 16px;
+    margin: 0 4px;
+    background: var(--border);
 }
 
 /* ---------- 右侧编辑区 ---------- */

@@ -1,7 +1,7 @@
 // 笔记纯逻辑单测：目录树构建（排序/计数/空树）、检索过滤（祖先保留/计数重算/
-// 全滤）、相对标识、字数行数统计（空白/多行/空串）。
+// 全滤）、相对标识、字数行数统计、Markdown 工具栏编辑事务。
 import { describe, expect, it } from "vitest";
-import { countStats, filterNoteTree, noteRel, parseNoteTree, type NoteNode } from "../note-logic";
+import { countStats, filterNoteTree, noteFormatEdit, noteRel, parseNoteTree, type NoteNode } from "../note-logic";
 
 type FolderNode = Extract<NoteNode, { type: "folder" }>;
 
@@ -100,5 +100,48 @@ describe("countStats", () => {
         expect(countStats("")).toEqual({ chars: 0, lines: 0 });
         expect(countStats("ab c\n  d")).toEqual({ chars: 4, lines: 2 });
         expect(countStats("# 你好\n\n世界")).toEqual({ chars: 5, lines: 3 });
+    });
+});
+
+describe("noteFormatEdit", () => {
+    function apply(doc: string, from: number, to: number, action: Parameters<typeof noteFormatEdit>[3]): string {
+        const edit = noteFormatEdit(doc, from, to, action);
+        const change = edit.changes[0];
+        return doc.slice(0, change.from) + change.insert + doc.slice(change.to);
+    }
+
+    it("标题替换已有标题前缀而非叠加", () => {
+        expect(apply("# 旧\n正文\n", 0, 0, "h2")).toBe("## 旧\n正文\n");
+    });
+
+    it("加粗包裹选区并选中原文", () => {
+        const edit = noteFormatEdit("hello", 0, 5, "bold");
+        expect(apply("hello", 0, 5, "bold")).toBe("**hello**");
+        expect(edit.selection).toEqual({ anchor: 2, head: 7 });
+    });
+
+    it("列表逐行加前缀，选区结束在下一行行首时不含下一行", () => {
+        expect(apply("a\nb\nc", 0, 4, "ul")).toBe("- a\n- b\nc");
+    });
+
+    it("空文档插入表格模板并选中首列表头", () => {
+        const edit = noteFormatEdit("", 0, 0, "table");
+        const insert = edit.changes[0].insert;
+        expect(insert).toContain("| 列1 | 列2 | 列3 |");
+        expect(insert).toContain("| --- | --- | --- |");
+        expect(insert.slice(edit.selection.anchor, edit.selection.head)).toBe("列1");
+    });
+
+    it("段落中间插入代码块时另起一行", () => {
+        expect(apply("开头", 2, 2, "codeBlock")).toBe("开头\n```\n代码\n```");
+    });
+
+    it("文档以换行开头且光标在 0 时不产生反向区间", () => {
+        for (const action of ["h1", "ul"] as const) {
+            const edit = noteFormatEdit("\n正文", 0, 0, action);
+            expect(edit.changes[0].from).toBeLessThanOrEqual(edit.changes[0].to);
+        }
+        expect(apply("\n正文", 0, 0, "h1")).toBe("# 标题\n正文");
+        expect(apply("\n正文", 0, 0, "ul")).toBe("- 列表项\n正文");
     });
 });
