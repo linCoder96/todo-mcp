@@ -2,14 +2,14 @@
 // 日历三视图（日/周/月）：按 [开始, 到期] 闭区间上历 + 完成日额外上历。
 // 点日期格 → 日视图；点任务块/议程行 → 详情抽屉（编辑/动态/附件）。
 // 日视图是专门的议程版式（日期栏 + 分状态列表，不限条数）；月/周沿用格子。
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import type { Task } from "../format";
 import { dueFlags, PRIORITY_LABELS } from "../format";
 import { formatClock } from "../chat-logic";
 import { CalendarRange } from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import {
-    CAL_VIEWS, CAL_VIEW_LABELS, WEEKDAYS, bucketTasks, dateKey, monthTitle, rangeMs, rangeTitle,
-    visibleDays, type CalView,
+    CAL_VIEWS, CAL_VIEW_LABELS, WEEKDAYS, bucketTasks, clockLabel, dayMoment, hasClock, monthTitle,
+    packLanes, rangeMs, rangeTitle, visibleDays, type CalView,
 } from "../calendar";
 import { openDetail } from "../detail";
 import { setCalendarView, state, toast } from "../state";
@@ -29,16 +29,19 @@ const tasks = ref<Task[]>([]);
 const loading = ref(false);
 const MAX_PER_CELL = 5;
 
+let loadSeq = 0;
 async function load() {
+    const seq = ++loadSeq;
     loading.value = true;
     try {
         const [from, to] = rangeMs(days.value);
         const list = await CalendarRange(from, to);
+        if (seq !== loadSeq) return; // 期间又发了新请求，丢弃旧响应（防快速 shift 时旧数据回填）
         tasks.value = (list ?? []).filter(Boolean) as unknown as Task[];
     } catch (err) {
         toast(err instanceof Error ? err.message : String(err), "error");
     } finally {
-        loading.value = false;
+        if (seq === loadSeq) loading.value = false; // 只有最新一次请求负责收蒙层，旧的提前返回时别把新请求的蒙层提前拆了
     }
 }
 
@@ -157,19 +160,21 @@ function today() {
 const isToday = (d: Date) => d.toDateString() === new Date().toDateString();
 const isSelected = (d: Date) => d.toDateString() === selected.value.toDateString();
 const inMonth = (d: Date) => d.getMonth() === month.value.getMonth() && d.getFullYear() === month.value.getFullYear();
+const isWeekend = (d: Date) => d.getDay() === 0 || d.getDay() === 6;
 
-// ---------- 周视图时刻定位 ----------
-// 周视图格子纵向按一天 24h 排：任务条用其「当天时刻」算 top%，让任务在
-// 格子里按时间先后错位（周历语义）。当天无时刻的（跨天但当天非起止）落顶。
-// 时刻源按 开始 → 到期 → 完成 顺序取第一个落在当天的（完成日上历的任务
-// 只有 CompletedAt，也要按完成时刻排）。
-function dayMoment(t: Task, day: Date): number | null {
-    const key = dateKey(day);
-    for (const src of [t.StartAt, t.DueAt, t.CompletedAt]) {
-        if (src && dateKey(new Date(src)) === key) return src;
-    }
-    return null;
+// 周视图「现在」红线：每分钟校准一次。
+const nowPct = ref(0);
+let nowTimer: number | undefined;
+function tickNow() {
+    const n = new Date();
+    nowPct.value = Math.round(((n.getHours() * 60 + n.getMinutes()) / (24 * 60)) * 10000) / 100;
 }
+
+// ---------- 周视图时间轴 ----------
+// 周视图格子纵向按一天 24h 排：任务条用其「当天时刻」算 top%（时刻源
+// 开始 → 到期 → 完成，取第一个落在当天的，见 calendar.dayMoment；完成日
+// 上历的任务只有完成时刻，也要按完成时刻排）。当天无时刻的（跨天但当天
+// 非起止）落顶；时刻相邻的任务条按车道并排（calendar.packLanes）防重叠。
 function dayTop(t: Task, day: Date): number {
     const ms = dayMoment(t, day);
     if (ms === null) return 0;
@@ -177,9 +182,42 @@ function dayTop(t: Task, day: Date): number {
     return Math.round(((d.getHours() * 60 + d.getMinutes()) / (24 * 60)) * 100);
 }
 
+// 每个可见日的任务条布局（与 buckets 同构，超出 MAX_PER_CELL 的不参与）：
+// top=顶部百分比，lane/lanes=车道位与车道总数（宽度按 1/lanes 均分）。
+const weekLayout = computed(() =>
+    days.value.map((d, i) => {
+        const tops = buckets.value[i].slice(0, MAX_PER_CELL).map((t) => dayTop(t, d));
+        const packed = packLanes(tops.map((top) => ({ top })));
+        return tops.map((top, j) => ({ top, lane: packed[j].lane, lanes: packed[j].lanes }));
+    }),
+);
+
+function chipStyle(i: number, j: number) {
+    if (view.value !== "week") return undefined;
+    const c = weekLayout.value[i]?.[j];
+    if (!c) return undefined;
+    const w = 100 / c.lanes;
+    return { top: `${c.top}%`, left: `calc(${c.lane * w}% + 1px)`, width: `calc(${w}% - 2px)` };
+}
+
+// 任务块上的时间标签：带钟点才显示（本地 00:00 视为全天）；周视图车道
+// ≥3 时列宽太窄，时间标签会把标题挤没，此时不显示。
+function chipTime(t: Task, d: Date, i?: number, j?: number): string {
+    const ms = dayMoment(t, d);
+    if (ms === null || !hasClock(ms)) return "";
+    if (i !== undefined && j !== undefined && view.value === "week") {
+        const c = weekLayout.value[i]?.[j];
+        if (c && c.lanes >= 3) return "";
+    }
+    return clockLabel(ms);
+}
+
 onMounted(() => {
+    tickNow();
+    nowTimer = window.setInterval(tickNow, 60_000);
     void load();
 });
+onUnmounted(() => window.clearInterval(nowTimer));
 </script>
 
 <template>
@@ -201,10 +239,9 @@ onMounted(() => {
             </div>
         </div>
 
-        <div v-if="loading" class="loading">加载中…</div>
-
-        <!-- 日视图：日期栏 + 议程列表 -->
-        <div v-else-if="view === 'day'" class="day-agenda">
+        <div class="cal-body">
+            <!-- 日视图：日期栏 + 议程列表 -->
+            <div v-if="view === 'day'" class="day-agenda">
             <aside class="agenda-rail" :class="{ 'is-today': isToday(day) }">
                 <span v-if="isToday(day)" class="rail-today">今天</span>
                 <div class="rail-date">{{ day.getDate() }}</div>
@@ -251,12 +288,25 @@ onMounted(() => {
         </div>
 
         <div v-else class="cal-grid" :class="`view-${view}`">
-            <div v-if="view === 'month'" v-for="w in WEEKDAYS" :key="w" class="weekday-head">周{{ w }}</div>
+            <div
+                v-for="(w, wi) in WEEKDAYS"
+                :key="w"
+                class="weekday-head"
+                :class="{ 'is-today': view === 'week' && isToday(days[wi]) }"
+            >
+                <template v-if="view === 'month'">周{{ w }}</template>
+                <template v-else>周{{ w }} <span class="wh-date">{{ days[wi]?.getDate() }}</span></template>
+            </div>
             <div
                 v-for="(d, i) in days"
                 :key="d.toISOString()"
                 class="day-cell"
-                :class="{ 'other-month': view === 'month' && !inMonth(d), 'is-today': isToday(d), 'is-selected': isSelected(d) }"
+                :class="{
+                    'other-month': view === 'month' && !inMonth(d),
+                    'is-today': isToday(d),
+                    'is-selected': isSelected(d),
+                    'is-weekend': isWeekend(d) && (view === 'week' || inMonth(d)),
+                }"
                 @click="gotoDay(d)"
             >
                 <div class="day-head">
@@ -270,17 +320,25 @@ onMounted(() => {
                 </div>
                 <div class="day-tasks">
                     <button
-                        v-for="t in buckets[i].slice(0, MAX_PER_CELL)"
+                        v-for="(t, j) in buckets[i].slice(0, MAX_PER_CELL)"
                         :key="t.ID"
                         class="task-chip"
                         :class="{ done: t.Status === 2, overdue: t.DueAt !== null && t.DueAt < Date.now() && t.Status !== 2 }"
-                        :style="view === 'week' ? { top: dayTop(t, d) + '%' } : undefined"
+                        :style="chipStyle(i, j)"
                         :title="t.Title"
                         @click.stop="openDetail(t)"
-                    ><span v-if="t.Recurrence" class="chip-sch" aria-hidden="true">⏰</span>{{ t.Title }}</button>
+><i class="chip-dot" :class="`d-${ST_CLS[t.Status]}`" aria-hidden="true"></i><span v-if="t.Recurrence" class="chip-sch" aria-hidden="true">⏰</span><span class="chip-title">{{ t.Title }}</span><span v-if="chipTime(t, d, i, j)" class="chip-time">{{ chipTime(t, d, i, j) }}</span></button>
                     <button v-if="buckets[i].length > MAX_PER_CELL" class="more" @click.stop="gotoDay(d)">+{{ buckets[i].length - MAX_PER_CELL }} 更多</button>
+                    <span
+                        v-if="view === 'week' && isToday(d)"
+                        class="now-line"
+                        :style="{ top: nowPct + '%' }"
+                        aria-hidden="true"
+                    ></span>
                 </div>
             </div>
+        </div>
+            <div v-if="loading" class="cal-loading">加载中…</div>
         </div>
     </div>
 </template>
@@ -292,26 +350,60 @@ onMounted(() => {
 .spacer { flex: 1; }
 .view-tabs { display: flex; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius); padding: 2px; }
 .view-tabs .active { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
-.loading { padding: 20px; color: var(--muted); }
+/* 视图容器：加载时网格不再整体卸载重建，改为覆盖一层半透明蒙层防闪烁 */
+.cal-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cal-loading {
+    position: absolute; inset: 0; z-index: 6;
+    display: grid; place-items: center;
+    background: color-mix(in srgb, var(--bg) 60%, transparent);
+    color: var(--muted); font-size: 12px;
+    border-radius: var(--radius);
+    pointer-events: none;
+}
 .cal-grid { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); }
-.cal-grid.view-month { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: minmax(96px, 1fr); }
-.cal-grid.view-week { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: minmax(320px, 1fr); }
+/* 首行是星期表头：auto 高；其余行走 minmax（原口径表头也被拉成 1fr，表头下空一大条） */
+.cal-grid.view-month { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto; grid-auto-rows: minmax(96px, 1fr); }
+.cal-grid.view-week { grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto; grid-auto-rows: minmax(400px, 1fr); }
 .weekday-head { background: var(--card); padding: 5px 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.weekday-head.is-today { color: var(--primary); }
+.wh-date { color: var(--faint); font-weight: 500; margin-left: 2px; }
 .day-cell { background: var(--card); padding: 5px 6px; cursor: pointer; overflow: hidden; display: flex; flex-direction: column; }
-.day-cell:hover { background: var(--hover); }
+/* 周末淡色底（跨月的补齐格不加，避免和 other-month 叠色） */
+.day-cell.is-weekend { background: color-mix(in srgb, var(--bg) 5%, var(--card)); }
 .day-cell.other-month { background: color-mix(in srgb, var(--card) 85%, var(--bg)); }
+/* hover 放在淡色底之后：等特异度下后者会盖掉 hover， weekend/other-month 也要有 hover 反馈 */
+.day-cell:hover { background: var(--hover); }
 .day-cell.is-today { box-shadow: inset 0 0 0 2px var(--primary); }
 .day-cell.is-selected { background: var(--selection); }
-/* 周视图：格子内任务条按时刻绝对定位（时间轴语义） */
+/* 周视图：格子内任务条按时刻绝对定位（时间轴语义），时刻相邻按车道并排 */
 .cal-grid.view-week .day-cell { position: relative; }
-.cal-grid.view-week .day-tasks { position: absolute; inset: 28px 4px 4px; }
+.cal-grid.view-week .day-tasks {
+    position: absolute; inset: 28px 4px 4px;
+    /* 小时网格线：24 格淡横线，让时间轴可读 */
+    background: repeating-linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--border) 55%, transparent) 0 1px,
+        transparent 1px calc(100% / 24)
+    );
+}
 .cal-grid.view-week .task-chip {
-    position: absolute; left: 2px; right: 2px;
-    width: auto; max-width: calc(100% - 4px);
+    position: absolute;
+    width: auto;
     box-shadow: 0 1px 3px rgba(16, 20, 40, 0.08);
 }
 .cal-grid.view-week .more { position: absolute; left: 4px; bottom: 2px; }
-.chip-time { margin-left: auto; font-size: 9.5px; color: var(--faint); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+/* 周视图「现在」红线：落在今日列的当前时刻 */
+.now-line {
+    position: absolute; left: 0; right: 0; height: 2px; z-index: 3;
+    background: var(--danger); border-radius: 1px;
+    box-shadow: 0 1px 4px color-mix(in srgb, var(--danger) 55%, transparent);
+    pointer-events: none;
+}
+.chip-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; background: var(--faint); }
+.chip-dot.d-active { background: var(--primary); }
+.chip-dot.d-done { background: var(--ok); }
+.chip-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip-time { flex-shrink: 0; font-size: 9.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .day-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
 .day-num { font-size: 12px; font-weight: 600; }
 .today-tag { font-size: 10px; color: var(--primary); }
@@ -355,7 +447,6 @@ onMounted(() => {
 .load-busy { background: transparent; box-shadow:
     0 3px 0 currentColor, 3px 3px 0 currentColor, 6px 3px 0 currentColor,
     0 6px 0 currentColor, 3px 6px 0 currentColor, 6px 6px 0 currentColor; color: var(--danger); }
-.load-busy.load-icon { color: var(--danger); }
 
 /* ---------- 日视图：日期栏 + 议程列表 ---------- */
 .day-agenda {

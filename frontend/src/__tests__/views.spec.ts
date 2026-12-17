@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bucketTasks, dateKey, rangeMs, taskSpan, visibleDays, weekStart, type CalView } from "../calendar";
+import { bucketTasks, clockLabel, dateKey, dayMoment, hasClock, packLanes, rangeMs, taskSpan, visibleDays, weekStart, type CalView } from "../calendar";
 import { computeMetrics, countByDimension } from "../dashboard";
 import type { Field, Task } from "../format";
 
@@ -130,5 +130,36 @@ describe("仪表盘", () => {
         const b = countByDimension(withValues, "f1", [f], now);
         expect(b[0]).toEqual({ label: "A", count: 2 });
         expect(b.some((x) => x.label === "未设置" && x.count === 1)).toBe(true);
+    });
+});
+
+describe("周视图时刻与车道", () => {
+    it("dayMoment 按 开始→到期→完成 取第一个落在当天的时刻", () => {
+        const day = new Date(2026, 11, 14); // 周一
+        const nine = new Date(2026, 11, 14, 9, 30).getTime();
+        const ten = new Date(2026, 11, 14, 10, 0).getTime();
+        const otherDay = new Date(2026, 11, 15, 8, 0).getTime();
+        expect(dayMoment(task({ StartAt: nine, DueAt: ten }), day)).toBe(nine);
+        expect(dayMoment(task({ StartAt: otherDay, DueAt: ten }), day)).toBe(ten);
+        expect(dayMoment(task({ StartAt: otherDay, DueAt: otherDay, CompletedAt: ten }), day)).toBe(ten);
+        expect(dayMoment(task({}), day)).toBeNull();
+    });
+    it("hasClock：本地 00:00 视为全天；clockLabel 本地 HH:MM", () => {
+        expect(hasClock(new Date(2026, 11, 14).getTime())).toBe(false);
+        expect(hasClock(new Date(2026, 11, 14, 0, 0).getTime())).toBe(false);
+        expect(hasClock(new Date(2026, 11, 14, 9, 30).getTime())).toBe(true);
+        expect(clockLabel(new Date(2026, 11, 14, 9, 5).getTime())).toBe("09:05");
+    });
+    it("packLanes：时刻相邻错开车道，落差足够复用同车道", () => {
+        const lanes = packLanes([{ top: 10 }, { top: 12 }, { top: 30 }, { top: 50 }]);
+        expect(lanes.map((l) => l.lane)).toEqual([0, 1, 0, 0]);
+        expect(lanes.every((l) => l.lanes === 2)).toBe(true);
+        expect(packLanes([])).toEqual([]);
+        // 自定义 gap：gap=20 时 25 与 10 落差不够，仍要错开车道
+        expect(packLanes([{ top: 10 }, { top: 25 }], 20).map((l) => l.lane)).toEqual([0, 1]);
+        // 乱序输入先按 top 排序再贪心：50 在前 0 在后也只开一条车道，索引映射回原顺序
+        const unsorted = packLanes([{ top: 50 }, { top: 0 }, { top: 4 }]);
+        expect(unsorted.map((l) => l.lane)).toEqual([0, 0, 1]);
+        expect(unsorted.every((l) => l.lanes === 2)).toBe(true);
     });
 });
