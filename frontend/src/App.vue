@@ -343,19 +343,7 @@ body {
     font-weight: 700;
     font-size: 16px;
     letter-spacing: -0.02em;
-    padding: 6px 12px 16px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-.sidebar-brand::before {
-    content: "";
-    width: 10px;
-    height: 10px;
-    border-radius: 3px;
-    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-    box-shadow: 0 0 0 3px var(--primary-soft);
-    flex-shrink: 0;
+    padding: 12px 12px 16px;
 }
 .nav-btn {
     text-align: left;

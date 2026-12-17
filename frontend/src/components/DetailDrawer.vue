@@ -2,11 +2,13 @@
 // 任务详情抽屉（M2）：动态时间线（AI 经 MCP 写入的进度/结论 2 秒自刷）+ 评论
 // 输入行 + 图片/文件附件（粘贴图片、原生拖放、系统文件选择）。
 // 布局对应旧 GUI detailDrawer：动态最上（AI 回路主内容），附件其后。
+// 动态区（2026-12-16）：垂直时间线——按日分组，AI/人分色节点 + 连接线 + 卡片。
 import { computed, ref } from "vue";
 import { Dialogs } from "@wailsio/runtime";
 import { attachmentURL, beginEdit, closeDetail, detailComments, detailTaskId, postComment, attachImagePaths, attachFilePaths, pasteImage, removeAttachment } from "../detail";
 import { flatTasks, result, toast } from "../state";
-import { fmtDateTime } from "../format";
+import { fmtDateTime, fmtDate } from "../format";
+import type { Comment } from "../format";
 import { describeCron } from "../recurrence";
 
 const task = computed(() => {
@@ -101,6 +103,63 @@ function fileSize(n: number): string {
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+// ---------- 动态时间线（按日分组） ----------
+// detailComments 已是升序；按本地日历日切组，组内倒序（最新在上）便于阅读。
+interface TimelineDay {
+    key: string;
+    label: string;
+    items: Comment[];
+}
+const timeline = computed<TimelineDay[]>(() => {
+    const days: TimelineDay[] = [];
+    const index = new Map<string, TimelineDay>();
+    for (const c of detailComments.value) {
+        const key = fmtDate(c.CreatedAt);
+        let day = index.get(key);
+        if (!day) {
+            day = { key, label: dayLabel(c.CreatedAt), items: [] };
+            index.set(key, day);
+            days.push(day);
+        }
+        day.items.push(c);
+    }
+    for (const day of days) day.items.reverse();
+    return days.reverse();
+});
+
+// 组标题：今天 / 昨天 / 其余「M月d日（dddd）」。
+function dayLabel(ms: number): string {
+    const d = new Date(ms);
+    const now = new Date();
+    const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = (startOf(now) - startOf(d)) / 86400000;
+    if (diff === 0) return "今天";
+    if (diff === 1) return "昨天";
+    const week = ["日", "一", "二", "三", "四", "五", "六"][d.getDay()];
+    return `${d.getMonth() + 1}月${d.getDate()}日（周${week}）`;
+}
+
+// "HH:mm" 24 小时制（时间线节点旁的紧凑时间）。
+function fmtTime(ms: number): string {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// 节点首字：作者名首字符（AI → "AI" 全展示，人名取首字）。
+function authorGlyph(author: string): string {
+    if (/^AI$/i.test(author.trim())) return "AI";
+    return [...author.trim()][0] ?? "?";
+}
+
+// 相对时间提示（title 悬浮）：x 分钟前 / x 小时前 / 超过一天给完整时间。
+function relativeTime(ms: number): string {
+    const diff = Date.now() - ms;
+    if (diff < 60_000) return "刚刚";
+    if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+    if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+    return fmtDateTime(ms);
+}
+
 // 原生拖放由 Go 侧转「files-dropped」事件（目标带 id="detail-dropzone"）。
 // 这里暴露当前任务 id 给全局监听器（main.ts / state.ts 使用）。
 defineExpose({ taskId: detailTaskId });
@@ -154,17 +213,29 @@ defineExpose({ taskId: detailTaskId });
                 </div>
             </section>
 
-            <!-- 任务动态（AI 协作回路） -->
+            <!-- 任务动态（AI 协作回路）：垂直时间线，按日分组 -->
             <section class="section">
                 <h4 class="section-title">动态 <span class="count">{{ detailComments.length }}</span></h4>
                 <p v-if="detailComments.length === 0" class="muted empty-hint">还没有动态；AI 的进度回报与你的评论都会出现在这里</p>
-                <div v-for="c in detailComments" :key="c.ID" class="comment">
-                    <div class="comment-head">
-                        <span class="author">{{ c.Author }}</span>
-                        <span v-if="c.Source === 'mcp'" class="pill source">MCP</span>
-                        <span class="muted when">{{ fmtDateTime(c.CreatedAt) }}</span>
+                <div v-for="day in timeline" :key="day.key" class="tl">
+                    <div class="tl-day">
+                        <span class="tl-day-dot" aria-hidden="true"></span>
+                        <span class="tl-day-label">{{ day.label }}</span>
+                        <span class="tl-day-line" aria-hidden="true"></span>
                     </div>
-                    <p class="comment-body">{{ c.Body }}</p>
+                    <ol class="tl-items">
+                        <li v-for="c in day.items" :key="c.ID" class="tl-item" :class="{ ai: c.Source === 'mcp' }">
+                            <span class="tl-node" :title="c.Author" aria-hidden="true">{{ authorGlyph(c.Author) }}</span>
+                            <div class="tl-card">
+                                <div class="tl-head">
+                                    <span class="tl-author">{{ c.Author }}</span>
+                                    <span v-if="c.Source === 'mcp'" class="pill source">MCP</span>
+                                    <span class="tl-time" :title="relativeTime(c.CreatedAt)">{{ fmtTime(c.CreatedAt) }}</span>
+                                </div>
+                                <p class="tl-body">{{ c.Body }}</p>
+                            </div>
+                        </li>
+                    </ol>
                 </div>
             </section>
         </div>
@@ -219,13 +290,78 @@ defineExpose({ taskId: detailTaskId });
 .section-title { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
 .count { font-weight: 400; }
 .empty-hint { font-size: 12px; line-height: 1.5; }
-.comment { margin-bottom: 10px; }
-.comment-head { display: flex; align-items: center; gap: 6px; }
-.author { font-size: 12px; font-weight: 600; }
-.when { font-size: 11px; }
-.comment-body { margin: 2px 0 0; white-space: pre-wrap; line-height: 1.5; font-size: 13px; }
-.pill.source { background: var(--hover); color: var(--muted); font-size: 10px; padding: 1px 6px; }
 .dropzone { border: 1px dashed var(--border); border-radius: 8px; padding: 10px; }
+
+/* ---------- 动态时间线（按日分组；AI/人 分色节点 + 连接线 + 卡片） ---------- */
+.tl { margin-bottom: 4px; }
+/* 日组标题行：日期点 + 标签 + 横线补位 */
+.tl-day { display: flex; align-items: center; gap: 8px; margin: 10px 0 8px; }
+.tl-day-dot {
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+    background: var(--border-strong);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-strong) 25%, transparent);
+}
+.tl-day-label {
+    font-size: 11.5px; font-weight: 650; color: var(--muted);
+    letter-spacing: 0.02em; flex-shrink: 0;
+}
+.tl-day-line { flex: 1; height: 1px; background: var(--border); opacity: 0.7; }
+/* 条目列：左侧 28px 节点轨道，连接线用 li::before 串起来 */
+.tl-items { list-style: none; margin: 0; padding: 0; }
+.tl-item {
+    position: relative;
+    display: grid; grid-template-columns: 28px minmax(0, 1fr);
+    padding-bottom: 10px;
+}
+/* 连接线：从节点圆心垂到下一节点（末条不画，用 .tl-item:last-child 截断） */
+.tl-item::before {
+    content: ""; position: absolute;
+    left: 13.5px; top: 26px; bottom: -2px; width: 2px;
+    background: var(--border);
+    border-radius: 1px;
+}
+.tl-item:last-child::before { display: none; }
+/* 节点：AI = 渐变主色圆片；人 = 中性描边圆片 */
+.tl-node {
+    align-self: start; justify-self: center;
+    width: 28px; height: 28px; border-radius: 9px;
+    display: grid; place-items: center;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.02em;
+    position: relative; z-index: 1;
+    background: var(--hover); color: var(--muted);
+    border: 1px solid var(--border-strong);
+}
+.tl-item.ai .tl-node {
+    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+    color: var(--primary-text);
+    border-color: transparent;
+    box-shadow: 0 0 0 3px var(--primary-soft);
+}
+/* 内容卡片 */
+.tl-card {
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--hover) 45%, transparent);
+    padding: 8px 11px;
+    transition: border-color .12s, box-shadow .12s;
+}
+.tl-card:hover {
+    border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+    box-shadow: var(--shadow-sm);
+}
+.tl-item.ai .tl-card { border-left: 2px solid var(--primary); }
+.tl-head { display: flex; align-items: baseline; gap: 7px; margin-bottom: 3px; }
+.tl-author { font-size: 12px; font-weight: 650; color: var(--text); }
+.tl-time {
+    margin-left: auto; font-size: 11px; color: var(--faint);
+    font-variant-numeric: tabular-nums; flex-shrink: 0;
+}
+.tl-body {
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+    line-height: 1.6; font-size: 12.5px; color: var(--text);
+}
+.pill.source { background: var(--primary-soft); color: var(--primary); font-size: 10px; padding: 1px 6px; }
 .attachment-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hint { font-size: 11px; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
