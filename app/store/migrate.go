@@ -238,8 +238,25 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages (session_id, c
 //     正文，其余二进制文件给出落盘路径（助手可经 run_command 读取）。
 //   - 不存 base64：content 列有 20 万字符上限，图片数据只在请求时从磁盘现读。
 
+// v19（2026-12-17，本地备份）：新增 backup_config 单行表。
+//   - 备份产物是数据目录下 todo-YYYYMMDD-HHMMSS.db 一致性快照（VACUUM INTO，
+//     见 backup.go），读写与主库同目录同权限，不另设备份目录。
+//   - enabled = 每日自动备份巡检开关（启动时检查，≥24h 才补一次；0 = 关，
+//     手动备份不受影响）；keep = 滚动保留份数，应用层钳制 1~30。
+//   - 与 app_prefs 分表原因同 ai_config：app_prefs 由前端 SavePrefs 全量
+//     覆盖，两个写入方共用一行会互相覆盖；本表写方只有设置页经 TaskService。
+//     MCP 模式不读写本表（备份是纯 GUI 侧能力）。
+const schemaV19 = `
+CREATE TABLE IF NOT EXISTS backup_config (
+    id         INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    keep       INTEGER NOT NULL DEFAULT 7,
+    updated_at INTEGER NOT NULL
+);
+`
+
 // 当前最新 schema 版本。
-const latestVersion = 18
+const latestVersion = 19
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -277,6 +294,7 @@ var migrationSteps = []migrationStep{
 	{version: 16, alter: &alterStep{"ai_config", "run_command_enabled", "INTEGER NOT NULL DEFAULT 1"}},
 	{version: 17, alter: &alterStep{"tasks", "recurrence", "TEXT"}},
 	{version: 18, alter: &alterStep{"ai_messages", "attachments_json", "TEXT"}},
+	{version: 19, schema: schemaV19},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

@@ -116,6 +116,10 @@ func Run(version string) {
 	startMobileServer(repo)
 	defer closeMobileServer()
 
+	// 每日备份巡检（2026-12-17）：启动后异步补一次到期备份；失败只记 stderr，
+	// 不弹窗不打断启动。语义在 store（≥24h 节流由巡检侧判断，见 backup.go）。
+	go backupPatrol(repo)
+
 	// 单实例防多开：GUI 分支第一步。二次启动的进程把命令行交给首实例后即退出，
 	// 首实例收到通知把主窗口唤到前台（与旧 GUI 的 viva/app/singleinstance 语义同构）。
 	app := application.New(application.Options{

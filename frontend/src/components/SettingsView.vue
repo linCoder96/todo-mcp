@@ -158,10 +158,80 @@ async function changeStorage() {
     }
 }
 
+// ---------- 本地备份（2026-12-17，backup_config v19 + 数据目录 todo-*.db）----------
+
+type BackupInfoT = { Name: string; Size: number; At: number };
+
+const backupEnabled = ref(true);
+const backupKeep = ref(7);
+const backupList = ref<BackupInfoT[]>([]);
+const backupBusy = ref(false); // 立即备份进行中
+const backupSaved = ref(false); // 「已保存」闪现标记
+
+async function loadBackup() {
+    try {
+        const cfg = await api.BackupConfig();
+        if (cfg) {
+            backupEnabled.value = cfg.Enabled;
+            backupKeep.value = cfg.Keep;
+        }
+        backupList.value = ((await api.ListBackups()) ?? []).filter(Boolean) as BackupInfoT[];
+    } catch {
+        // 备份功能不可用：UI 保持默认值，操作时会报具体错误
+    }
+}
+
+async function saveBackupConfig() {
+    try {
+        await api.SaveBackupConfig({
+            Enabled: backupEnabled.value,
+            Keep: Math.min(30, Math.max(1, Math.round(backupKeep.value) || 1)),
+            UpdatedAt: 0,
+        });
+        backupSaved.value = true;
+        setTimeout(() => (backupSaved.value = false), 1500);
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
+function backupTime(at: number): string {
+    const d = new Date(at);
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+async function backupNow() {
+    if (backupBusy.value) return;
+    backupBusy.value = true;
+    try {
+        await api.BackupNow();
+        toast("备份完成", "ok");
+        backupList.value = ((await api.ListBackups()) ?? []).filter(Boolean) as BackupInfoT[];
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        backupBusy.value = false;
+    }
+}
+
+async function deleteBackup(name: string) {
+    const ok = await confirmAction(`删除备份 ${name}？此操作不可恢复。`, "删除");
+    if (!ok) return;
+    try {
+        await api.DeleteBackup(name);
+        backupList.value = backupList.value.filter((b) => b.Name !== name);
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    }
+}
+
 onMounted(async () => {
     // 主题回填已由 state.init() 经 theme.ts 完成（启动早于本页挂载），无需重复读。
     // 数据存放位置（当前路径与数据库大小）
     await loadStorage();
+    // 备份设置与备份列表（2026-12-17）
+    await loadBackup();
     // 移动端连接信息（扫码卡片）：失败时静默，按未启用兜底。
     try {
         const info = await api.MobileInfo();
@@ -596,6 +666,54 @@ function openReleasePage() {
                     切换后 GUI 与 MCP 共用新位置。若 AI 客户端已连接 MCP，切换后请重启该客户端（或重新加载 MCP 服务），让新的 MCP 进程读到新位置。
                     目标目录已有 <code>todo.db</code> 时将直接采用该目录的数据（可用于从备份恢复），不会覆盖它。
                 </p>
+
+                <h4 class="appearance-sub">本地备份</h4>
+                <p class="section-hint">
+                    每天首次启动时自动备份一次数据库，快照存放在数据目录的 <code>backups/</code> 子文件夹（独立文件，不与正本混放）。
+                </p>
+                <div class="backup-row">
+                    <label class="backup-switch-label">
+                        <input
+                            v-model="backupEnabled"
+                            type="checkbox"
+                            class="backup-switch"
+                            aria-label="每日自动备份"
+                            @change="saveBackupConfig"
+                        />
+                        <span>每日自动备份</span>
+                    </label>
+                    <label class="backup-keep-label">
+                        保留
+                        <input
+                            v-model.number="backupKeep"
+                            class="appearance-input backup-keep-input"
+                            type="number"
+                            min="1"
+                            max="30"
+                            aria-label="备份保留份数"
+                            @change="saveBackupConfig"
+                        />
+                        份（1~30）
+                    </label>
+                    <span v-if="backupSaved" class="backup-saved">已保存</span>
+                </div>
+                <div class="update-actions">
+                    <button class="small ghost" @click="api.OpenBackupsDir().catch(() => {})">打开备份目录</button>
+                    <button class="small primary" :disabled="backupBusy" @click="backupNow">
+                        {{ backupBusy ? "备份中…" : "立即备份" }}
+                    </button>
+                </div>
+
+                <div v-if="backupList.length" class="backup-list">
+                    <div v-for="b in backupList" :key="b.Name" class="backup-item">
+                        <code class="backup-name">{{ b.Name }}</code>
+                        <span class="backup-meta">{{ backupTime(b.At) }} · {{ formatBytes(b.Size) }}</span>
+                        <button class="small ghost backup-del" @click="deleteBackup(b.Name)">删除</button>
+                    </div>
+                </div>
+                <p class="section-hint storage-note">
+                    恢复方法：关闭本应用，把 <code>backups/</code> 里的备份文件重命名为 <code>todo.db</code> 替换数据目录里的同名文件（或把备份复制到一个空目录后用「更改位置 → 直接使用」切换过去），再启动应用。
+                </p>
             </section>
 
             <section
@@ -1023,6 +1141,27 @@ function openReleasePage() {
 .storage-badge.custom { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
 .storage-meta { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--faint); margin-bottom: 10px; word-break: break-all; }
 .storage-note code { font-size: 11.5px; }
+
+/* 本地备份（2026-12-17）：开关 + 保留份数 + 备份列表 */
+.backup-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.backup-switch-label { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text); cursor: pointer; }
+.backup-switch { accent-color: var(--primary); width: 15px; height: 15px; cursor: pointer; }
+.backup-keep-label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--faint); }
+.backup-keep-input { width: 64px; padding: 4px 8px; }
+.backup-saved { font-size: 12px; color: var(--primary); }
+.backup-list { display: flex; flex-direction: column; margin-top: 4px; border-top: 1px solid var(--border); }
+.backup-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 2px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+.backup-name { color: var(--text); font-size: 12px; word-break: break-all; }
+.backup-meta { flex: 1; color: var(--faint); font-size: 12px; white-space: nowrap; }
+.backup-del { color: var(--faint); }
+.backup-del:hover { color: var(--danger); }
 
 /* 本地接入安装说明：步骤编号 + 可复制 JSON 配置块 */
 .install { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }

@@ -1466,3 +1466,89 @@ const $$createType15 = TaskFile.createFrom;
 const $$createType16 = $Create.Array($$createType15);
 const $$createType17 = $Create.Nullable($$createType12);
 const $$createType18 = $Create.Nullable($$createType17);
+
+/**
+ * BackupConfig 是备份设置（v19 backup_config 单行表；无配置返回默认）。
+ */
+export class BackupConfig {
+    /**
+     * 每日自动备份巡检开关（启动时检查，≥24h 才补一次）
+     */
+    "Enabled": boolean;
+
+    /**
+     * 滚动保留份数，钳制 1~30
+     */
+    "Keep": number;
+
+    /**
+     * 由 store 写入（UnixMilli），调用方无需设置
+     */
+    "UpdatedAt": number;
+
+    /** Creates a new BackupConfig instance. */
+    constructor($$source: Partial<BackupConfig> = {}) {
+        if (!("Enabled" in $$source)) {
+            this["Enabled"] = false;
+        }
+        if (!("Keep" in $$source)) {
+            this["Keep"] = 0;
+        }
+        if (!("UpdatedAt" in $$source)) {
+            this["UpdatedAt"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BackupConfig instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BackupConfig {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BackupConfig($$parsedSource as Partial<BackupConfig>);
+    }
+}
+
+/**
+ * BackupInfo 是一条备份的元数据（设置页列表回显）。
+ */
+export class BackupInfo {
+    /**
+     * 文件名 todo-YYYYMMDD-HHMMSS.db
+     */
+    "Name": string;
+
+    /**
+     * 字节数
+     */
+    "Size": number;
+
+    /**
+     * 备份时间（UnixMilli，取自文件名）
+     */
+    "At": number;
+
+    /** Creates a new BackupInfo instance. */
+    constructor($$source: Partial<BackupInfo> = {}) {
+        if (!("Name" in $$source)) {
+            this["Name"] = "";
+        }
+        if (!("Size" in $$source)) {
+            this["Size"] = 0;
+        }
+        if (!("At" in $$source)) {
+            this["At"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BackupInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): BackupInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BackupInfo($$parsedSource as Partial<BackupInfo>);
+    }
+}

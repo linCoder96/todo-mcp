@@ -225,6 +225,53 @@ export function AppVersion(): $CancellablePromise<string> {
 }
 
 /**
+ * BackupConfig 读取备份设置（无配置返回默认：开启、保留 7 份）。
+ */
+export function BackupConfig(): $CancellablePromise<store$0.BackupConfig | null> {
+    return $Call.ByID(2112546454).then(($result: any) => {
+        return $$createType40($result);
+    });
+}
+
+/**
+ * BackupNow 立即做一次备份，返回备份文件名。
+ */
+export function BackupNow(): $CancellablePromise<string> {
+    return $Call.ByID(3635172960);
+}
+
+/**
+ * DeleteBackup 删除指定备份（只认白名单名，穿越拒绝）。
+ */
+export function DeleteBackup(name: string): $CancellablePromise<void> {
+    return $Call.ByID(3213296187, name);
+}
+
+/**
+ * ListBackups 列出备份（按时间倒序）。
+ */
+export function ListBackups(): $CancellablePromise<(store$0.BackupInfo | null)[] | null> {
+    return $Call.ByID(1999233373).then(($result: any) => {
+        return $$createType43($result);
+    });
+}
+
+/**
+ * OpenBackupsDir 用资源管理器打开数据目录（备份所在处），返回目录路径。
+ * 恢复指引在设置页 UI 文案里（requirements.md Q4 口径：不做热恢复）。
+ */
+export function OpenBackupsDir(): $CancellablePromise<string> {
+    return $Call.ByID(2006055520);
+}
+
+/**
+ * SaveBackupConfig 保存备份设置（keep 越界由 store 钳制）。
+ */
+export function SaveBackupConfig(cfg: store$0.BackupConfig | null): $CancellablePromise<void> {
+    return $Call.ByID(165680267, cfg);
+}
+
+/**
  * ApplyUpdate 下载更新包并自替换当前 exe（仅 Windows；其它平台返回
  * update.ErrUnsupported）。下载进度以 update:progress 事件推前端（约每
  * 64KB 一次）；成功后发 update:done 并延迟 600ms 退出进程（让前端先渲染
@@ -580,3 +627,8 @@ const $$createType35 = store$0.ListResult.createFrom;
 const $$createType36 = $Create.Nullable($$createType35);
 const $$createType37 = store$0.TaskStats.createFrom;
 const $$createType38 = $Create.Nullable($$createType37);
+const $$createType39 = store$0.BackupConfig.createFrom;
+const $$createType40 = $Create.Nullable($$createType39);
+const $$createType41 = store$0.BackupInfo.createFrom;
+const $$createType42 = $Create.Nullable($$createType41);
+const $$createType43 = $Create.Array($$createType42);
