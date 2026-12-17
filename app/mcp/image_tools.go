@@ -103,5 +103,6 @@ func registerImageTools(reg *toolRegistry, repo *store.TaskRepo) {
 				return removeImageOut{}, businessError("删除图片失败", err)
 			}
 			return removeImageOut{Task: newTaskOut(task)}, nil
-		})
+		},
+		destructiveHint())
 }

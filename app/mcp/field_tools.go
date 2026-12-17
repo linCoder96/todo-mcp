@@ -126,7 +126,8 @@ func registerFieldTools(reg *toolRegistry, repo *store.TaskRepo) {
 				return listFieldsOut{}, fieldBusinessError("查询字段失败", err)
 			}
 			return listFieldsOut{Fields: newFieldOuts(fields)}, nil
-		})
+		},
+		readOnlyHint())
 
 	addTypedTool(reg, "update_field", "部分更新字段：只修改出现的字段（name/display/options/position），类型不可变",
 		updateFieldSchema, updateFieldSchema,
@@ -183,7 +184,8 @@ func registerFieldTools(reg *toolRegistry, repo *store.TaskRepo) {
 				return fieldOut{}, fieldBusinessError("删除字段失败", err)
 			}
 			return newFieldOut(field, false), nil
-		})
+		},
+		destructiveHint())
 }
 
 // derefInt 解引用 int 指针；nil → 0。

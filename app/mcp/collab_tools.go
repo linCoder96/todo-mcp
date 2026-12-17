@@ -77,7 +77,8 @@ func registerCollabTools(reg *toolRegistry, repo *store.TaskRepo) {
 				return listCommentsOut{}, businessError("查询动态失败", err)
 			}
 			return listCommentsOut{Comments: newCommentOuts(comments)}, nil
-		})
+		},
+		readOnlyHint())
 
 	addTypedTool(reg, "get_stats",
 		"任务概览统计：总数/进行中/已完成/逾期/今天到期/已归档/优先级分布（未归档为总口径，与 GUI 仪表盘一致）",
@@ -103,5 +104,6 @@ func registerCollabTools(reg *toolRegistry, repo *store.TaskRepo) {
 				},
 			}
 			return out, nil
-		})
+		},
+		readOnlyHint())
 }

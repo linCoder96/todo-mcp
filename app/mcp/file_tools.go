@@ -134,5 +134,6 @@ func registerFileTools(reg *toolRegistry, repo *store.TaskRepo) {
 				return removeFileOut{}, businessError("删除文件失败", err)
 			}
 			return removeFileOut{Task: newTaskOut(task)}, nil
-		})
+		},
+		destructiveHint())
 }

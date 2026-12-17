@@ -21,7 +21,7 @@ todo-mcp 是一个**单 exe 双模式**的跨平台桌面应用(Windows / macOS 
         └────────────┘
 ```
 
-- MCP 服务器名:`todo`,版本 `v0.2.0`,传输为 stdio(换行分隔的 JSON-RPC)。
+- MCP 服务器名:`todo`,版本 `v0.9.0`,传输为 stdio(换行分隔的 JSON-RPC)。
 - stdout 是协议通道,**日志一律走 stderr**(`[todo-mcp]` 前缀),排错时在客户端的日志里找。
 - MCP 进程的生命周期由宿主客户端管理:启动、重启、stdin 关闭(EOF)即退出。
 - 单实例锁只作用于 GUI 模式;MCP 是独立进程,**可与 GUI 同时运行**(这正是设计场景)。
@@ -177,7 +177,7 @@ npx @modelcontextprotocol/inspector
 预期输出(节选,已实测):
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"logging":{},"tools":{"listChanged":true}},"protocolVersion":"2025-03-26","serverInfo":{"name":"todo","version":"v0.3.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"logging":{},"tools":{"listChanged":true}},"protocolVersion":"2025-03-26","serverInfo":{"name":"todo","version":"v0.9.0"}}}
 {"jsonrpc":"2.0","id":2,"result":{...,"tools":[{"name":"archive_task",...}, {"name":"create_task",...}, ...]}}
 ```
 
@@ -245,6 +245,22 @@ npx @modelcontextprotocol/inspector
 | `batch_complete` | 把多个任务标记为已完成(1~200 个):`ids` 数组。每条独立成败 |
 
 批量工具省去 AI 逐条调用的往返。批量**语义在 MCP 层编排**(循环调用既有 store 方法),不新增 store 行为;单条失败降级为该条 `error`、不打断整批。批量建任务时,物理顺序与 `tasks` 数组顺序一致。
+
+### 工具注解(v0.9.0)
+
+工具定义附带 MCP 标准注解(annotations),供支持的客户端做调用前确认与展示:
+
+- **只读提示**(`readOnlyHint=true`):`list_tasks` / `list_comments` / `list_fields` / `get_stats`
+- **破坏性提示**(`destructiveHint=true`):`remove_task` / `remove_field` / `remove_image` / `remove_file`——物理删除不可恢复,`remove_task` 还会级联删子任务;客户端应在执行前向用户确认
+
+其余工具(创建/更新/开始/完成/附件/批量)不带注解,保持中性。注解只是提示,不改变任何工具的参数与行为;不支持注解的客户端完全无感。
+
+### 协作 prompt 与只读资源(v0.9.0)
+
+除 24 个工具外,server 另注册 **1 个 prompt** 与 **1 个只读资源**(不计入工具数):
+
+- **prompt `collaboration-loop`**(协作回路指引):`prompts/get` 取回一条用户角色消息,引导 AI 概览(`get_stats`)→ 认领(`start_task`)→ 记进度(`add_comment`)→ 交回(`complete_task`),并强调删除前确认、先查再答。客户端 `prompts/list` 可见。
+- **resource `todo://overview`**(任务概览):`resources/read` 返回 JSON,与 `get_stats` 出参同口径(`total`/`active`/`completed`/`overdue`/`due_today`/`archived`/`by_priority`)。客户端零配置即可读取任务全貌。
 
 ---
 

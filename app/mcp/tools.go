@@ -106,6 +106,18 @@ func invalidParams(format string, args ...any) error {
 	}
 }
 
+// readOnlyHint 构造只读工具注解（2026-12-16 R1）：不修改环境的查询类工具。
+func readOnlyHint() *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{ReadOnlyHint: true}
+}
+
+// destructiveHint 构造破坏性工具注解（2026-12-16 R1）：物理删除、不可恢复，
+// 支持注解的客户端可在调用前二次确认。
+func destructiveHint() *mcp.ToolAnnotations {
+	destructive := true
+	return &mcp.ToolAnnotations{DestructiveHint: &destructive}
+}
+
 func resolveSchema(raw string) *jsonschema.Resolved {
 	var schema jsonschema.Schema
 	if err := json.Unmarshal([]byte(raw), &schema); err != nil {
@@ -136,6 +148,11 @@ type ToolDef struct {
 	// InputSchema 是 advertise 给 MCP client 的 JSON Schema 原文（与
 	// design.md §4 逐字一致；数值边界作为给 agent 的文档提示保留）。
 	InputSchema string
+	// Annotations 是 2026-12-16 协作增强（R1）的 MCP 工具注解：
+	// ReadOnlyHint（查询类）与 DestructiveHint（删除类）给支持注解的
+	// 客户端做调用前确认/展示的提示。纯提示、零语义变更；nil = 无注解，
+	// GUI 内 AI 引擎（app/ai）进程内直调不受影响。
+	Annotations *mcp.ToolAnnotations
 	// invoke 是擦除类型后的执行入口，内部走与 stdio 完全相同的「校验 →
 	// 解码 → 业务执行 → 打包」管道。错误分两类：
 	//   - *jsonrpc.Error（-32602）：参数错误，stdio 下作为协议错误返回，
@@ -173,12 +190,18 @@ func addTypedTool[In, Out any](
 	name, description, schema, validation string,
 	validate func(In) error,
 	run func(context.Context, In) (Out, error),
+	annotations ...*mcp.ToolAnnotations,
 ) {
 	resolved := resolveSchema(validation)
+	var anno *mcp.ToolAnnotations
+	if len(annotations) > 0 {
+		anno = annotations[0]
+	}
 	reg.add(&ToolDef{
 		Name:        name,
 		Description: description,
 		InputSchema: schema,
+		Annotations: anno,
 		invoke: func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
 			var decoded any = map[string]any{}
 			if len(raw) > 0 {
@@ -259,6 +282,7 @@ func registerDef(server *mcp.Server, def *ToolDef) {
 		Name:        def.Name,
 		Description: def.Description,
 		InputSchema: json.RawMessage(def.InputSchema),
+		Annotations: def.Annotations,
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var raw json.RawMessage
 		if req.Params != nil {
@@ -356,7 +380,8 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 				return listOut{}, businessError("查询任务失败", err)
 			}
 			return resultToOut(result, query), nil
-		})
+		},
+		readOnlyHint())
 	addTypedTool(reg, "update_task", "部分更新任务：只修改出现的字段，未出现的字段保持原值", updateTaskSchema, updateTaskSchema,
 		func(in updateInput) error {
 			patch := in.Patch
@@ -499,6 +524,7 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 			}
 			return out, nil
 		},
+		destructiveHint(),
 	)
 
 	registerFieldTools(reg, repo)

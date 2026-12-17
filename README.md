@@ -123,7 +123,7 @@ go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o to
 }
 ```
 
-重启客户端后即可让 AI 调用 `todo` 的 22 个工具。**ZCode / Cursor / Windsurf / MCP Inspector 的完整配置、部署后验证（含零依赖命令行冒烟测试）见 [docs/mcp.md](docs/mcp.md)**。
+重启客户端后即可让 AI 调用 `todo` 的 24 个工具。**ZCode / Cursor / Windsurf / MCP Inspector 的完整配置、部署后验证（含零依赖命令行冒烟测试）见 [docs/mcp.md](docs/mcp.md)**。
 
 > 小技巧：给 MCP 配 `"env"` 重定向数据目录可让它操作隔离的测试库，与 GUI 的真实库互不干扰：Windows 用 `{"APPDATA": "D:\\tmp\\todo-test"}`，Linux 用 `{"XDG_CONFIG_HOME": "/tmp/todo-test"}`，macOS 用 `{"HOME": "/tmp/todo-test"}`。
 
@@ -145,7 +145,7 @@ go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o to
 ├── main.go          # 进程入口：按 --mcp 参数分发到 MCP 或 GUI（web）模式
 ├── app/
 │   ├── guiweb/      # Wails v3 壳 + store 绑定 + /attachment 路由 + 2 秒外部写同步
-│   ├── mcp/         # MCP 服务器（stdio JSON-RPC，22 个工具的 schema 与分发）
+│   ├── mcp/         # MCP 服务器（stdio JSON-RPC，24 个工具的 schema 与分发）
 │   └── store/       # SQLite 仓储层（GUI 与 MCP 共用同一套语义）
 ├── frontend/        # Vue 3 + Vite + TS web 前端（src/wailsjs 为生成的 bindings）
 │   └── src/         # App.vue / 组件 / format/query/calendar/dashboard 纯逻辑 + 单测

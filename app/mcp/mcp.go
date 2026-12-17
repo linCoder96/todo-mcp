@@ -13,6 +13,10 @@ import (
 	"todo-mcp/app/store"
 )
 
+// serverVersion 是 MCP server 对外版本口径（initialize 返回）。与 GUI 应用
+// 版本同步维护：发布 vX.Y.Z 时此处一并更新（独立常量，不引 GUI 包）。
+const serverVersion = "v0.9.0"
+
 // Run 启动 stdio MCP server，返回进程退出码。
 // 进程生命周期由宿主 agent 管理：stdin EOF → Run 返回 → 进程退出。
 func Run() int {
@@ -25,8 +29,10 @@ func Run() int {
 	}
 	defer db.Close()
 
-	server := mcp.NewServer(&mcp.Implementation{Name: "todo", Version: "v0.3.0"}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: "todo", Version: serverVersion}, nil)
 	registerTools(server, store.NewTaskRepo(db))
+	registerCollabPrompt(server)
+	registerOverviewResource(server, store.NewTaskRepo(db))
 
 	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		logger.Printf("MCP 服务异常退出: %v", err)

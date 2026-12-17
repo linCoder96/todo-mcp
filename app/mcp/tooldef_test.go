@@ -118,3 +118,34 @@ func TestInvokeToolErrorClassification(t *testing.T) {
 		t.Fatalf("未知工具应是 -32602: %v", err)
 	}
 }
+
+// TestToolDefAnnotations（2026-12-16 R1）：ToolDef 层的注解断言——GUI 内 AI
+// 引擎（app/ai）消费 BuildToolDefs 的同一份定义，注解随定义走、直调不受影响。
+func TestToolDefAnnotations(t *testing.T) {
+	defs := newToolDefRepo(t)
+	byName := map[string]*ToolDef{}
+	for _, def := range defs {
+		byName[def.Name] = def
+	}
+
+	readOnly := []string{"list_tasks", "list_comments", "list_fields", "get_stats"}
+	for _, name := range readOnly {
+		def := byName[name]
+		if def.Annotations == nil || !def.Annotations.ReadOnlyHint {
+			t.Fatalf("%s 应带 ReadOnlyHint=true", name)
+		}
+	}
+	destructive := []string{"remove_task", "remove_field", "remove_image", "remove_file"}
+	for _, name := range destructive {
+		def := byName[name]
+		if def.Annotations == nil || def.Annotations.DestructiveHint == nil || !*def.Annotations.DestructiveHint {
+			t.Fatalf("%s 应带 DestructiveHint=true", name)
+		}
+	}
+	// 普通写操作不带注解（中性），GUI 直调路径零变化
+	for _, name := range []string{"create_task", "update_task", "add_comment", "batch_create"} {
+		if def := byName[name]; def.Annotations != nil {
+			t.Fatalf("%s 不应带注解", name)
+		}
+	}
+}
