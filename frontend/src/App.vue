@@ -207,7 +207,7 @@ const footerStats = computed(() => {
         </div>
         <CalendarView v-else-if="activeSection === '日历'" class="main-panel" />
         <DashboardView v-else-if="activeSection === '仪表盘'" class="main-panel" />
-        <NotesView v-else-if="activeSection === '笔记'" class="main-panel" />
+        <NotesView v-else-if="activeSection === '笔记'" />
         <SettingsView v-else-if="activeSection === '设置'" class="main-panel" />
         <DetailDrawer />
         <ChatPanel />

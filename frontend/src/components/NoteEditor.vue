@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // 笔记编辑器：CodeMirror 6（basicSetup 行号/折叠/搜索 + Markdown + SQL 围栏高亮）。
 // 受控组件：modelValue 回流（选择切换/外部刷新）与内部输入双向同步；主题用
-// Compartment 动态切换浅色/oneDark。插入 SQL 围栏给工具栏调用（defineExpose）。
+// Compartment 动态切换浅色/oneDark。工具栏插入动作经 format 调用（defineExpose）。
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { EditorView, basicSetup } from "codemirror";
 import { Compartment, EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { sql } from "@codemirror/lang-sql";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { noteFormatEdit, type NoteFormatAction } from "../note-logic";
 
 const props = defineProps<{ modelValue: string; dark: boolean }>();
 const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
@@ -80,12 +81,20 @@ function insertSqlBlock() {
     view.focus();
 }
 
+function format(action: NoteFormatAction) {
+    if (!view) return;
+    const range = view.state.selection.main;
+    const edit = noteFormatEdit(view.state.doc.toString(), range.from, range.to, action);
+    view.dispatch({ changes: edit.changes, selection: edit.selection });
+    view.focus();
+}
+
 onBeforeUnmount(() => {
     view?.destroy();
     view = null;
 });
 
-defineExpose({ insertSqlBlock, insertText });
+defineExpose({ insertSqlBlock, insertText, format });
 </script>
 
 <template>

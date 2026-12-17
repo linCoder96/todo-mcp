@@ -106,3 +106,141 @@ export function countStats(text: string): { chars: number; lines: number } {
     const lines = text ? text.split("\n").length : 0;
     return { chars, lines };
 }
+
+/** 笔记工具栏可插入的 Markdown 格式。 */
+export type NoteFormatAction =
+    | "h1"
+    | "h2"
+    | "h3"
+    | "bold"
+    | "italic"
+    | "inlineCode"
+    | "quote"
+    | "ul"
+    | "ol"
+    | "task"
+    | "link"
+    | "codeBlock"
+    | "table"
+    | "divider";
+
+/** CodeMirror 事务所需的编辑描述：变更与插入后选区。 */
+export interface NoteFormatEdit {
+    changes: { from: number; to: number; insert: string }[];
+    selection: { anchor: number; head: number };
+}
+
+function lineStartOf(doc: string, pos: number): number {
+    if (pos <= 0) return 0;
+    return doc.lastIndexOf("\n", pos - 1) + 1;
+}
+
+function lineEndOf(doc: string, pos: number): number {
+    const idx = doc.indexOf("\n", pos);
+    return idx < 0 ? doc.length : idx;
+}
+
+function blockRange(doc: string, from: number, to: number): { start: number; end: number } {
+    // 选区恰好结束在下一行行首时，不把下一行算进来
+    const endPos = to > from ? Math.max(from, to - 1) : to;
+    return { start: lineStartOf(doc, from), end: lineEndOf(doc, endPos) };
+}
+
+function stripLinePrefix(line: string): string {
+    return line.replace(/^(?:#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+)/, "");
+}
+
+function prefixEdit(doc: string, from: number, to: number, prefix: string, placeholder: string): NoteFormatEdit {
+    const { start, end } = blockRange(doc, from, to);
+    const block = doc.slice(start, end);
+    const insert = block.length
+        ? block
+              .split("\n")
+              .map((line) => prefix + stripLinePrefix(line))
+              .join("\n")
+        : prefix + placeholder;
+    const anchor = start + prefix.length;
+    const head = block.length ? start + insert.length : anchor + placeholder.length;
+    return { changes: [{ from: start, to: end, insert }], selection: { anchor, head } };
+}
+
+function wrapEdit(doc: string, from: number, to: number, before: string, after: string, placeholder: string): NoteFormatEdit {
+    const inner = doc.slice(from, to) || placeholder;
+    const insert = before + inner + after;
+    const anchor = from + before.length;
+    return { changes: [{ from, to, insert }], selection: { anchor, head: anchor + inner.length } };
+}
+
+function snippetEdit(
+    doc: string,
+    from: number,
+    to: number,
+    snippet: string,
+    placeholder: string,
+    afterLine: boolean,
+): NoteFormatEdit {
+    let baseFrom = from;
+    let baseTo = to;
+    if (afterLine && from === to) {
+        baseFrom = lineEndOf(doc, from);
+        baseTo = baseFrom;
+    } else {
+        const range = blockRange(doc, from, to);
+        baseFrom = range.start;
+        baseTo = range.end;
+    }
+    const lead = baseFrom > 0 && doc[baseFrom - 1] !== "\n" ? "\n" : "";
+    const tail = baseTo < doc.length && doc[baseTo] !== "\n" ? "\n" : "";
+    const insert = lead + snippet + tail;
+    let anchor = baseFrom + lead.length + snippet.length;
+    let head = anchor;
+    if (placeholder) {
+        const idx = insert.indexOf(placeholder);
+        if (idx >= 0) {
+            anchor = baseFrom + idx;
+            head = anchor + placeholder.length;
+        }
+    }
+    return { changes: [{ from: baseFrom, to: baseTo, insert }], selection: { anchor, head } };
+}
+
+/** noteFormatEdit 为工具栏动作生成编辑事务；纯字符串计算，不依赖 DOM / CodeMirror。 */
+export function noteFormatEdit(doc: string, from: number, to: number, action: NoteFormatAction): NoteFormatEdit {
+    switch (action) {
+        case "h1":
+            return prefixEdit(doc, from, to, "# ", "标题");
+        case "h2":
+            return prefixEdit(doc, from, to, "## ", "标题");
+        case "h3":
+            return prefixEdit(doc, from, to, "### ", "标题");
+        case "quote":
+            return prefixEdit(doc, from, to, "> ", "引用");
+        case "ul":
+            return prefixEdit(doc, from, to, "- ", "列表项");
+        case "ol":
+            return prefixEdit(doc, from, to, "1. ", "列表项");
+        case "task":
+            return prefixEdit(doc, from, to, "- [ ] ", "任务");
+        case "bold":
+            return wrapEdit(doc, from, to, "**", "**", "加粗文字");
+        case "italic":
+            return wrapEdit(doc, from, to, "*", "*", "斜体文字");
+        case "inlineCode":
+            return wrapEdit(doc, from, to, "`", "`", "代码");
+        case "link":
+            return wrapEdit(doc, from, to, "[", "](https://example.com)", "链接文字");
+        case "codeBlock":
+            return snippetEdit(doc, from, to, "```\n代码\n```", "代码", true);
+        case "table":
+            return snippetEdit(
+                doc,
+                from,
+                to,
+                "| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |",
+                "列1",
+                true,
+            );
+        case "divider":
+            return snippetEdit(doc, from, to, "---", "", true);
+    }
+}
