@@ -11,7 +11,17 @@ import { chatOpen } from "../chat";
 import { formatClock } from "../chat-logic";
 import { bytesToBase64, classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "../clipboard";
 import { renderNoteMD } from "../markdown";
-import { countStats, filterNoteTree, parseNoteTree, type NoteFormatAction, type NoteNode } from "../note-logic";
+import {
+    countStats,
+    decodeNoteDrag,
+    encodeNoteDrag,
+    filterNoteTree,
+    flattenFolderOptions,
+    NOTE_DRAG_MIME,
+    parseNoteTree,
+    type NoteFormatAction,
+    type NoteNode,
+} from "../note-logic";
 import NoteEditor from "./NoteEditor.vue";
 import {
     configDir,
@@ -20,6 +30,7 @@ import {
     createNote,
     deleteSelected,
     matched,
+    moveNoteTo,
     moveSelected,
     noteTree,
     query,
@@ -132,6 +143,8 @@ const activeEntry = computed(() => {
 });
 
 const canMove = computed(() => !!activeNote.value);
+// 「移动到文件夹」对话框的文件夹选项：根目录 + 全部现有文件夹（按层级缩进），不受检索过滤影响。
+const folderOptions = computed(() => flattenFolderOptions(noteTree.value?.folders ?? []));
 const previewHtml = computed(() => renderNoteMD(content.value, activeNote.value?.folder ?? ""));
 const stats = computed(() => countStats(content.value));
 const updatedClock = computed(() => formatClock(savedAt.value ?? activeEntry.value?.modTime ?? null));
@@ -230,6 +243,158 @@ async function confirmMove(): Promise<void> {
     }
 }
 
+// ---------- 右键菜单 ----------
+type MenuItem = { label: string; danger?: boolean; act: () => void };
+const menu = ref<{ x: number; y: number; row: TreeRow } | null>(null);
+const MENU_W = 148;
+
+const menuItems = computed<MenuItem[]>(() => {
+    const row = menu.value?.row;
+    if (!row) return [];
+    if (row.kind === "note") {
+        return [
+            { label: "重命名…", act: openRename },
+            { label: "移动到…", act: openMove },
+            { label: "删除", danger: true, act: () => void deleteSelected() },
+        ];
+    }
+    return [
+        { label: "新建笔记", act: () => void createNote() },
+        { label: "新建文件夹", act: () => void createFolder() },
+        { label: "重命名…", act: openRename },
+        { label: "删除", danger: true, act: () => void deleteSelected() },
+    ];
+});
+
+const menuStyle = computed<{ left?: string; top?: string }>(() => {
+    if (!menu.value) return {};
+    const h = menuItems.value.length * 30 + 12;
+    const x = Math.min(menu.value.x, window.innerWidth - MENU_W - 8);
+    const y = Math.min(menu.value.y, window.innerHeight - h - 8);
+    return { left: `${Math.max(8, x)}px`, top: `${Math.max(8, y)}px` };
+});
+
+function closeMenu(): void {
+    menu.value = null;
+}
+
+function runMenuItem(item: MenuItem): void {
+    closeMenu();
+    item.act();
+}
+
+function onMenuKeydown(e: KeyboardEvent): void {
+    if (e.key === "Escape") closeMenu();
+}
+
+/** 窗口失焦时关闭菜单，避免回焦后菜单停留在过期位置。 */
+function onWindowBlur(): void {
+    closeMenu();
+}
+
+watch(menu, (m) => {
+    if (m) {
+        window.addEventListener("keydown", onMenuKeydown);
+        window.addEventListener("blur", onWindowBlur);
+    } else {
+        window.removeEventListener("keydown", onMenuKeydown);
+        window.removeEventListener("blur", onWindowBlur);
+    }
+});
+
+/** onRowContextmenu 树行右键：先选中（菜单动作复用 selected 语义），再在光标处弹出。 */
+async function onRowContextmenu(row: TreeRow, e: MouseEvent): Promise<void> {
+    e.preventDefault();
+    if (row.kind === "note") {
+        await selectNote(row.folder, row.name);
+        // 选中失败（如脏内容保存失败）则不弹菜单，避免菜单动作作用在旧选中上。
+        const s = selected.value;
+        if (!s || s.kind !== "note" || s.folder !== row.folder || s.name !== row.name) return;
+    } else {
+        selectFolder(row.folder, row.name);
+    }
+    menu.value = { x: e.clientX, y: e.clientY, row };
+}
+
+// ---------- 拖拽移动笔记 ----------
+const dragging = ref(false);
+// null = 无；"__root__" = 树空白处（移到根目录）；其余 = 文件夹相对路径。
+const dragOver = ref<string | null>(null);
+
+function isNoteDrag(e: DragEvent): boolean {
+    return Array.from(e.dataTransfer?.types ?? []).includes(NOTE_DRAG_MIME);
+}
+
+/** acceptNoteDrag 只认内部笔记拖拽：dragover 上 preventDefault 才允许 drop。 */
+function acceptNoteDrag(e: DragEvent): boolean {
+    if (!dragging.value || !isNoteDrag(e)) return false;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    return true;
+}
+
+function onNoteDragStart(row: Extract<TreeRow, { kind: "note" }>, e: DragEvent): void {
+    dragging.value = true;
+    if (!e.dataTransfer) return;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData(NOTE_DRAG_MIME, encodeNoteDrag(row.folder, row.name));
+    // 兜底：外部不识别自定义 MIME 的应用也至少能看到文本。
+    e.dataTransfer.setData("text/plain", row.name);
+}
+
+function onNoteDragEnd(): void {
+    dragging.value = false;
+    dragOver.value = null;
+}
+
+function onFolderDragOver(row: Extract<TreeRow, { kind: "folder" }>, e: DragEvent): void {
+    if (!acceptNoteDrag(e)) return;
+    e.stopPropagation();
+    dragOver.value = row.path;
+}
+
+function onFolderDragLeave(row: Extract<TreeRow, { kind: "folder" }>, e: DragEvent): void {
+    const to = e.relatedTarget as Node | null;
+    const el = e.currentTarget as HTMLElement | null;
+    if (to && el?.contains(to)) return;
+    if (dragOver.value === row.path) dragOver.value = null;
+}
+
+async function onFolderDrop(row: Extract<TreeRow, { kind: "folder" }>, e: DragEvent): Promise<void> {
+    if (!acceptNoteDrag(e)) return;
+    e.stopPropagation();
+    const payload = decodeNoteDrag(e.dataTransfer?.getData(NOTE_DRAG_MIME) ?? "");
+    dragging.value = false;
+    dragOver.value = null;
+    if (!payload) return;
+    if (payload.folder === row.path) {
+        toast("笔记已在该文件夹", "ok");
+        return;
+    }
+    await moveNoteTo(payload, row.path);
+}
+
+/** 树空白处（含笔记行冒泡）：drop = 移到根目录。 */
+function onTreeDragOver(e: DragEvent): void {
+    if (!acceptNoteDrag(e)) return;
+    e.stopPropagation();
+    dragOver.value = "__root__";
+}
+
+async function onTreeDrop(e: DragEvent): Promise<void> {
+    if (!acceptNoteDrag(e)) return;
+    e.stopPropagation();
+    const payload = decodeNoteDrag(e.dataTransfer?.getData(NOTE_DRAG_MIME) ?? "");
+    dragging.value = false;
+    dragOver.value = null;
+    if (!payload) return;
+    if (payload.folder === "") {
+        toast("笔记已在根目录", "ok");
+        return;
+    }
+    await moveNoteTo(payload, "");
+}
+
 async function uploadImages(files: File[]): Promise<void> {
     const note = activeNote.value;
     if (!note || files.length === 0) return;
@@ -289,6 +454,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     mql?.removeEventListener("change", syncSystemTheme);
+    window.removeEventListener("keydown", onMenuKeydown);
     void saveNow();
 });
 </script>
@@ -308,14 +474,24 @@ onBeforeUnmount(() => {
                 :value="query"
                 @input="onSearchInput"
             />
-            <div class="note-tree" role="tree">
+            <div
+                class="note-tree"
+                :class="{ 'root-drop': dragOver === '__root__' }"
+                role="tree"
+                @dragover="onTreeDragOver"
+                @drop="onTreeDrop"
+            >
                 <template v-for="row in rows" :key="row.key">
                     <div
                         v-if="row.kind === 'folder'"
                         class="tree-row folder-row"
-                        :class="{ selected: isFolderSelected(row) }"
+                        :class="{ selected: isFolderSelected(row), 'drop-target': dragOver === row.path }"
                         :style="{ paddingLeft: 6 + row.depth * 14 + 'px' }"
                         @click="selectFolder(row.folder, row.name)"
+                        @contextmenu="onRowContextmenu(row, $event)"
+                        @dragover="onFolderDragOver(row, $event)"
+                        @dragleave="onFolderDragLeave(row, $event)"
+                        @drop="onFolderDrop(row, $event)"
                     >
                         <button class="fold-btn" :aria-label="isCollapsed(row.path) ? '展开' : '折叠'" @click.stop="toggleCollapse(row.path)">
                             {{ isCollapsed(row.path) ? "▸" : "▾" }}
@@ -331,7 +507,11 @@ onBeforeUnmount(() => {
                         class="tree-row note-row"
                         :class="{ selected: isNoteSelected(row) }"
                         :style="{ paddingLeft: 6 + row.depth * 14 + 20 + 'px' }"
+                        draggable="true"
                         @click="selectNote(row.folder, row.name)"
+                        @contextmenu="onRowContextmenu(row, $event)"
+                        @dragstart="onNoteDragStart(row, $event)"
+                        @dragend="onNoteDragEnd"
                     >
                         <svg class="row-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                             <path d="M5 2.5h6.5L15.5 6.5V17a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z" />
@@ -441,17 +621,48 @@ onBeforeUnmount(() => {
         <div v-if="moveOpen" class="modal-overlay" @click.self="moveOpen = false">
             <div class="modal-card">
                 <h3>移动到文件夹</h3>
-                <input
-                    v-model="moveValue"
-                    class="modal-input"
-                    placeholder="目标文件夹（留空 = 根目录，如：工作/周报）"
-                    @keydown.enter.prevent="confirmMove"
-                />
+                <div class="move-list" role="listbox" aria-label="目标文件夹">
+                    <button
+                        class="move-item"
+                        :class="{ active: moveValue === '' }"
+                        role="option"
+                        :aria-selected="moveValue === ''"
+                        @click="moveValue = ''"
+                    >
+                        根目录
+                    </button>
+                    <button
+                        v-for="opt in folderOptions"
+                        :key="opt.path"
+                        class="move-item"
+                        :class="{ active: moveValue === opt.path }"
+                        role="option"
+                        :aria-selected="moveValue === opt.path"
+                        :style="{ paddingLeft: 12 + opt.depth * 16 + 'px' }"
+                        @click="moveValue = opt.path"
+                    >
+                        {{ opt.name }}
+                    </button>
+                </div>
                 <div class="modal-actions">
                     <button class="small ghost" @click="moveOpen = false">取消</button>
                     <button class="small primary" :disabled="moveBusy" @click="confirmMove">确定</button>
                 </div>
             </div>
+        </div>
+
+        <div v-if="menu" class="ctx-overlay" @click="closeMenu" @contextmenu.prevent="closeMenu"></div>
+        <div v-if="menu" class="ctx-menu" :style="menuStyle" role="menu">
+            <button
+                v-for="item in menuItems"
+                :key="item.label"
+                class="ctx-item"
+                :class="{ danger: item.danger }"
+                role="menuitem"
+                @click="runMenuItem(item)"
+            >
+                {{ item.label }}
+            </button>
         </div>
     </div>
 </template>
@@ -866,5 +1077,86 @@ button:disabled {
     justify-content: flex-end;
     gap: 8px;
     margin-top: 14px;
+}
+
+/* ---------- 右键菜单与拖拽移动 ---------- */
+.ctx-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+}
+.ctx-menu {
+    position: fixed;
+    z-index: 91;
+    min-width: 148px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-md);
+}
+.ctx-item {
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+.ctx-item:hover {
+    background: var(--hover);
+}
+.ctx-item.danger {
+    color: var(--danger);
+}
+.tree-row.drop-target {
+    outline: 1.5px dashed var(--primary);
+    outline-offset: -1.5px;
+    background: var(--primary-soft);
+}
+.note-tree.root-drop {
+    outline: 1.5px dashed var(--primary);
+    outline-offset: -3px;
+    border-radius: var(--radius-sm);
+}
+
+/* ---------- 移动对话框文件夹列表 ---------- */
+.move-list {
+    max-height: 264px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+.move-item {
+    height: 30px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+.move-item:hover {
+    background: var(--hover);
+}
+.move-item.active {
+    background: var(--primary-soft);
+    color: var(--primary);
 }
 </style>

@@ -254,26 +254,34 @@ export async function renameSelected(newName: string): Promise<boolean> {
     }
 }
 
-/** moveSelected 移动当前选中的笔记到目标文件夹（"" = 根目录）；返回是否成功。 */
-export async function moveSelected(newFolder: string): Promise<boolean> {
-    const s = selected.value;
-    if (!s || s.kind !== "note") return false;
+/** moveNoteTo 移动指定笔记到目标文件夹（"" = 根目录）；返回是否成功。拖拽移动未选中笔记也走这里。 */
+export async function moveNoteTo(src: { folder: string; name: string }, newFolder: string): Promise<boolean> {
     const folder = newFolder.trim().replace(/^\/+|\/+$/g, "");
-    if (folder === s.folder) return true;
+    if (folder === src.folder) return true;
+    // 仅当被移动笔记正是当前选中项时才跟随选中，避免拖拽未选中笔记顶掉用户正在读的内容
+    const wasSelected =
+        selected.value?.kind === "note" && selected.value.folder === src.folder && selected.value.name === src.name;
     try {
         if (dirty.value) {
             await saveNow();
             if (dirty.value) return false;
         }
         // store 约定：newFolder 空串 = 不移动；"/" 哨兵 = 移到根目录
-        await api.NoteRename(s.folder, s.name, "", folder === "" ? "/" : folder);
+        await api.NoteRename(src.folder, src.name, "", folder === "" ? "/" : folder);
         await refreshTree();
-        await selectNote(folder, s.name);
+        if (wasSelected) await selectNote(folder, src.name);
         return true;
     } catch (err) {
         toast(`移动失败：${errorText(err)}`, "error");
         return false;
     }
+}
+
+/** moveSelected 移动当前选中的笔记到目标文件夹（"" = 根目录）；返回是否成功。 */
+export async function moveSelected(newFolder: string): Promise<boolean> {
+    const s = selected.value;
+    if (!s || s.kind !== "note") return false;
+    return moveNoteTo({ folder: s.folder, name: s.name }, newFolder);
 }
 
 /** deleteSelected 删除当前选中的笔记或文件夹（二次确认；笔记移入 .trash）。 */

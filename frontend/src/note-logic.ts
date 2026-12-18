@@ -244,3 +244,41 @@ export function noteFormatEdit(doc: string, from: number, to: number, action: No
             return snippetEdit(doc, from, to, "---", "", true);
     }
 }
+
+/** 笔记内部拖拽的 MIME 类型：自定义命名空间，与操作系统文件拖拽（图片等）区分。 */
+export const NOTE_DRAG_MIME = "application/x-todo-note";
+
+/** encodeNoteDrag 序列化拖拽载荷（笔记的当前位置 {folder,name}）。 */
+export function encodeNoteDrag(folder: string, name: string): string {
+    return JSON.stringify({ folder, name });
+}
+
+/** decodeNoteDrag 解析拖拽载荷；JSON 非法或字段缺失/为空时返回 null。 */
+export function decodeNoteDrag(raw: string): { folder: string; name: string } | null {
+    try {
+        const v: unknown = JSON.parse(raw);
+        if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
+        const { folder, name } = v as { folder?: unknown; name?: unknown };
+        if (typeof folder !== "string" || typeof name !== "string" || name === "") return null;
+        return { folder, name };
+    } catch {
+        return null;
+    }
+}
+
+/** 移动对话框的文件夹选项：path 为相对路径（= 移动目标值），depth 为缩进层级。 */
+export type FolderOption = { path: string; name: string; depth: number };
+
+/**
+ * flattenFolderOptions 把文件夹相对路径平铺为有序列表（字典序，父路径恒在子路径前），
+ * 供「移动到文件夹」对话框渲染缩进单选列表。
+ */
+export function flattenFolderOptions(folders: string[]): FolderOption[] {
+    return folders
+        .filter((p) => typeof p === "string" && p.length > 0)
+        .sort((a, b) => a.localeCompare(b, "zh"))
+        .map((path) => {
+            const segs = path.split("/").filter((s) => s.length > 0);
+            return { path, name: segs[segs.length - 1] ?? path, depth: segs.length - 1 };
+        });
+}

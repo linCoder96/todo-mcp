@@ -1,7 +1,18 @@
 // 笔记纯逻辑单测：目录树构建（排序/计数/空树）、检索过滤（祖先保留/计数重算/
 // 全滤）、相对标识、字数行数统计、Markdown 工具栏编辑事务。
 import { describe, expect, it } from "vitest";
-import { countStats, filterNoteTree, noteFormatEdit, noteRel, parseNoteTree, type NoteNode } from "../note-logic";
+import {
+    countStats,
+    decodeNoteDrag,
+    encodeNoteDrag,
+    filterNoteTree,
+    flattenFolderOptions,
+    noteFormatEdit,
+    noteRel,
+    parseNoteTree,
+    NOTE_DRAG_MIME,
+    type NoteNode,
+} from "../note-logic";
 
 type FolderNode = Extract<NoteNode, { type: "folder" }>;
 
@@ -143,5 +154,39 @@ describe("noteFormatEdit", () => {
         }
         expect(apply("\n正文", 0, 0, "h1")).toBe("# 标题\n正文");
         expect(apply("\n正文", 0, 0, "ul")).toBe("- 列表项\n正文");
+    });
+});
+
+describe("flattenFolderOptions", () => {
+    it("字典序排序，父路径在子路径前，depth 与末段名正确", () => {
+        expect(flattenFolderOptions(["b", "a/sub", "a", "a/sub/deep"])).toEqual([
+            { path: "a", name: "a", depth: 0 },
+            { path: "a/sub", name: "sub", depth: 1 },
+            { path: "a/sub/deep", name: "deep", depth: 2 },
+            { path: "b", name: "b", depth: 0 },
+        ]);
+    });
+
+    it("过滤空串与空数组", () => {
+        expect(flattenFolderOptions(["", "a", ""])).toEqual([{ path: "a", name: "a", depth: 0 }]);
+        expect(flattenFolderOptions([])).toEqual([]);
+    });
+});
+
+describe("笔记拖拽载荷", () => {
+    it("编码解码往返一致（含根目录空 folder）", () => {
+        expect(decodeNoteDrag(encodeNoteDrag("a/b", "笔记"))).toEqual({ folder: "a/b", name: "笔记" });
+        expect(decodeNoteDrag(encodeNoteDrag("", "根笔记"))).toEqual({ folder: "", name: "根笔记" });
+    });
+
+    it("非法载荷返回 null", () => {
+        expect(decodeNoteDrag("不是 JSON")).toBeNull();
+        expect(decodeNoteDrag("[1,2]")).toBeNull();
+        expect(decodeNoteDrag(JSON.stringify({ folder: 1, name: "x" }))).toBeNull();
+        expect(decodeNoteDrag(JSON.stringify({ folder: "a", name: "" }))).toBeNull();
+    });
+
+    it("MIME 用自定义命名空间，避免与图片文件拖拽互扰", () => {
+        expect(NOTE_DRAG_MIME).toBe("application/x-todo-note");
     });
 });
