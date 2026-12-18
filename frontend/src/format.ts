@@ -93,14 +93,6 @@ export function dueFlags(task: Pick<Task, "DueAt" | "Status">, now = Date.now())
     return { overdue, dueToday };
 }
 
-// colRemaining「时间」列文案：仅逾期/今天到期有字（Viva 同口径）。
-export function remainingLabel(task: Pick<Task, "DueAt" | "Status">, now = Date.now()): string {
-    const { overdue, dueToday } = dueFlags(task, now);
-    if (overdue) return "已逾期";
-    if (dueToday) return "今天到期";
-    return "";
-}
-
 // fieldValueLabel 自定义字段值的显示文本（fieldValueLabel 移植）。
 export function fieldValueLabel(field: Field, raw: unknown): string {
     if (raw === null || raw === undefined) return "";

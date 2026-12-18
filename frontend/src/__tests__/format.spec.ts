@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDate, fmtDateTime,
-    remainingLabel, type Field, type Task,
+    type Field, type Task,
 } from "../format";
 import { buildListQuery, condNeedsValue, TABS, type QueryState } from "../query";
 
@@ -43,11 +43,6 @@ describe("到期旗标（refresh toView 口径）", () => {
     it("明天到期不算今天", () => {
         const tomorrow = new Date(2026, 11, 9, 8, 0).getTime();
         expect(dueFlags(base(tomorrow, 1), BASE).dueToday).toBe(false);
-    });
-    it("remainingLabel 口径", () => {
-        expect(remainingLabel(base(BASE - 1000, 0), BASE)).toBe("已逾期");
-        expect(remainingLabel(base(BASE + 3600_000, 0), BASE)).toBe("今天到期");
-        expect(remainingLabel(base(BASE + 48 * 3600_000, 0), BASE)).toBe("");
     });
 });
 

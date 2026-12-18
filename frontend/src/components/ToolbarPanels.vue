@@ -25,7 +25,6 @@ const TOGGLE_COLS = [
     { key: "description", label: "备注" },
     { key: "priority", label: "优先级" },
     { key: "due_at", label: "截止时间" },
-    { key: "remaining", label: "时间" },
     { key: "created_at", label: "创建时间" },
     { key: "archived_at", label: "归档时间" },
     { key: "completed_at", label: "完成时间" },

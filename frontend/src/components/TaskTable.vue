@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // 任务清单表格（M1 主体）：列模型 = 序号 + 完成 + 待办事项 + 备注 + 自定义字段列
-// + 优先级 + 截止时间 + 时间 + 创建/归档/完成时间 + 操作（gridCols 口径）。
+// + 优先级 + 截止时间 + 创建/归档/完成时间 + 操作（gridCols 口径）。
 // 行内编辑、两连击删除、分组头、逾期着色、多选（含 Shift 连选）全在此组件。
 import { computed, ref } from "vue";
 import type { Field, Task } from "../format";
-import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, remainingLabel, toDatetimeLocal } from "../format";
+import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, toDatetimeLocal } from "../format";
 import { colOrder, sortByColOrder } from "../colorder";
 import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectIds, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask, clearSelection } from "../state";
 import { childProgressByParent, groupSubtaskRows } from "../subtask";
@@ -26,7 +26,7 @@ interface Col {
 
 const WIDTHS: Record<string, number> = {
     select: 44, done: 52, title: 200, description: 120, priority: 76,
-    due_at: 130, remaining: 84, created_at: 130, archived_at: 130, completed_at: 130, action: 150,
+    due_at: 130, created_at: 130, archived_at: 130, completed_at: 130, action: 150,
 };
 
 // ---------- 列宽拖拽（localStorage 持久化，与列显隐同模式） ----------
@@ -98,7 +98,6 @@ const cols = computed<Col[]>(() => {
         ...fields.value.map((f): Col => ({ key: f.name, label: f.name, width: colW(f.name, 128), custom: f })),
         { key: "priority", label: "优先级", width: colW("priority", WIDTHS.priority) },
         { key: "due_at", label: "截止时间", width: colW("due_at", WIDTHS.due_at) },
-        { key: "remaining", label: "时间", width: colW("remaining", WIDTHS.remaining) },
         { key: "created_at", label: "创建时间", width: colW("created_at", WIDTHS.created_at) },
         { key: "archived_at", label: "归档时间", width: colW("archived_at", WIDTHS.archived_at) },
         { key: "completed_at", label: "完成时间", width: colW("completed_at", WIDTHS.completed_at) },
@@ -121,9 +120,9 @@ const cols = computed<Col[]>(() => {
     return list;
 });
 
-// 可排序键（内置池 + 自定义字段名）；done/index/remaining/action 不可排。
+// 可排序键（内置池 + 自定义字段名）；done/index/action 不可排。
 function sortable(key: string): boolean {
-    if (["index", "done", "remaining", "action"].includes(key)) return false;
+    if (["index", "done", "action"].includes(key)) return false;
     return true; // title/description/priority/due_at/created_at/completed_at/archived_at + 自定义字段名
 }
 
@@ -668,10 +667,6 @@ async function setRecurrence(task: Task, value: string) {
                             />
                             <template v-else>{{ row.task.DueAt ? fmtDateTime(row.task.DueAt) : "—" }}</template>
                         </td>
-                        <!-- 时间（逾期/今天） -->
-                        <td v-else-if="col.key === 'remaining'" :class="dueCellClass(row)">
-                            {{ remainingLabel(row.task) }}
-                        </td>
                         <!-- 创建/归档/完成时间 -->
                         <td v-else-if="col.key === 'created_at'" class="muted">{{ fmtDateTime(row.task.CreatedAt) }}</td>
                         <td v-else-if="col.key === 'archived_at'" class="muted">{{ row.task.ArchivedAt ? fmtDateTime(row.task.ArchivedAt) : "—" }}</td>
@@ -857,7 +852,6 @@ async function setRecurrence(task: Task, value: string) {
                             />
                             <template v-else>{{ row.task.DueAt ? fmtDateTime(row.task.DueAt) : "—" }}</template>
                         </td>
-                        <td v-else-if="col.key === 'remaining'" :class="dueCellClass(row)">{{ remainingLabel(row.task) }}</td>
                         <td v-else-if="col.key === 'created_at'" class="muted">{{ fmtDateTime(row.task.CreatedAt) }}</td>
                         <td v-else-if="col.key === 'archived_at'" class="muted">{{ row.task.ArchivedAt ? fmtDateTime(row.task.ArchivedAt) : "—" }}</td>
                         <td v-else-if="col.key === 'completed_at'" class="muted">{{ row.task.CompletedAt ? fmtDateTime(row.task.CompletedAt) : "—" }}</td>
