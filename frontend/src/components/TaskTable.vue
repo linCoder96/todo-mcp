@@ -263,7 +263,7 @@ type EditTarget =
     | { kind: "priority" }
     | { kind: "due_at" };
 
-const editing = ref<{ taskId: string; target: EditTarget; text: string } | null>(null);
+const editing = ref<{ taskId: string; target: EditTarget; text: string; initial: string } | null>(null);
 
 function beginCellEdit(task: Task, target: EditTarget) {
     const text =
@@ -271,7 +271,9 @@ function beginCellEdit(task: Task, target: EditTarget) {
         : target.kind === "description" ? (task.Description ?? "")
         : target.kind === "priority" ? String(task.Priority)
         : toDatetimeLocal(task.DueAt);
-    editing.value = { taskId: task.ID, target, text };
+    // initial 记录进入编辑态时的原值：失焦时「没改就不提交」，避免把历史遗留的
+    // 非法值（如不在可选集里的单选项）原样再提一次而被 store 拒绝、弹错误 toast。
+    editing.value = { taskId: task.ID, target, text, initial: text };
 }
 
 function cancelEdit() {
@@ -286,7 +288,21 @@ function isEditingCell(taskId: string, kind: EditTarget["kind"], fieldName?: str
     return true;
 }
 
+// committing 是提交重入保护：change / blur / Enter 可能在同一轮交互里同时到达，
+// 同一编辑态只提交一次，避免后到的提交带着旧值覆盖刚落库的新值。
+let committing = false;
+
 async function commitEdit() {
+    if (committing) return;
+    committing = true;
+    try {
+        await commitEditOnce();
+    } finally {
+        committing = false;
+    }
+}
+
+async function commitEditOnce() {
     const edit = editing.value;
     if (!edit) return;
     const { target, text } = edit;
@@ -352,12 +368,59 @@ function editorPlaceholder(target: EditTarget): string {
     return "";
 }
 
-// 多选下拉：change 时把选中项累积成逗号分隔文本，由 Enter/失焦统一提交；
-// 若每次 change 都 commit，选第一项就关闭编辑态，无法继续选多项。
-function onMultiSelectChange(e: Event) {
+// 单选/优先级下拉：change 即提交，值直接取事件里的 select.value。
+// 不能靠 blur 提交——Windows WebView2 的原生下拉弹层在部分版本上会先夺焦触发
+// blur，此时 editing.text 还是旧值；提交旧值并 refresh 卸载 select 后，用户这次
+// 的选择就丢了（现象：界面看着选中了新值，库里和 MCP 侧读到还是旧值/空）。
+async function onSingleSelectChange(e: Event) {
     const select = e.target as HTMLSelectElement;
     if (!editing.value) return;
-    editing.value.text = Array.from(select.selectedOptions).map((option) => option.value).join(",");
+    editing.value.text = select.value;
+    await commitEdit();
+}
+
+// 下拉失焦收尾：延迟一轮事件循环，让同一交互里稍后到达的 change 先落进
+// editing.text，再从 DOM 真值兜底（blur 先于 change 时也能取到用户选中的值）；
+// 与进入编辑态时的原值相同则直接关闭，不提交。
+function onSelectBlur(e: Event) {
+    const select = e.target as HTMLSelectElement;
+    const snapshot = editing.value;
+    if (!snapshot) return;
+    setTimeout(() => {
+        const current = editing.value;
+        if (!current || current !== snapshot) return; // 已提交或已切换编辑目标
+        if (select.isConnected) {
+            current.text = select.multiple
+                ? Array.from(select.selectedOptions).map((option) => option.value).join(",")
+                : select.value;
+        }
+        if (current.text.trim() === snapshot.initial.trim()) {
+            cancelEdit();
+            return;
+        }
+        void commitEdit();
+    }, 0);
+}
+
+// 多选下拉：change 时把选中项累积成逗号分隔文本，由 Enter/失焦统一提交；
+// 若每次 change 都 commit，选第一项就关闭编辑态，无法继续选多项。
+// 不在可选集里的历史项不累积（store 会拒绝整批提交，导致这次修改也落不了库）。
+function onMultiSelectChange(e: Event) {
+    const select = e.target as HTMLSelectElement;
+    const current = editing.value;
+    if (!current || current.target.kind !== "custom") return;
+    const choices = current.target.field.choices ?? [];
+    current.text = Array.from(select.selectedOptions)
+        .map((option) => option.value)
+        .filter((value) => choices.includes(value))
+        .join(",");
+}
+
+// isStaleChoice 判断单选项当前文本是否已不在可选集里（历史遗留的自由文本值）。
+// 原生 select 找不到匹配 option 会显示空白，用户既看不到原值也没法清掉。
+function isStaleChoice(field: Field, text: string): boolean {
+    if (field.type !== "single_select" || text === "") return false;
+    return !(field.choices ?? []).includes(text);
 }
 
 function onEditKeydown(e: KeyboardEvent) {
@@ -597,12 +660,13 @@ async function setRecurrence(task: Task, value: string) {
                                 v-model="editing!.text"
                                 class="cell-editor"
                                 :placeholder="editorPlaceholder({ kind: 'custom', field: col.custom })"
-                                @change="commitEdit"
-                                @blur="commitEdit"
+                                @change="onSingleSelectChange"
+                                @blur="onSelectBlur"
                                 @keydown="onEditKeydown"
                                 @click.stop
                             >
                                 <option value="">（无）</option>
+                                <option v-if="isStaleChoice(col.custom, editing!.text)" :value="editing!.text">{{ editing!.text }}（历史值）</option>
                                 <option v-for="c in col.custom.choices ?? []" :key="c" :value="c">{{ c }}</option>
                             </select>
                             <select
@@ -611,7 +675,7 @@ async function setRecurrence(task: Task, value: string) {
                                 size="3"
                                 multiple
                                 @change="onMultiSelectChange"
-                                @blur="commitEdit"
+                                @blur="onSelectBlur"
                                 @keydown="onEditKeydown"
                                 @click.stop
                             >
@@ -643,8 +707,8 @@ async function setRecurrence(task: Task, value: string) {
                                 v-if="isEditingCell(row.task.ID, 'priority')"
                                 v-model="editing!.text"
                                 class="cell-editor"
-                                @change="commitEdit"
-                                @blur="commitEdit"
+                                @change="onSingleSelectChange"
+                                @blur="onSelectBlur"
                                 @keydown="onEditKeydown"
                                 @click.stop
                             >
@@ -786,12 +850,13 @@ async function setRecurrence(task: Task, value: string) {
                                 v-model="editing!.text"
                                 class="cell-editor"
                                 :placeholder="editorPlaceholder({ kind: 'custom', field: col.custom })"
-                                @change="commitEdit"
-                                @blur="commitEdit"
+                                @change="onSingleSelectChange"
+                                @blur="onSelectBlur"
                                 @keydown="onEditKeydown"
                                 @click.stop
                             >
                                 <option value="">（无）</option>
+                                <option v-if="isStaleChoice(col.custom, editing!.text)" :value="editing!.text">{{ editing!.text }}（历史值）</option>
                                 <option v-for="c in col.custom.choices ?? []" :key="c" :value="c">{{ c }}</option>
                             </select>
                             <select
@@ -800,7 +865,7 @@ async function setRecurrence(task: Task, value: string) {
                                 size="3"
                                 multiple
                                 @change="onMultiSelectChange"
-                                @blur="commitEdit"
+                                @blur="onSelectBlur"
                                 @keydown="onEditKeydown"
                                 @click.stop
                             >
@@ -829,8 +894,8 @@ async function setRecurrence(task: Task, value: string) {
                                 v-if="isEditingCell(row.task.ID, 'priority')"
                                 v-model="editing!.text"
                                 class="cell-editor"
-                                @change="commitEdit"
-                                @blur="commitEdit"
+                                @change="onSingleSelectChange"
+                                @blur="onSelectBlur"
                                 @keydown="onEditKeydown"
                                 @click.stop
                             >
