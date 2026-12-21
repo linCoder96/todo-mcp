@@ -388,8 +388,22 @@ func TestAICancelAllSessions(t *testing.T) {
 			t.Fatalf("等待全部取消超时")
 		}
 	}
-	waitAIStatus(t, statuses, sessA.ID, aiStatusIdle)
-	waitAIStatus(t, statuses, sessB.ID, aiStatusIdle)
+	// 两个会话的 idle 事件顺序不定，而 waitAIStatus 会丢弃不匹配的事件：
+	// 先等 A 会把 B 的 idle 吃掉，再等 B 就超时（Windows CI 上就是这么挂的）。
+	// 这里自己收事件，两个会话的 idle 都到齐才算过。
+	seenIdle := map[string]bool{}
+	for len(seenIdle) < 2 {
+		select {
+		case p := <-statuses:
+			if p["status"] == aiStatusIdle {
+				if sid, _ := p["sessionId"].(string); sid != "" {
+					seenIdle[sid] = true
+				}
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("等待两个会话回到 idle 超时，已收到 %v", seenIdle)
+		}
+	}
 }
 
 func TestAIDeleteSessionKeepsOtherGeneration(t *testing.T) {
