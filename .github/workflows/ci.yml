@@ -1,6 +1,8 @@
 # 测试 CI：push（任意分支）与 PR 触发，三端跑 go vet、全量 Go 测试与
 # 前端类型检查/单测。web 版 GUI 前端产物不入库（app/guiweb/dist 已 gitignore，
-# .gitkeep 占位满足 go:embed 编译），打包时现构前端（见 release.yml）。
+# .gitkeep 占位满足 go:embed 编译），所以三端 test 作业也要先现构前端：
+# app/guiweb 的移动端/静态路由测试直接断言 /mobile 返回 200，dist 只有
+# .gitkeep 时会 500 而全端红（2026-12-21 v0.9.0 发版时踩到）。
 # - viva vet 不再需要：GUI 层已换成 Wails v3 + Vue web 前端（app/gui 保留
 #   仅为不变层回归兼容，不再有 viva 页面声明）。
 # - 不跑 gofmt 检查：仓库存量文件与本地新版 gofmt 有格式差异，与正确性无关。
@@ -29,6 +31,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      # 先构前端产物：guiweb 测试断言 /mobile 等静态路由 200，缺 dist 会 500
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 构建前端（app/guiweb/dist）
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
 
       # wails v3 Linux 端编译期依赖 GTK4 + WebKitGTK 6.0（cgo + pkg-config）
       - name: 安装 GTK4/WebKitGTK（仅 ubuntu）
