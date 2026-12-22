@@ -189,9 +189,9 @@ npx @modelcontextprotocol/inspector
 
 | 工具 | 用途 |
 |---|---|
-| `create_task` | 创建任务:`title` 必填;`description`、`priority`(0 无 / 1 低 / 2 中 / 3 高)、`due_at`(RFC3339)、`recurrence`(定时规则,5 段 cron「分 时 日 月 周」,如 `0 9 * * 1-5`)、自定义字段 `values` 可选。**新建默认状态为待开始(0)**。`parent_id` 可选(2026-12-11 父子任务):挂为该任务的子任务——单层口径,父必须是顶层任务且未完成、未归档,否则报错 |
-| `list_tasks` | 查询:状态/归档筛选、`filter`(任意字段条件,≤10 条 AND)、`sort`(≤3 键)、`group_by`(分组);分页 `limit`(≤200)/`offset`。`parent_id`(2026-12-11 父子任务):传任务 id=只取其直接子任务;传 `"null"`=只取顶层任务;缺省=不过滤。任务出参含 `parent_id`(null=顶层)与 `recurrence`(null=未定时) |
-| `update_task` | 部分更新:只改出现的字段;`description`/`due_at`/`recurrence` 传 `null` 表示清空(`recurrence` 亦可传空串清空)。`parent_id`(2026-12-11 父子任务):任务 id=换父;`null`=回到顶层;自身已有子任务时不能换父(会形成三层) |
+| `create_task` | 创建任务:`title` 必填;`description`、`priority`(0 无 / 1 低 / 2 中 / 3 高)、`due_at`(RFC3339)、`recurrence`(周期规则,5 段 cron「分 时 日 月 周」,如 `0 9 * * 1-5`)、`run_at`(单次执行时刻,RFC3339;到点由 GUI 调起 AI 助手会话执行,与 `recurrence` 互斥)、自定义字段 `values` 可选。**新建默认状态为待开始(0)**。`parent_id` 可选(2026-12-11 父子任务):挂为该任务的子任务——单层口径,父必须是顶层任务且未完成、未归档,否则报错 |
+| `list_tasks` | 查询:状态/归档筛选、`filter`(任意字段条件,≤10 条 AND)、`sort`(≤3 键)、`group_by`(分组);分页 `limit`(≤200)/`offset`。`parent_id`(2026-12-11 父子任务):传任务 id=只取其直接子任务;传 `"null"`=只取顶层任务;缺省=不过滤。任务出参含 `parent_id`(null=顶层)、`recurrence`(null=未定时)、`run_at`/`run_fired_at`(单次执行时刻与触发时刻,null=非单次/未触发) |
+| `update_task` | 部分更新:只改出现的字段;`description`/`due_at`/`recurrence`/`run_at` 传 `null` 表示清空(`recurrence` 亦可传空串清空)。改 `run_at` 的值会重置已触发标记,允许重新触发。`parent_id`(2026-12-11 父子任务):任务 id=换父;`null`=回到顶层;自身已有子任务时不能换父(会形成三层) |
 | `start_task` | 把待开始任务标记为进行中(status=1);agent 认领/开始处理时调用。已完成的任务不能直接开始 |
 | `complete_task` | 标记完成(status=2,记 `completed_at`)。**父任务存在未完成子任务时拒绝**,错误信息列出未完成子任务标题(2026-12-11 拒绝式语义) |
 | `reopen_task` | 撤销完成:回到待开始(status=0),`completed_at` 置空;已归档任务一并退出归档(幂等) |
@@ -240,8 +240,8 @@ npx @modelcontextprotocol/inspector
 
 | 工具 | 用途 |
 |---|---|
-| `batch_create` | 一次创建多条任务(1~100 条):`tasks` 数组,每项同 `create_task` 入参(含 `recurrence`)。**每条独立成败**,结果按入参顺序逐条回显 `ok`/`id`/`task` 或 `error` |
-| `batch_update` | 把同一份更新应用到多个任务(1~200 个):`ids` 数组 + 同 `update_task` 的字段。每条独立成败 |
+| `batch_create` | 一次创建多条任务(1~100 条):`tasks` 数组,每项同 `create_task` 入参(含 `recurrence`/`run_at`)。**每条独立成败**,结果按入参顺序逐条回显 `ok`/`id`/`task` 或 `error` |
+| `batch_update` | 把同一份更新应用到多个任务(1~200 个):`ids` 数组 + 同 `update_task` 的字段(含 `run_at`)。每条独立成败 |
 | `batch_complete` | 把多个任务标记为已完成(1~200 个):`ids` 数组。每条独立成败 |
 
 批量工具省去 AI 逐条调用的往返。批量**语义在 MCP 层编排**(循环调用既有 store 方法),不新增 store 行为;单条失败降级为该条 `error`、不打断整批。批量建任务时,物理顺序与 `tasks` 数组顺序一致。

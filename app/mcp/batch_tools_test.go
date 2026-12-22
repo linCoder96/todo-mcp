@@ -5,8 +5,11 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestBatchSchemasParse(t *testing.T) {
@@ -15,6 +18,44 @@ func TestBatchSchemasParse(t *testing.T) {
 		if resolved := resolveSchema(schema); resolved == nil {
 			t.Fatal("schema 解析返回 nil")
 		}
+	}
+}
+
+// 批量创建/更新必须暴露 run_at，否则单次定时会被 schema 静默丢弃。
+func TestBatchSchemasHaveRunAt(t *testing.T) {
+	if !strings.Contains(batchCreateSchema, `"run_at"`) || !strings.Contains(batchUpdateSchema, `"run_at"`) {
+		t.Fatal("batch_create/batch_update schema 缺少 run_at")
+	}
+}
+
+// 端到端：batch_create 落库 run_at；batch_update 传 null 清除。
+func TestBatchCreateAndUpdateRunAt(t *testing.T) {
+	defs := newToolDefRepo(t)
+	ctx := context.Background()
+	runAt := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	payload := `{"tasks":[{"title":"单次批量","run_at":"` + runAt + `"}]}`
+	out, err := InvokeTool(ctx, defs, "batch_create", json.RawMessage(payload))
+	if err != nil {
+		t.Fatalf("batch_create 失败: %v", err)
+	}
+	var created batchOut
+	if err := json.Unmarshal(out, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Succeeded != 1 || created.Results[0].Task == nil || created.Results[0].Task.RunAt == nil {
+		t.Fatalf("batch_create 未保留 run_at: %s", out)
+	}
+	id := created.Results[0].ID
+	out, err = InvokeTool(ctx, defs, "batch_update", json.RawMessage(`{"ids":["`+id+`"],"run_at":null}`))
+	if err != nil {
+		t.Fatalf("batch_update 失败: %v", err)
+	}
+	var updated batchOut
+	if err := json.Unmarshal(out, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Succeeded != 1 || updated.Results[0].Task == nil || updated.Results[0].Task.RunAt != nil {
+		t.Fatalf("batch_update 未清除 run_at: %s", out)
 	}
 }
 
