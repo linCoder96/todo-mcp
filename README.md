@@ -5,7 +5,7 @@
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)
 ![UI](https://img.shields.io/badge/UI-Wails%20v3%20%2B%20WebView2-4C8BF5)
-![Version](https://img.shields.io/badge/version-v0.8.0-green)
+![Version](https://img.shields.io/badge/version-v0.9.0-green)
 
 ## 它解决什么问题
 
@@ -44,12 +44,16 @@
 - **自定义字段**：文本 / 单选 / 多选 / 数字 / 百分数 / 货币 / 进度 / 日期 8 类，弹窗内下拉选择类型；列的显示、排序（拖拽把手上移下移）、重命名、删除（二次确认）都在列设置面板完成
 - **筛选 / 排序 / 分组**：多条件 AND 筛选（≤10 条）、多键排序、按任意字段分组，偏好落库重启不丢
 - **归档与知识文档**：已完成任务归档后一键生成 Markdown 知识文档
-- **Markdown 笔记**（2026-12-17）：独立「笔记」板块，真实 `.md` 文件保存在可配置本地目录（默认数据目录下 `notes/`，可指向已有笔记文件夹如 `D:\md`）；文件夹树 + 全文检索 + CodeMirror 6 编辑（行号 / SQL 围栏高亮）+ 双栏 / 源码 / 预览，自动保存与 Ctrl+S 落盘；MCP 提供 6 个笔记工具（AI 助手同样可用）
-- **附件**：图片 + 文件附件，行内「图 N」「文 N」徽标打开详情抽屉
+- **Markdown 笔记**（v0.9.0）：独立「笔记」板块，真实 `.md` 文件保存在可配置本地目录（默认数据目录下 `notes/`，可指向已有笔记文件夹如 `D:\md`）；文件夹树 + 全文检索 + CodeMirror 6 编辑（行号 / SQL 围栏高亮）+ 双栏 / 源码 / 预览，自动保存与 Ctrl+S 落盘；MCP 提供 6 个笔记工具（AI 助手同样可用）
+- **附件**：图片 + 文件附件，行内「图 N」「文 N」徽标打开详情抽屉；详情图片支持灯箱全屏与左右切换
+- **日历视图**（v0.9.0）：月 / 周 / 日三视图，周视图带时间轴与任务块状态点，月视图按天显示负荷角标，切换时带加载蒙层
+- **本地备份**（v0.9.0）：每日自动备份 + 手动立即备份，滚动保留最近 N 份；备份落在数据目录 `backups/`，换机或误删可直接取回
+- **数据目录可配置**（v0.9.0）：设置里换数据根目录（库 / 图片 / 文件 / 笔记 / 技能一起搬），`VACUUM INTO` 快照 + 旁路拷贝，原位置保留可回退
+- **外观自定义**（v0.9.0）：除主题外可选界面字体与字号，立即生效并记住
 - **仪表盘**：按状态 / 优先级 / 自定义字段等维度统计，柱状图呈现
 - **移动端扫码访问**（2026-12-10）：设置页出二维码，同一 Wi-Fi 下手机浏览器查看与更新待办（清单/新建含语音听写/详情编辑/动态）；令牌与端口配对持久化，重启后地址不变、扫码一次长期可用，怀疑泄露可一键重新生成令牌（旧地址立即失效）
 - **应用内更新**（v0.7.0）：设置 → 关于 显示当前版本、一键检查 GitHub Releases 新版本；Windows 下载 zip 自动替换本体并重启（数据不动），启动每日静默检查有新版 toast 提醒；macOS / Linux 引导到下载页
-- **内置 AI 助手**（v0.7.0，v0.8.0 增强）：设置 → AI 模型 配 OpenAI 兼容 / Anthropic / Gemini 任一协议，侧板对话可直接读写待办（多轮工具调用，与 MCP 同一份 30 工具定义）；支持用户人设与自定义字段上下文。v0.8.0 增强：联网搜索（Bing 免 key 抓取 / Tavily API 可切）、用户技能（`skills` 目录一个 `.md` 一条提示词包，设置页开关）、消息时间与生成/执行耗时展示、抽屉 / 左右分栏 / 全屏三布局
+- **内置 AI 助手**（v0.7.0，v0.8.0 增强）：设置 → AI 模型 配 OpenAI 兼容 / Anthropic / Gemini 任一协议，侧板对话可直接读写待办（多轮工具调用，与 MCP 同一份 30 工具定义）；支持用户人设与自定义字段上下文。v0.8.0 增强：联网搜索（Bing 免 key 抓取 / Tavily API 可切）、用户技能（`skills` 目录一个 `.md` 一条提示词包，设置页开关）、消息时间与生成/执行耗时展示、抽屉 / 左右分栏 / 全屏三布局。v0.9.0 增强：多会话并发（侧栏显示每个会话的运行状态）与回复未读徽标、聊天附件（图片走多模态、文本内联正文、其它文件给落盘路径由 `run_command` 按需读）、`run_command` 可执行本机命令（超时杀进程树、输出 64KB 截断、GBK 自动转码）、系统通知提醒助手新回复
 - **设置**：左下角入口；外观主题（跟随系统 / 浅色 / 深色，立即生效并记住），
   以及 MCP 接入介绍（可执行文件路径与客户端配置 JSON 一键复制、接入步骤、工具一览）
 - **体验细节**：主题可在设置页选择跟随系统 / 浅色 / 深色、批量与删除操作二次确认、单实例锁 + 托盘常驻
@@ -68,6 +72,8 @@
 支持筛选（任意字段条件 AND）、排序、分组、分页；自定义字段值按类型编码（文本=字符串、数字=数值、日期=RFC3339、单选=字符串、多选=字符串数组）。
 
 **任务状态三态（v0.6.0）**：`0=待开始`（新建默认）、`1=进行中`（点开始或 agent 经 `start_task` 认领后）、`2=已完成`（`complete_task`）。`reopen_task` 撤销完成回到待开始。已完成任务不显示删除线。
+
+**MCP 协议增强（v0.9.0）**：30 个工具都带 `readOnly` / `destructive` 等注解（客户端可据此做权限提示），另附 1 个协作 prompt 与只读资源（任务概览），客户端可在提示词与资源面板里直接用。
 
 **AI 协作回路（v0.3.0）**：AI 经 `add_comment` 把进度/结论/阻塞原因写成任务动态，GUI 详情抽屉的时间线约 2 秒内自动出现，人可以在抽屉里回评；`get_stats` 直接拿仪表盘口径的概览（总数/进行中/逾期/今天到期/优先级分布），不必全量拉列表。行内「评 N」徽标打开抽屉——没有附件的任务由此也有入口。
 
@@ -90,7 +96,7 @@ git clone https://github.com/linCoder96/todo-mcp.git && cd todo-mcp
 go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o todo-mcp.exe .
 ```
 
-产物为单 exe（约 18 MB，内嵌 web 前端）。Mac/Linux 交叉编译时去掉 `-H=windowsgui`；GUI 使用系统 WebView（Windows=WebView2 / macOS=WKWebView / Linux=WebKitGTK），无需 cgo。前端源码在 `frontend/`，构建产物已入库（`app/guiweb/dist`），日常 `go build` 不需要 Node。
+产物为单 exe（约 18 MB，内嵌 web 前端）。Mac/Linux 交叉编译时去掉 `-H=windowsgui`；GUI 使用系统 WebView（Windows=WebView2 / macOS=WKWebView / Linux=WebKitGTK），无需 cgo。前端源码在 `frontend/`，产物 `app/guiweb/dist` 不入库（已 gitignore）：改前端后先 `cd frontend && npm run build` 再 `go build`；Release 流水线打包前现构前端，所以仅从源码编译 CLI/MCP 用法才需要 Node。
 
 ### 用 GUI
 
