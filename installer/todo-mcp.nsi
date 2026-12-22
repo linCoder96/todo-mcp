@@ -83,7 +83,10 @@ Section "主程序" SEC_MAIN
   WriteUninstaller "$INSTDIR\uninstall.exe"
 SectionEnd
 
-Section "卸载" SEC_UNINSTALL
+; 卸载代码必须放在名字为 "Uninstall" 的 section（NSIS 内置特殊名，不区分大小写）。
+; 写成别的中文名会被当成普通安装 section，安装时立即执行下面的 Delete/RMDir，
+; 把刚装进 $INSTDIR 的文件和快捷方式全删掉（v0.9.0 安装目录为空的根因）。
+Section "Uninstall"
   Delete "$INSTDIR\${APPNAME}.exe"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\mcp.md"
