@@ -170,7 +170,7 @@ func TestArchiveDocGeneratedAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(data)
-	for _, want := range []string{"# 归档任务知识文档", "## 带备注的归档任务", "备注：把这条任务的关键结论写进文档", "完成于", "归档于", "优先级：无"} {
+	for _, want := range []string{"# 归档任务知识文档", "## 带备注的归档任务", "描述：把这条任务的关键结论写进文档", "完成于", "归档于", "优先级：无"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("文档缺少 %q：\n%s", want, text)
 		}

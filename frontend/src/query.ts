@@ -41,7 +41,7 @@ export const BUILTIN_FIELD_KEYS = ["title", "description", "priority", "due_at",
 export const FIELD_LABELS: Record<string, string> = {
     "": "无",
     title: "标题",
-    description: "备注",
+    description: "描述",
     priority: "优先级",
     due_at: "到期时间",
     status: "状态",

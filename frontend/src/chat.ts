@@ -218,6 +218,20 @@ export function initChat() {
         if (!sid || !ev?.data?.status) return;
         setAgentStatus(sid, ev.data.status);
     });
+    // 单次定时任务到点：Go 已建专用会话并投递指令，这里调起面板直达该会话。
+    Events.On("schedule:fire", (ev: { data?: { sessionId?: string; title?: string } }) => {
+        const sid = String(ev?.data?.sessionId ?? "");
+        if (!sid) return;
+        toast(`定时任务「${ev.data?.title ?? ""}」已调起 AI 执行`, "ok");
+        void openChat().then(() => {
+            if (chatSessions.value.some((s) => s.ID === sid) && sid !== chatSessionId.value) {
+                void selectSession(sid);
+            }
+        });
+    });
+    Events.On("schedule:error", (ev: { data?: { title?: string; error?: string } }) => {
+        toast(`定时任务「${ev.data?.title ?? ""}」未能执行：${ev.data?.error ?? "未知错误"}`, "error");
+    });
 }
 
 // reloadMessages 重新拉取会话消息（ai:done 后对齐持久化真相）。

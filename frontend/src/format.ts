@@ -26,6 +26,10 @@ export interface Task {
     StartAt: number | null;
     /** 定时/重复规则（2026-12-15）：标准 5 段 cron「分 时 日 月 周」；null/空 = 未定时 */
     Recurrence: string | null;
+    /** 单次定时执行时刻（2026-12-22，UTC epoch 毫秒）；null = 非单次定时 */
+    RunAt: number | null;
+    /** 单次定时已触发时刻（UTC epoch 毫秒）；null = 尚未触发 */
+    RunFiredAt: number | null;
     Status: number;
     ArchivedAt: number | null;
     CompletedAt: number | null;

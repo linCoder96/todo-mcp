@@ -29,6 +29,12 @@ type Task struct {
 	// Recurrence 是任务定时/重复规则（2026-12-15）：NULL 或空串 = 未定时；非空 =
 	// 标准 5 段 cron（分 时 日 月 周）。日历按它在可见窗口内虚拟展开各次发生日。
 	Recurrence  *string
+	// RunAt 是单次定时执行时刻（2026-12-22，UTC epoch 毫秒）：NULL = 非单次定时。
+	// 到点由 GUI 调起 AI 助手会话执行该任务。
+	RunAt *int64
+	// RunFiredAt 是单次定时已触发时刻（UTC epoch 毫秒）；NULL = 尚未触发，
+	// 用于防重启/轮询重复执行。
+	RunFiredAt *int64
 	ArchivedAt  *int64
 	CompletedAt *int64
 	CreatedAt   int64
@@ -74,6 +80,9 @@ type TaskPatch struct {
 	// Recurrence 是定时规则补丁（2026-12-15）：缺席 = 不动；显式 null = 清除定时；
 	// 有值 = 设为该 5 段 cron（写入前经 ValidateRecurrence 校验，非法即报错）。
 	Recurrence **string `json:"recurrence,omitempty"`
+	// RunAt 是单次定时执行补丁（2026-12-22）：缺席 = 不动；显式 null = 清除单次定时；
+	// 有值 = RFC3339 时刻，改动时刻同时重置 run_fired_at（允许重新触发）。
+	RunAt **string `json:"run_at,omitempty"`
 	// Values 是自定义字段值补丁（键=字段名）：
 	//   整个 values 缺席 → 全部自定义值不动；值为 null 的键 → 清空该字段；有值 → 设置。
 	Values **map[string]json.RawMessage `json:"values,omitempty"`
@@ -104,6 +113,7 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 		StartAt     json.RawMessage `json:"start_at"`
 		ParentID    json.RawMessage `json:"parent_id"`
 		Recurrence  json.RawMessage `json:"recurrence"`
+		RunAt       json.RawMessage `json:"run_at"`
 		Values      json.RawMessage `json:"values"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -138,6 +148,10 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	runAt, err := decodePatchField[string](raw.RunAt)
+	if err != nil {
+		return err
+	}
 
 	// values 三态与其它补丁字段同构：缺席 → 外层 nil；显式 null → 外层非 nil 内层 nil；
 	// 有值 → 两层均非 nil（内层 map[string]RawMessage，原始形状透传给 value.go 解析）。
@@ -161,6 +175,7 @@ func (patch *TaskPatch) UnmarshalJSON(data []byte) error {
 	patch.StartAt = startAt
 	patch.ParentID = parentID
 	patch.Recurrence = recurrence
+	patch.RunAt = runAt
 	patch.Values = values
 	return nil
 }

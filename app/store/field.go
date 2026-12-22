@@ -68,7 +68,7 @@ func (f *Field) Choices() []string {
 // builtinFields 是 list_fields 返回的内置字段（不可删改、不可作为自定义值键）。
 var builtinFields = []Field{
 	{ID: "title", Name: "标题", Type: FieldTypeText, Display: DisplayPlain},
-	{ID: "description", Name: "备注", Type: FieldTypeText, Display: DisplayPlain},
+	{ID: "description", Name: "描述", Type: FieldTypeText, Display: DisplayPlain},
 	{ID: "priority", Name: "优先级", Type: FieldTypeSingleSelect, Display: DisplayPlain},
 	{ID: "due_at", Name: "到期时间", Type: FieldTypeDate, Display: DisplayPlain},
 	{ID: "start_at", Name: "开始日期", Type: FieldTypeDate, Display: DisplayPlain},

@@ -52,6 +52,14 @@ const recurrenceInput = computed({
     get: () => edit.value?.recurrence ?? "",
     set: (v: string) => { if (edit.value) edit.value.recurrence = v; },
 });
+const runAtInput = computed({
+    get: () => edit.value?.runAt ?? null,
+    set: (v: number | null) => { if (edit.value) edit.value.runAt = v; },
+});
+const scheduleLabel = computed(() => {
+    if (runAtInput.value) return `单次执行：${editFmt.fmtDateTime(runAtInput.value)}`;
+    return recurrenceInput.value ? (describeCron(recurrenceInput.value) || recurrenceInput.value) : "未定时";
+});
 </script>
 
 <template>
@@ -68,7 +76,7 @@ const recurrenceInput = computed({
                     <input :value="val('title')" type="text" maxlength="500" @input="setVal('title', ($event.target as HTMLInputElement).value)" />
                 </label>
                 <label class="form-row">
-                    <span>备注</span>
+                    <span>描述</span>
                     <textarea :value="val('remark')" rows="3" placeholder="补充详情，可选" @input="setVal('remark', ($event.target as HTMLTextAreaElement).value)" />
                 </label>
                 <label class="form-row">
@@ -92,13 +100,18 @@ const recurrenceInput = computed({
 
                 <!-- 定时规则：点 ⏰ 内联展开配置面板（弹窗内不用 Popover——见文件头注释）。 -->
                 <div class="schedule-row">
-                    <button type="button" class="sch-toggle" :class="{ on: recurrenceInput !== '' }" :title="recurrenceInput ? '定时：' + (describeCron(recurrenceInput) || recurrenceInput) : '设置定时'" @click="showSchedule = !showSchedule">
+                    <button type="button" class="sch-toggle" :class="{ on: recurrenceInput !== '' || !!runAtInput }" :title="scheduleLabel === '未定时' ? '设置定时' : scheduleLabel" @click="showSchedule = !showSchedule">
                         <span class="sch-icon" aria-hidden="true">⏰</span>
-                        <span class="sch-label">{{ recurrenceInput ? (describeCron(recurrenceInput) || recurrenceInput) : "未定时" }}</span>
+                        <span class="sch-label">{{ scheduleLabel }}</span>
                     </button>
                 </div>
                 <div v-if="showSchedule" class="sch-panel">
-                    <ScheduleEditor v-model="recurrenceInput" />
+                    <ScheduleEditor
+                        :model-value="recurrenceInput"
+                        :run-at="runAtInput"
+                        @update:model-value="recurrenceInput = $event"
+                        @update:run-at="runAtInput = $event"
+                    />
                 </div>
 
                 <div v-if="fields.length > 0" class="custom-section">

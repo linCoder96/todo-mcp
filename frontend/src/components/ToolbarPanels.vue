@@ -22,12 +22,12 @@ function togglePanel(name: "cols" | "filter" | "sort" | "group") {
 // 可隐藏列：固定三列（序号/完成/操作）不在此列。
 const TOGGLE_COLS = [
     { key: "title", label: "待办事项" },
-    { key: "description", label: "备注" },
+    { key: "description", label: fieldLabel("description") },
     { key: "priority", label: "优先级" },
     { key: "due_at", label: "截止时间" },
     { key: "created_at", label: "创建时间" },
-    { key: "archived_at", label: "归档时间" },
-    { key: "completed_at", label: "完成时间" },
+    { key: "archived_at", label: "归档时间（仅「已归档」页签显示）" },
+    { key: "completed_at", label: "完成时间（仅「已完成」页签显示）" },
 ];
 
 // 列设置列表：内置列 + 自定义字段，每行一列；展示顺序跟随持久化的 colOrder

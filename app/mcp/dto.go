@@ -21,8 +21,10 @@ type createInput struct {
 	DueAt    *string                    `json:"due_at,omitempty"`
 	StartAt  *string                    `json:"start_at,omitempty"`
 	// Recurrence 是定时规则（2026-12-15）：5 段 cron；缺省 = 未定时。
-	Recurrence *string                    `json:"recurrence,omitempty"`
-	Values     map[string]json.RawMessage `json:"values,omitempty"`
+	Recurrence *string `json:"recurrence,omitempty"`
+	// RunAt 是单次定时执行时刻（2026-12-22）：RFC3339；到点由 GUI 调起 AI 助手会话执行。
+	RunAt  *string                    `json:"run_at,omitempty"`
+	Values map[string]json.RawMessage `json:"values,omitempty"`
 }
 
 // listInput 对应 list_tasks 入参；缺省 limit/offset 由 handler 填默认值。
@@ -169,7 +171,11 @@ type taskOut struct {
 	StartAt     *string `json:"start_at"`
 	// Recurrence 是定时规则（2026-12-15）：5 段 cron；null = 未定时。
 	Recurrence  *string `json:"recurrence"`
-	Status      int     `json:"status"`
+	// RunAt 是单次定时执行时刻（2026-12-22，RFC3339）；null = 非单次定时。
+	RunAt      *string `json:"run_at"`
+	// RunFiredAt 是单次定时已触发时刻（RFC3339）；null = 尚未触发。
+	RunFiredAt *string `json:"run_fired_at"`
+	Status     int     `json:"status"`
 	ArchivedAt  *string `json:"archived_at"`
 	CompletedAt *string `json:"completed_at"`
 	CreatedAt   string  `json:"created_at"`
@@ -236,6 +242,8 @@ func newTaskOut(task *store.Task) taskOut {
 		DueAt:       millisToRFC3339(task.DueAt),
 		StartAt:     millisToRFC3339(task.StartAt),
 		Recurrence:  task.Recurrence,
+		RunAt:       millisToRFC3339(task.RunAt),
+		RunFiredAt:  millisToRFC3339(task.RunFiredAt),
 		Status:      task.Status,
 		ArchivedAt:  millisToRFC3339(task.ArchivedAt),
 		CompletedAt: millisToRFC3339(task.CompletedAt),
@@ -374,7 +382,7 @@ func newFieldOuts(fields []*store.Field) []fieldOut {
 // 不导出字段细节，这里声明协议侧副本，Type 用 store.FieldType 保证一致）。
 var builtinFieldMeta = []*store.Field{
 	{ID: "title", Name: "标题", Type: store.FieldTypeText, Display: store.DisplayPlain},
-	{ID: "description", Name: "备注", Type: store.FieldTypeText, Display: store.DisplayPlain},
+	{ID: "description", Name: "描述", Type: store.FieldTypeText, Display: store.DisplayPlain},
 	{ID: "priority", Name: "优先级", Type: store.FieldTypeNumber, Display: store.DisplayPlain},
 	{ID: "due_at", Name: "到期时间", Type: store.FieldTypeDate, Display: store.DisplayPlain},
 	{ID: "start_at", Name: "开始日期", Type: store.FieldTypeDate, Display: store.DisplayPlain},

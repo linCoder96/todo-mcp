@@ -272,10 +272,8 @@ export function viewState(): QueryState {
 export function setTab(tab: Tab) {
     if (state.tab === tab) return;
     state.tab = tab;
-    // 归档页签保证归档时间列可见（该列只在归档语境有意义）。
-    if (tab === "已归档" && hiddenCols.value.has("archived_at")) {
-        toggleCol("archived_at", true);
-    }
+    // 归档时间/完成时间列由页签决定是否展示（见 TaskTable 的 tabOnly 规则），
+    // 切页签不再改写用户的列显隐偏好。
     clearSelection();
     schedulePrefsSave();
     refresh();
@@ -479,7 +477,7 @@ export async function setFieldValue(taskId: string, fieldName: string, value: un
     }
 }
 
-// patchTask 通用部分更新（2026-12-10 行内编辑备注/优先级/截止共用）：
+// patchTask 通用部分更新（2026-12-10 行内编辑描述/优先级/截止共用）：
 // 三态补丁字段直传（description/priority/due_at 等），语义同 update_task。
 export async function patchTask(taskId: string, patch: Record<string, unknown>): Promise<boolean> {
     try {

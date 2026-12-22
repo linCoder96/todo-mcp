@@ -1,11 +1,12 @@
 <script setup lang="ts">
-// 任务清单表格（M1 主体）：列模型 = 序号 + 完成 + 待办事项 + 备注 + 自定义字段列
+// 任务清单表格（M1 主体）：列模型 = 序号 + 完成 + 待办事项 + 描述 + 自定义字段列
 // + 优先级 + 截止时间 + 创建/归档/完成时间 + 操作（gridCols 口径）。
 // 行内编辑、两连击删除、分组头、逾期着色、多选（含 Shift 连选）全在此组件。
 import { computed, ref } from "vue";
 import type { Field, Task } from "../format";
 import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, toDatetimeLocal } from "../format";
 import { colOrder, sortByColOrder } from "../colorder";
+import { fieldLabel } from "../query";
 import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectIds, selection, setFieldValue, startTask, state, toast, toggleDone, toggleSelect, toggleSort, archiveTask, createSubtask, clearSelection } from "../state";
 import { childProgressByParent, groupSubtaskRows } from "../subtask";
 import { describeCron } from "../recurrence";
@@ -94,7 +95,7 @@ const cols = computed<Col[]>(() => {
     // 其余按列设置持久化顺序 colOrder 排列（未记录的列保持默认相对顺序）。
     const optional: Col[] = [
         { key: "title", label: "待办事项", width: colW("title", WIDTHS.title), flex: true },
-        { key: "description", label: "备注", width: colW("description", WIDTHS.description) },
+        { key: "description", label: fieldLabel("description"), width: colW("description", WIDTHS.description) },
         ...fields.value.map((f): Col => ({ key: f.name, label: f.name, width: colW(f.name, 128), custom: f })),
         { key: "priority", label: "优先级", width: colW("priority", WIDTHS.priority) },
         { key: "due_at", label: "截止时间", width: colW("due_at", WIDTHS.due_at) },
@@ -111,9 +112,10 @@ const cols = computed<Col[]>(() => {
             list.push(col); // 主列恒显
             continue;
         }
-        const visible = col.key === "archived_at"
-            ? !isColHidden("archived_at") || state.tab === "已归档"
-            : !isColHidden(col.key);
+        // 归档时间/完成时间只在对应页签展示：已归档 → 归档时间，已完成 → 完成时间；
+        // 其它页签一律不显示（仍尊重用户的列显隐设置）。
+        const tabOnly = col.key === "archived_at" ? "已归档" : col.key === "completed_at" ? "已完成" : "";
+        const visible = tabOnly ? !isColHidden(col.key) && state.tab === tabOnly : !isColHidden(col.key);
         if (visible) list.push(col);
     }
     list.push({ key: "action", label: "操作", width: colW("action", WIDTHS.action) });
@@ -252,8 +254,8 @@ function onHeaderCheck(checked: boolean) {
     else clearSelection();
 }
 
-// ---------- 行内编辑（自定义字段 + 备注/优先级/截止，2026-12-10 扩展） ----------
-// 旧 GUI 口径：自定义字段与备注单元格原地改（cell_edit.go / beginRemarkCellEdit）；
+// ---------- 行内编辑（自定义字段 + 描述/优先级/截止，2026-12-10 扩展） ----------
+// 旧 GUI 口径：自定义字段与描述单元格原地改（cell_edit.go / beginRemarkCellEdit）；
 // 扩展：优先级下拉、截止时间 datetime-local，Enter 提交、Esc 取消、失焦提交。
 // 清空文本提交 = 删除该值（协议显式 null 三态）。
 
@@ -363,7 +365,7 @@ function editorPlaceholder(target: EditTarget): string {
             default: return "输入内容";
         }
     }
-    if (target.kind === "description") return "备注（清空=删除）";
+    if (target.kind === "description") return "描述（清空=删除）";
     if (target.kind === "due_at") return "yyyy-MM-dd HH:mm（清空=无期限）";
     return "";
 }
@@ -518,7 +520,8 @@ function dueCellClass(row: Row): string {
 // ---------- 定时（recurrence）行内配置 ----------
 // 行内 ⏰ 图标按钮 → Popover 弹 ScheduleEditor（表格内用 Popover 有 ToolbarPanels
 // 先例；编辑弹窗里则内联展开，避免 Popover-in-Modal 指针路由坑）。
-// 保存走 patchTask 三态：空串 → null（清除），否则写 cron 字符串。
+// 保存走 patchTask 三态：空串 → null（清除），否则写 cron 字符串；
+// 单次定时写 run_at（RFC3339，本地时间 → UTC 毫秒由前端转换），null = 清除。
 const scheduleFor = ref("");
 function toggleSchedule(task: Task) {
     scheduleFor.value = scheduleFor.value === task.ID ? "" : task.ID;
@@ -526,6 +529,17 @@ function toggleSchedule(task: Task) {
 async function setRecurrence(task: Task, value: string) {
     const next = value.trim();
     await patchTask(task.ID, { recurrence: next === "" ? null : next });
+}
+async function setRunAt(task: Task, value: number | null) {
+    await patchTask(task.ID, { run_at: value === null ? null : new Date(value).toISOString() });
+}
+function scheduleTitle(task: Task): string {
+    if (task.RunAt) {
+        const state = task.RunFiredAt ? "已执行" : "单次执行";
+        return `${state}：${fmtDateTime(task.RunAt)}（点击配置）`;
+    }
+    if (task.Recurrence) return `定时：${describeCron(task.Recurrence) || task.Recurrence}（点击配置）`;
+    return "设置定时";
 }
 </script>
 
@@ -622,8 +636,8 @@ async function setRecurrence(task: Task, value: string) {
                             <button class="title-text title-link" title="查看详情（动态与附件）" @click="openDetail(row.task)">{{ row.task.Title }}</button>
                             <button
                                 class="sch-btn"
-                                :class="{ on: !!row.task.Recurrence }"
-                                :title="row.task.Recurrence ? `定时：${describeCron(row.task.Recurrence) || row.task.Recurrence}（点击配置）` : '设置定时'"
+                                :class="{ on: !!row.task.Recurrence || !!row.task.RunAt }"
+                                :title="scheduleTitle(row.task)"
                                 :aria-label="`设置 ${row.task.Title} 的定时`"
                                 @click.stop="toggleSchedule(row.task)"
                             >⏰</button>
@@ -639,7 +653,7 @@ async function setRecurrence(task: Task, value: string) {
                                 @click.stop="beginAddChild(row.task.ID)"
                             >＋子</button>
                         </td>
-                        <!-- 备注（行内编辑：点击原地改，清空=删除，旧 GUI beginRemarkCellEdit 口径） -->
+                        <!-- 描述（行内编辑：点击原地改，清空=删除，旧 GUI beginRemarkCellEdit 口径） -->
                         <td v-else-if="col.key === 'description'" :data-col="col.key" class="muted desc editable-cell" :title="row.task.Description ?? ''" @click="beginCellEdit(row.task, { kind: 'description' })">
                             <input
                                 v-if="isEditingCell(row.task.ID, 'description')"
@@ -759,7 +773,13 @@ async function setRecurrence(task: Task, value: string) {
                 <tr v-if="scheduleFor === row.task.ID" class="schedule-row">
                     <td :colspan="cols.length">
                         <div class="schedule-panel">
-                            <ScheduleEditor :model-value="row.task.Recurrence ?? ''" @update:model-value="setRecurrence(row.task, $event)" />
+                            <ScheduleEditor
+                                :model-value="row.task.Recurrence ?? ''"
+                                :run-at="row.task.RunAt ?? null"
+                                :fired-at="row.task.RunFiredAt ?? null"
+                                @update:model-value="setRecurrence(row.task, $event)"
+                                @update:run-at="setRunAt(row.task, $event)"
+                            />
                             <button class="small ghost sch-close" title="收起" @click.stop="scheduleFor = ''">收起</button>
                         </div>
                     </td>
@@ -816,8 +836,8 @@ async function setRecurrence(task: Task, value: string) {
                             <button class="title-text title-link" title="查看详情（动态与附件）" @click="openDetail(row.task)">{{ row.task.Title }}</button>
                             <button
                                 class="sch-btn"
-                                :class="{ on: !!row.task.Recurrence }"
-                                :title="row.task.Recurrence ? `定时：${describeCron(row.task.Recurrence) || row.task.Recurrence}（点击配置）` : '设置定时'"
+                                :class="{ on: !!row.task.Recurrence || !!row.task.RunAt }"
+                                :title="scheduleTitle(row.task)"
                                 :aria-label="`设置 ${row.task.Title} 的定时`"
                                 @click.stop="toggleSchedule(row.task)"
                             >⏰</button>
@@ -943,7 +963,13 @@ async function setRecurrence(task: Task, value: string) {
                 <tr v-if="scheduleFor === row.task.ID" class="schedule-row">
                     <td :colspan="cols.length">
                         <div class="schedule-panel">
-                            <ScheduleEditor :model-value="row.task.Recurrence ?? ''" @update:model-value="setRecurrence(row.task, $event)" />
+                            <ScheduleEditor
+                                :model-value="row.task.Recurrence ?? ''"
+                                :run-at="row.task.RunAt ?? null"
+                                :fired-at="row.task.RunFiredAt ?? null"
+                                @update:model-value="setRecurrence(row.task, $event)"
+                                @update:run-at="setRunAt(row.task, $event)"
+                            />
                             <button class="small ghost sch-close" title="收起" @click.stop="scheduleFor = ''">收起</button>
                         </div>
                     </td>

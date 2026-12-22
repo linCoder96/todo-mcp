@@ -56,11 +56,13 @@ type TaskInput struct {
 	StartAt  *int64 // 开始日期（本地日期零点，UTC epoch 毫秒）；nil = 未设置
 	// Recurrence 是定时规则（2026-12-15）：nil/空串 = 未定时；非空 = 5 段 cron。
 	Recurrence *string
+	// RunAt 是单次定时执行时刻（2026-12-22，UTC epoch 毫秒）；nil = 非单次定时。
+	RunAt *int64
 	// Values 是创建时的自定义字段值（协议形状，键=字段名，见 value.go 头注释）。
 	Values map[string]json.RawMessage
 }
 
-const taskColumns = `id, title, description, parent_id, priority, due_at, start_at, recurrence, status, archived_at, completed_at, created_at, updated_at`
+const taskColumns = `id, title, description, parent_id, priority, due_at, start_at, recurrence, run_at, run_fired_at, status, archived_at, completed_at, created_at, updated_at`
 
 // scanner 同时适配 *sql.Row 与 *sql.Rows。
 type scanner interface {
@@ -72,10 +74,10 @@ type scanner interface {
 func scanTask(row scanner) (*Task, error) {
 	task := &Task{}
 	var description, parentID, recurrence sql.NullString
-	var dueAt, startAt, archivedAt, completedAt sql.NullInt64
+	var dueAt, startAt, runAt, runFiredAt, archivedAt, completedAt sql.NullInt64
 	err := row.Scan(
 		&task.ID, &task.Title, &description, &parentID, &task.Priority, &dueAt, &startAt,
-		&recurrence, &task.Status, &archivedAt, &completedAt, &task.CreatedAt, &task.UpdatedAt,
+		&recurrence, &runAt, &runFiredAt, &task.Status, &archivedAt, &completedAt, &task.CreatedAt, &task.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -97,6 +99,12 @@ func scanTask(row scanner) (*Task, error) {
 	}
 	if startAt.Valid {
 		task.StartAt = &startAt.Int64
+	}
+	if runAt.Valid {
+		task.RunAt = &runAt.Int64
+	}
+	if runFiredAt.Valid {
+		task.RunFiredAt = &runFiredAt.Int64
 	}
 	if archivedAt.Valid {
 		task.ArchivedAt = &archivedAt.Int64
@@ -161,9 +169,9 @@ func (r *TaskRepo) Create(in TaskInput) (*Task, error) {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		`INSERT INTO tasks (id, title, description, parent_id, priority, due_at, start_at, recurrence, status, completed_at, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
-		identifier.String(), in.Title, in.Description, in.ParentID, in.Priority, in.DueAt, in.StartAt, in.Recurrence, now, now,
+		`INSERT INTO tasks (id, title, description, parent_id, priority, due_at, start_at, recurrence, run_at, run_fired_at, status, completed_at, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, ?, ?)`,
+		identifier.String(), in.Title, in.Description, in.ParentID, in.Priority, in.DueAt, in.StartAt, in.Recurrence, in.RunAt, now, now,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("创建任务失败: %w", err)
@@ -411,6 +419,25 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 		changed = true
 	}
 
+	// 单次定时三态：缺席 = 不动；显式 null = 清除单次定时（同时清触发水位）；
+	// 有值 = RFC3339 时刻，改动时重置 run_fired_at 以允许重新触发。
+	if patch.RunAt != nil {
+		if *patch.RunAt == nil {
+			task.RunAt = nil
+			task.RunFiredAt = nil
+		} else {
+			millis, err := rfc3339ToMs(**patch.RunAt)
+			if err != nil {
+				return nil, fmt.Errorf("单次执行时间格式错误: %w", err)
+			}
+			if task.RunAt == nil || *task.RunAt != millis {
+				task.RunFiredAt = nil
+			}
+			task.RunAt = &millis
+		}
+		changed = true
+	}
+
 	// 自定义字段值三态：patch.Values 缺席 → 不动；显式 null → 清空全部；
 	// 内层某键 null → 清该项；有值 → 设置。解析校验与写入同事务。
 	if patch.Values != nil {
@@ -443,8 +470,8 @@ func (r *TaskRepo) Update(id string, patch TaskPatch) (*Task, error) {
 
 	task.UpdatedAt = time.Now().UnixMilli()
 	_, err = tx.Exec(
-		`UPDATE tasks SET title = ?, description = ?, parent_id = ?, priority = ?, due_at = ?, start_at = ?, recurrence = ?, updated_at = ? WHERE id = ?`,
-		task.Title, task.Description, task.ParentID, task.Priority, task.DueAt, task.StartAt, task.Recurrence, task.UpdatedAt, id,
+		`UPDATE tasks SET title = ?, description = ?, parent_id = ?, priority = ?, due_at = ?, start_at = ?, recurrence = ?, run_at = ?, run_fired_at = ?, updated_at = ? WHERE id = ?`,
+		task.Title, task.Description, task.ParentID, task.Priority, task.DueAt, task.StartAt, task.Recurrence, task.RunAt, task.RunFiredAt, task.UpdatedAt, id,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("更新任务失败: %w", err)

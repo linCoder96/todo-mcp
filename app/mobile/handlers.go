@@ -169,7 +169,7 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request, id string) {
 	writeJSON(w, http.StatusOK, map[string]any{"task": task, "comments": comments})
 }
 
-// createTask POST /api/tasks：新建（标题/备注/优先级/到期/开始日期/自定义值）。
+// createTask POST /api/tasks：新建（标题/描述/优先级/到期/开始日期/自定义值）。
 // parent_id 键名归一（2026-12-11 评审修复）：TaskInput 无 json tag，Go 解码
 // 大小写不敏感但匹配不到下划线键，协议口径的 "parent_id" 会被静默丢弃——
 // body 缓冲后双解码，显式归一到 ParentID。

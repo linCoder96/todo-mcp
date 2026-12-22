@@ -166,7 +166,7 @@ const footerStats = computed(() => {
                     <input
                         class="search"
                         type="search"
-                        placeholder="搜标题或备注"
+                        placeholder="搜标题或描述"
                         :value="state.search"
                         @input="setSearch(($event.target as HTMLInputElement).value)"
                     />

@@ -601,7 +601,7 @@ export function OpenStorageDir(): $CancellablePromise<string> {
 
 /**
  * QueryTasks 增强查询：Tab 状态筛选 + FilterCond（AND ≤10）+ 排序 + 分组 +
- * 即时搜索（标题/备注 OR），全部由 store 执行，语义与旧 GUI 逐字一致。
+ * 即时搜索（标题/描述 OR），全部由 store 执行，语义与旧 GUI 逐字一致。
  */
 export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.ListResult | null> {
     return $Call.ByID(792409300, q).then(($result: any) => {

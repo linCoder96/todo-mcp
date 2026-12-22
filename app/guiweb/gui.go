@@ -298,6 +298,11 @@ func Run(version string) {
 		})
 	}
 
+	// 单次定时执行：run_at 到点调起 AI 助手会话（进程活着即生效，不依赖托盘）。
+	go scheduleLoop(repo, svc, stop, func(event string, payload map[string]any) {
+		app.Event.Emit(event, payload)
+	})
+
 	bootLog("pre-run")
 	if err := app.Run(); err != nil {
 		log.Printf("应用退出: %v", err)

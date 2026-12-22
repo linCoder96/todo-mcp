@@ -86,7 +86,7 @@ func NewTaskService(repo *store.TaskRepo, bootAt time.Time) *TaskService {
 }
 
 // QueryTasks 增强查询：Tab 状态筛选 + FilterCond（AND ≤10）+ 排序 + 分组 +
-// 即时搜索（标题/备注 OR），全部由 store 执行，语义与旧 GUI 逐字一致。
+// 即时搜索（标题/描述 OR），全部由 store 执行，语义与旧 GUI 逐字一致。
 func (s *TaskService) QueryTasks(q store.ListQuery) (*store.ListResult, error) {
 	s.bootMark()
 	return s.repo.Query(q)

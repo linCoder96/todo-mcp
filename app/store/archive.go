@@ -113,7 +113,7 @@ func (r *TaskRepo) GenerateArchiveDoc() (string, error) {
 	return path, nil
 }
 
-// writeArchiveDocTask 渲染单个归档任务小节：标题（二级）+ 信息行 + 可选备注
+// writeArchiveDocTask 渲染单个归档任务小节：标题（二级）+ 信息行 + 可选描述
 // + 自定义字段。时间统一本地时区展示。
 func (r *TaskRepo) writeArchiveDocTask(b *strings.Builder, task *Task) {
 	fmt.Fprintf(b, "## %s\n\n", task.Title)
@@ -127,7 +127,7 @@ func (r *TaskRepo) writeArchiveDocTask(b *strings.Builder, task *Task) {
 	}
 	b.WriteString("- " + strings.Join(info, "，") + "\n")
 	if task.Description != nil && strings.TrimSpace(*task.Description) != "" {
-		b.WriteString("- 备注：" + strings.TrimSpace(*task.Description) + "\n")
+		b.WriteString("- 描述：" + strings.TrimSpace(*task.Description) + "\n")
 	}
 	if len(task.Values) > 0 {
 		labels := r.fieldValueLabels(task)

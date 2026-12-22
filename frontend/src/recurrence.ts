@@ -160,11 +160,14 @@ export function nextOccurrence(expr: string | null | undefined, from: Date = new
 
 // ---------- 简易 ↔ cron 互转 ----------
 
-// SimpleKind 简易频率档位。simple 表单只是 cron 的图形化生成器。
-export type SimpleKind = "daily" | "weekday" | "weekly" | "monthly";
+// SimpleKind 简易频率档位。前四档只是 cron 的图形化生成器；
+// "once" 是单次执行，落库在 tasks.run_at（不写 cron），到点由 GUI 调起 AI 会话。
+export type SimpleKind = "daily" | "weekday" | "weekly" | "monthly" | "once";
 
 export interface SimpleSpec {
     kind: SimpleKind;
+    /** 本地日期 YYYY-MM-DD（仅 once 使用） */
+    date?: string;
     /** 时间：0-23 */
     hour: number;
     /** 时间：0-59 */
@@ -181,6 +184,7 @@ export const SIMPLE_KIND_LABELS: Record<SimpleKind, string> = {
     weekday: "工作日",
     weekly: "每周",
     monthly: "每月",
+    once: "单次",
 };
 
 // WEEKDAY_NAMES 周几中文（0=周日）。
@@ -191,6 +195,8 @@ export function specToCron(spec: SimpleSpec): string {
     const m = clampInt(spec.minute, 0, 59);
     const h = clampInt(spec.hour, 0, 23);
     switch (spec.kind) {
+        case "once":
+            return ""; // 单次执行落在 run_at，不生成 cron
         case "daily":
             return `${m} ${h} * * *`;
         case "weekday":

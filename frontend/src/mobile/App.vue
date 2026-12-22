@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 移动端清单页（2026-12-10）：单列自适应，只做基础功能。
 // 清单 + 状态三态页签 + 搜索 + 悬浮 ＋ 新建（优先级/到期/语音听写）+ 详情抽屉
-// （改标题/备注/到期、开始/完成/重开/归档、写动态）。不做：自定义字段编辑、
+// （改标题/描述/到期、开始/完成/重开/归档、写动态）。不做：自定义字段编辑、
 // 列显隐、分组、批量、日历、仪表盘、设置（桌面版功能）。
 // 语音：复用桌面 voice.ts 纯函数；局域网 HTTP 直连非安全上下文时点击给明确
 // 提示（浏览器拒绝麦克风），不无声失效。
@@ -402,7 +402,7 @@ onMounted(refresh);
                         <input v-model="editTitle" class="m-input" />
                     </div>
                     <div class="m-field">
-                        <label class="m-label">备注</label>
+                        <label class="m-label">描述</label>
                         <textarea v-model="editDesc" rows="3" class="m-input"></textarea>
                     </div>
                     <div class="m-field">

@@ -18,6 +18,8 @@ export interface EditBuffer {
     startMs: number | null; // 开始日期零点（localDateLayout 口径）
     recurrence: string; // 定时规则（5 段 cron；空串 = 未定时）
     recurrenceOrig: string;
+    runAt: number | null; // 单次执行时刻（与 recurrence 互斥；null = 非单次）
+    runAtOrig: number | null;
     values: Record<string, string>;
     valuesOrig: Record<string, string>;
 }
@@ -53,6 +55,8 @@ export function beginEdit(task: Task) {
         startMs: task.StartAt,
         recurrence: task.Recurrence ?? "",
         recurrenceOrig: task.Recurrence ?? "",
+        runAt: task.RunAt ?? null,
+        runAtOrig: task.RunAt ?? null,
         values,
         valuesOrig,
     };
@@ -105,6 +109,10 @@ export async function saveEdit(): Promise<boolean> {
     const recurrence = buf.recurrence.trim();
     if (recurrence !== (buf.recurrenceOrig ?? "").trim()) {
         patch.recurrence = recurrence === "" ? null : recurrence;
+    }
+    // 单次执行：与打开时不同才写；时刻改动由 store 重置 run_fired_at。
+    if (buf.runAt !== buf.runAtOrig) {
+        patch.run_at = buf.runAt === null ? null : new Date(buf.runAt).toISOString();
     }
     const values: Record<string, unknown> = {};
     for (const f of fields.value) {

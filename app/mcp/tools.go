@@ -33,6 +33,7 @@ const createTaskSchema = `{
     "due_at":      { "type": "string", "format": "date-time", "description": "到期时间，RFC3339（可选）" },
     "start_at":    { "type": "string", "format": "date-time", "description": "开始日期，RFC3339（可选；日历按开始~到期区间上历）" },
     "recurrence":  { "type": "string", "description": "定时/重复规则，5 段 cron「分 时 日 月 周」（可选；如 0 9 * * 1-5 = 工作日 9:00）。日历按规则在可见窗口内展开各次发生日" },
+    "run_at":      { "type": "string", "format": "date-time", "description": "单次定时执行时刻，RFC3339（可选；如 2026-12-25T09:00:00+08:00）。到点由 GUI 调起 AI 助手会话执行该任务" },
     "values":      { "type": "object", "additionalProperties": true, "description": "自定义字段值：键=字段名，值按字段类型（文本=string、数字=number、日期=RFC3339、单选=string、多选=string 数组），见 list_fields" }
   },
   "required": ["title"],
@@ -81,6 +82,7 @@ const updateTaskSchema = `{
     "due_at":      { "type": ["string", "null"], "format": "date-time", "description": "新到期时间；传 null 清除到期（可选）" },
     "start_at":    { "type": ["string", "null"], "format": "date-time", "description": "新开始日期；传 null 清除（可选）" },
     "recurrence":  { "type": ["string", "null"], "description": "新定时规则，5 段 cron「分 时 日 月 周」；传 null（或空串）清除定时（可选）" },
+    "run_at":      { "type": ["string", "null"], "format": "date-time", "description": "新单次定时执行时刻，RFC3339；传 null 清除，改值重置已触发标记（可选）" },
     "parent_id":   { "type": ["string", "null"], "description": "换父（可选，2026-12-11 父子任务）：任务 id=挂到该父任务下；null=回到顶层；目标须是顶层任务且未完成、未归档，且本任务无子任务（否则会形成三层）" },
     "values":      { "type": ["object", "null"], "additionalProperties": true, "description": "自定义字段值：键=字段名，值按字段类型；传 null 清空某字段值（可选）" }
   },
@@ -334,6 +336,11 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 					return invalidParams("%v", err)
 				}
 			}
+			if in.RunAt != nil {
+				if _, err := parseRFC3339(*in.RunAt); err != nil {
+					return invalidParams("单次执行时间必须是合法 RFC3339: %v", err)
+				}
+			}
 			return nil
 		},
 		func(_ context.Context, in createInput) (taskOut, error) {
@@ -352,6 +359,14 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 				}
 				startAt = &millis
 			}
+			var runAt *int64
+			if in.RunAt != nil {
+				millis, err := parseRFC3339(*in.RunAt)
+				if err != nil {
+					return taskOut{}, invalidParams("单次执行时间必须是合法 RFC3339: %v", err)
+				}
+				runAt = &millis
+			}
 			task, err := repo.Create(store.TaskInput{
 				Title:       in.Title,
 				Description: in.Description,
@@ -360,6 +375,7 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 				DueAt:       dueAt,
 				StartAt:     startAt,
 				Recurrence:  in.Recurrence,
+				RunAt:       runAt,
 				Values:      in.Values,
 			})
 			if err != nil {
@@ -421,6 +437,11 @@ func buildToolRegistry(repo *store.TaskRepo, reg *toolRegistry) {
 			if patch.Recurrence != nil && *patch.Recurrence != nil {
 				if err := store.ValidateRecurrence(*patch.Recurrence); err != nil {
 					return invalidParams("%v", err)
+				}
+			}
+			if patch.RunAt != nil && *patch.RunAt != nil {
+				if _, err := parseRFC3339(**patch.RunAt); err != nil {
+					return invalidParams("单次执行时间必须是合法 RFC3339: %v", err)
 				}
 			}
 			return nil

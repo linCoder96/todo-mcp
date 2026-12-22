@@ -1045,6 +1045,18 @@ export class Task {
      * 标准 5 段 cron（分 时 日 月 周）。日历按它在可见窗口内虚拟展开各次发生日。
      */
     "Recurrence": string | null;
+
+    /**
+     * RunAt 是单次定时执行时刻（2026-12-22，UTC epoch 毫秒）：NULL = 非单次定时。
+     * 到点由 GUI 调起 AI 助手会话执行该任务。
+     */
+    "RunAt": number | null;
+
+    /**
+     * RunFiredAt 是单次定时已触发时刻（UTC epoch 毫秒）；NULL = 尚未触发，
+     * 用于防重启/轮询重复执行。
+     */
+    "RunFiredAt": number | null;
     "ArchivedAt": number | null;
     "CompletedAt": number | null;
     "CreatedAt": number;
@@ -1106,6 +1118,12 @@ export class Task {
         if (!("Recurrence" in $$source)) {
             this["Recurrence"] = null;
         }
+        if (!("RunAt" in $$source)) {
+            this["RunAt"] = null;
+        }
+        if (!("RunFiredAt" in $$source)) {
+            this["RunFiredAt"] = null;
+        }
         if (!("ArchivedAt" in $$source)) {
             this["ArchivedAt"] = null;
         }
@@ -1138,18 +1156,18 @@ export class Task {
      * Creates a new Task instance from a string or object.
      */
     static createFrom($$source: any = {}): Task {
-        const $$createField13_0 = $$createType14;
-        const $$createField14_0 = $$createType16;
-        const $$createField15_0 = $$createType18;
+        const $$createField15_0 = $$createType14;
+        const $$createField16_0 = $$createType16;
+        const $$createField17_0 = $$createType18;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Values" in $$parsedSource) {
-            $$parsedSource["Values"] = $$createField13_0($$parsedSource["Values"]);
+            $$parsedSource["Values"] = $$createField15_0($$parsedSource["Values"]);
         }
         if ("Images" in $$parsedSource) {
-            $$parsedSource["Images"] = $$createField14_0($$parsedSource["Images"]);
+            $$parsedSource["Images"] = $$createField16_0($$parsedSource["Images"]);
         }
         if ("Files" in $$parsedSource) {
-            $$parsedSource["Files"] = $$createField15_0($$parsedSource["Files"]);
+            $$parsedSource["Files"] = $$createField17_0($$parsedSource["Files"]);
         }
         return new Task($$parsedSource as Partial<Task>);
     }
@@ -1353,6 +1371,11 @@ export class TaskInput {
     "Recurrence": string | null;
 
     /**
+     * RunAt 是单次定时执行时刻（2026-12-22，UTC epoch 毫秒）；nil = 非单次定时。
+     */
+    "RunAt": number | null;
+
+    /**
      * Values 是创建时的自定义字段值（协议形状，键=字段名，见 value.go 头注释）。
      */
     "Values": { [_ in string]?: json$0.RawMessage };
@@ -1380,6 +1403,9 @@ export class TaskInput {
         if (!("Recurrence" in $$source)) {
             this["Recurrence"] = null;
         }
+        if (!("RunAt" in $$source)) {
+            this["RunAt"] = null;
+        }
         if (!("Values" in $$source)) {
             this["Values"] = {};
         }
@@ -1391,10 +1417,10 @@ export class TaskInput {
      * Creates a new TaskInput instance from a string or object.
      */
     static createFrom($$source: any = {}): TaskInput {
-        const $$createField7_0 = $$createType14;
+        const $$createField8_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("Values" in $$parsedSource) {
-            $$parsedSource["Values"] = $$createField7_0($$parsedSource["Values"]);
+            $$parsedSource["Values"] = $$createField8_0($$parsedSource["Values"]);
         }
         return new TaskInput($$parsedSource as Partial<TaskInput>);
     }
@@ -1432,6 +1458,12 @@ export class TaskPatch {
     "recurrence"?: string | null;
 
     /**
+     * RunAt 是单次定时执行补丁（2026-12-22）：缺席 = 不动；显式 null = 清除单次定时；
+     * 有值 = RFC3339 时刻，改动时刻同时重置 run_fired_at（允许重新触发）。
+     */
+    "run_at"?: string | null;
+
+    /**
      * Values 是自定义字段值补丁（键=字段名）：
      *   整个 values 缺席 → 全部自定义值不动；值为 null 的键 → 清空该字段；有值 → 设置。
      */
@@ -1447,10 +1479,10 @@ export class TaskPatch {
      * Creates a new TaskPatch instance from a string or object.
      */
     static createFrom($$source: any = {}): TaskPatch {
-        const $$createField7_0 = $$createType20;
+        const $$createField8_0 = $$createType20;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("values" in $$parsedSource) {
-            $$parsedSource["values"] = $$createField7_0($$parsedSource["values"]);
+            $$parsedSource["values"] = $$createField8_0($$parsedSource["values"]);
         }
         return new TaskPatch($$parsedSource as Partial<TaskPatch>);
     }

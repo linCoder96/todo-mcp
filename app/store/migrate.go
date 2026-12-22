@@ -268,7 +268,7 @@ CREATE TABLE IF NOT EXISTS backup_config (
 `
 
 // 当前最新 schema 版本。
-const latestVersion = 20
+const latestVersion = 22
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -308,6 +308,10 @@ var migrationSteps = []migrationStep{
 	{version: 18, alter: &alterStep{"ai_messages", "attachments_json", "TEXT"}},
 	{version: 19, schema: schemaV19},
 	{version: 20, schema: schemaV20},
+	// v21/v22（2026-12-22，单次定时执行）：run_at = 到点调起 AI 助手会话的时刻，
+	// run_fired_at = 实际触发时刻（NULL=未触发，防重启/轮询重复执行）。
+	{version: 21, alter: &alterStep{"tasks", "run_at", "INTEGER"}},
+	{version: 22, alter: &alterStep{"tasks", "run_fired_at", "INTEGER"}},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个
