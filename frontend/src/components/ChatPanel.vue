@@ -12,7 +12,7 @@ import {
     agentStatus, isSendingHere, isStreamingHere, closeChat, selectSession, newSession, send, cancelChat,
     renameSession, deleteSession, chatLayout, setChatLayout,
     chatDraftAttachments, addDraftPaths, removeDraftAttachment,
-    classifyDraftPaste, canRetry, retryLastUser, copyToClipboard,
+    classifyDraftPaste, canRetry, retryLastUser, copyToClipboard, chatDraftText,
 } from "../chat";
 import { toast } from "../state";
 import { Dialogs } from "@wailsio/runtime";
@@ -182,7 +182,8 @@ function scrollToBottom() {
     atBottom.value = true;
 }
 
-const draft = ref("");
+// draft 绑定 chat.ts 的模块级 ref（笔记「助手直接引用」可跨组件插入文本）。
+const draft = chatDraftText;
 const footerEl = ref<HTMLTextAreaElement | null>(null);
 async function sendText(text: string): Promise<boolean> {
     if (isStreamingHere() || isSendingHere()) return false;
@@ -246,6 +247,11 @@ function onFooterKeydown(e: KeyboardEvent) {
 
 // 切会话历史换一套，回溯态随之归位。
 watch(chatSessionId, () => { historyIndex.value = -1; });
+
+// 外部注入（笔记「助手直接引用」写 chatDraftText）也要让输入框增高可见；
+// 只调 autoGrow、不碰 historyIndex——历史回溯的程序回填也走 draft.value，
+// 在那里重置游标会打断 ↑/↓ 游走。
+watch(draft, () => { void nextTick(autoGrow); });
 
 // ---------- 附件（2026-12-15：粘贴 / 选择器 / 拖拽） ----------
 

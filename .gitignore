@@ -1,6 +1,7 @@
 # Go / Viva 构建产物
 build/
 *.exe
+*.exe~
 *.pdb
 *.test
 *.out
@@ -26,6 +27,9 @@ frontend/node_modules/
 
 # ZCode 计划/会话产物（工具运行时状态，不入库）
 .zcode/
+
+# WorkBuddy 工具运行时状态（不入库）
+.workbuddy/
 
 # 前端构建产物：不入库（内容 hash 产物冲突面大）；.gitkeep 占位满足 go:embed all:dist。
 # CI release 打包前现构前端（release.yml）；本地改前端源码后须先 npm run build 再 go build/运行。

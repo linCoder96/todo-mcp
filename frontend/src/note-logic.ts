@@ -14,6 +14,11 @@ export function noteRel(folder: string, name: string): string {
     return folder ? `${folder}/${name}.md` : `${name}.md`;
 }
 
+/** noteRefToken 助手引用笔记的标记：@笔记:folder/name.md（根目录即 @笔记:name.md）。 */
+export function noteRefToken(folder: string, name: string): string {
+    return `@笔记:${noteRel(folder, name)}`;
+}
+
 type FolderNode = Extract<NoteNode, { type: "folder" }>;
 
 function compareZh(a: string, b: string): number {

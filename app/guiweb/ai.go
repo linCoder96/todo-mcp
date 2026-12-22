@@ -36,6 +36,10 @@ const aiToolResultMax = 16000
 // aiToolDirective 注入 system 的工具使用说明（M3 agent 循环的台词）。
 const aiToolDirective = "\n\n你可以调用提供的工具直接读写待办数据（查询/新建/更新/完成/动态/统计等）。需要数据时先查再答，不要凭空编造任务状态；工具会返回 JSON 结果，多步调用直到能给出最终回答；回答用简体中文、简洁、面向行动。"
 
+// aiNoteRefDirective 注入 system 的笔记引用语法（2026-12-22）：用户在消息里
+// 贴入「@笔记:folder/name.md」时，先按路径拆出 folder 与 name 调 get_note 读全文再答。
+const aiNoteRefDirective = "\n\n用户消息里的「@笔记:相对路径」（如 @笔记:工作/方案.md，根目录为 @笔记:方案.md）是对本地 Markdown 笔记的引用：回答前先用 get_note 工具读取该笔记（folder 取路径中除最后一段外的部分，name 取最后一段去掉 .md），基于笔记正文回答并注明引用了哪篇笔记，不要凭空猜测内容；引用多篇就分别读取。"
+
 // aiContextMaxMessages 回放历史的条数预算（超出从最旧开始丢，见 aiTrimMessages）。
 const aiContextMaxMessages = 60
 
@@ -334,7 +338,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 	if cfg.RunCommandEnabled {
 		tools = append(tools, ai.Tool{Name: ai.CommandToolName, Description: ai.CommandToolDesc, InputSchema: json.RawMessage(ai.CommandToolSchema)})
 	}
-	system := aiSystemPrompt(cfg) + aiToolDirective + aiSearchSystemPart(searcher) + aiCommandSystemPart(cfg) + aiSkillsSystemPart(skillsDir)
+	system := aiSystemPrompt(cfg) + aiToolDirective + aiNoteRefDirective + aiSearchSystemPart(searcher) + aiCommandSystemPart(cfg) + aiSkillsSystemPart(skillsDir)
 	if snap := aiContextSnapshot(repo); snap != "" {
 		system += "\n\n" + snap
 	}

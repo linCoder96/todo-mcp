@@ -37,6 +37,7 @@ import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import {
     chatSessionId, chatSessions, chatMessages, chatStreamingText, chatViewMessages, initChat, selectSession,
     agentStatus, chatStreaming, isStreamingHere, canRetry, cancelChat, chatToolRuns, send, deleteSession,
+    chatDraftText, appendDraftText,
 } from "../chat";
 import { STREAMING_ID } from "../chat-logic";
 
@@ -160,5 +161,33 @@ describe("多会话并发：运行态与事件隔离", () => {
         await deleteSession("del-a");
         expect(agentStatus("del-a")).toBe("idle");
         expect(chatToolRuns.value["del-call"]).toBeUndefined();
+    });
+});
+
+describe("appendDraftText（笔记助手引用注入草稿）", () => {
+    it("空草稿直接写入引用文本", () => {
+        chatDraftText.value = "";
+        appendDraftText("@笔记:标题.md");
+        expect(chatDraftText.value).toBe("@笔记:标题.md");
+    });
+
+    it("纯空白草稿直接写入引用文本，不留前导换行", () => {
+        chatDraftText.value = "  \n\t";
+        appendDraftText("@笔记:标题.md");
+        expect(chatDraftText.value).toBe("@笔记:标题.md");
+    });
+
+    it("非空草稿另起一行追加，不覆盖原文", () => {
+        chatDraftText.value = "帮我总结";
+        appendDraftText("@笔记:工作/方案.md");
+        expect(chatDraftText.value).toBe("帮我总结\n@笔记:工作/方案.md");
+    });
+
+    it("已有尾部空白时先去掉再换行，留下相邻多行引用", () => {
+        chatDraftText.value = "看看这篇  \n";
+        appendDraftText("@笔记:a.md");
+        expect(chatDraftText.value).toBe("看看这篇\n@笔记:a.md");
+        appendDraftText("@笔记:b.md");
+        expect(chatDraftText.value).toBe("看看这篇\n@笔记:a.md\n@笔记:b.md");
     });
 });

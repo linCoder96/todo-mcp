@@ -9,6 +9,7 @@ import {
     flattenFolderOptions,
     noteFormatEdit,
     noteRel,
+    noteRefToken,
     parseNoteTree,
     NOTE_DRAG_MIME,
     type NoteNode,
@@ -31,6 +32,13 @@ describe("noteRel", () => {
     it("根目录笔记无前缀，子目录带路径", () => {
         expect(noteRel("", "标题")).toBe("标题.md");
         expect(noteRel("a/b", "标题")).toBe("a/b/标题.md");
+    });
+});
+
+describe("noteRefToken", () => {
+    it("生成 @笔记:相对路径 标记（根目录与子目录）", () => {
+        expect(noteRefToken("", "标题")).toBe("@笔记:标题.md");
+        expect(noteRefToken("工作/方案", "周报")).toBe("@笔记:工作/方案/周报.md");
     });
 });
 

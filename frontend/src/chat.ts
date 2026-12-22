@@ -13,6 +13,17 @@ import { bytesToBase64, classifyPaste, MAX_PASTE_BYTES } from "./clipboard";
 
 export const chatOpen = ref(false);
 
+// ---------- 草稿文本通道（2026-12-22 笔记「助手直接引用」） ----------
+// draft 真源收口在这里：ChatPanel 的 textarea 直接绑定 chatDraftText，笔记板块
+// 通过 appendDraftText 跨组件插入引用文本（如 @笔记:folder/name.md），无需事件总线。
+export const chatDraftText = ref("");
+
+/** appendDraftText 把一段文本追加到聊天草稿；已有非空内容时另起一行，不覆盖。 */
+export function appendDraftText(text: string): void {
+    const cur = chatDraftText.value;
+    chatDraftText.value = cur.trim() ? `${cur.replace(/\s+$/, "")}\n${text}` : text;
+}
+
 // ---------- 面板布局（2026-12-11-chat-layouts） ----------
 // 三种平铺形态：drawer=右侧抽屉（浮层，边看任务边对话）、split=左右分栏
 // （作为 .app 行 flex 的末位子项挤压主内容，非浮层）、fullscreen=整页铺满。

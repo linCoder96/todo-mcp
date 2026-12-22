@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import { mode, resolvedTheme } from "../theme";
 import { toast } from "../state";
-import { chatOpen } from "../chat";
+import { appendDraftText, chatOpen, copyToClipboard, openChat } from "../chat";
 import { formatClock } from "../chat-logic";
 import { bytesToBase64, classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "../clipboard";
 import { renderNoteMD } from "../markdown";
@@ -17,7 +17,9 @@ import {
     encodeNoteDrag,
     filterNoteTree,
     flattenFolderOptions,
+    noteRefToken,
     NOTE_DRAG_MIME,
+    noteRel,
     parseNoteTree,
     type NoteFormatAction,
     type NoteNode,
@@ -179,6 +181,37 @@ function openAiChat(): void {
     chatOpen.value = true;
 }
 
+// ---------- 复制 / 助手引用（2026-12-22） ----------
+/** copyNoteName 复制当前笔记的文件名（含 .md 后缀，磁盘真实名）。 */
+async function copyNoteName(): Promise<void> {
+    const note = activeNote.value;
+    if (!note) return;
+    const ok = await copyToClipboard(`${note.name}.md`);
+    toast(ok ? "已复制文件名" : "复制失败，请手动选择文本", ok ? "ok" : "error");
+}
+
+/** copyNotePath 复制当前笔记的目录树相对路径（folder/name.md，根目录即 name.md）。 */
+async function copyNotePath(): Promise<void> {
+    const note = activeNote.value;
+    if (!note) return;
+    const ok = await copyToClipboard(noteRel(note.folder, note.name));
+    toast(ok ? "已复制路径" : "复制失败，请手动选择文本", ok ? "ok" : "error");
+}
+
+/** referenceInChat 把 @笔记:相对路径 插入聊天草稿，助手发送后先 get_note 再答。 */
+async function referenceInChat(): Promise<void> {
+    const note = activeNote.value;
+    if (!note) return;
+    await saveNow();
+    if (saveState.value === "error") {
+        toast("笔记保存失败，未引用", "error");
+        return;
+    }
+    appendDraftText(noteRefToken(note.folder, note.name));
+    await openChat();
+    toast("已插入笔记引用，发送后助手会读取该笔记", "ok");
+}
+
 async function openNotesDir(): Promise<void> {
     try {
         await api.OpenNotesDir();
@@ -253,6 +286,9 @@ const menuItems = computed<MenuItem[]>(() => {
     if (!row) return [];
     if (row.kind === "note") {
         return [
+            { label: "复制文件名", act: () => void copyNoteName() },
+            { label: "复制路径", act: () => void copyNotePath() },
+            { label: "助手直接引用", act: () => void referenceInChat() },
             { label: "重命名…", act: openRename },
             { label: "移动到…", act: openMove },
             { label: "删除", danger: true, act: () => void deleteSelected() },
@@ -547,6 +583,9 @@ onBeforeUnmount(() => {
                     <details class="more">
                         <summary class="small ghost more-summary">更多 ▾</summary>
                         <div class="more-menu">
+                            <button class="small ghost" :disabled="!activeNote" @click="copyNoteName">复制文件名</button>
+                            <button class="small ghost" :disabled="!activeNote" @click="copyNotePath">复制路径</button>
+                            <button class="small ghost" :disabled="!activeNote" @click="referenceInChat">助手直接引用</button>
                             <button class="small ghost" :disabled="!activeNote" @click="exportNote">导出 Markdown</button>
                             <button class="small ghost" @click="openNotesDir">打开笔记目录</button>
                         </div>

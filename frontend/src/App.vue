@@ -133,7 +133,6 @@ const footerStats = computed(() => {
 <template>
     <div class="app">
         <nav class="sidebar">
-            <div class="sidebar-brand">待办</div>
             <button
                 v-for="sec in sections"
                 :key="sec"
@@ -155,8 +154,7 @@ const footerStats = computed(() => {
         <div v-if="activeSection === '任务清单'" class="main-panel">
         <header class="topbar">
             <div class="topbar-row">
-                <!-- 品牌只在侧栏出现一次（sidebar-brand）；顶栏直接页签起头，
-                     避免与侧栏、窗口标题三处重复「待办」。 -->
+                <!-- 侧栏不再放品牌「待办」；顶栏直接页签起头。 -->
                 <StatusTabs />
                 <div class="search-box">
                     <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -338,14 +336,9 @@ body {
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    padding: 14px 10px;
+    /* 删品牌后首项导航适度下移，不贴顶边 */
+    padding: 24px 10px 14px;
     gap: 2px;
-}
-.sidebar-brand {
-    font-weight: 700;
-    font-size: 16px;
-    letter-spacing: -0.02em;
-    padding: 12px 12px 16px;
 }
 .nav-btn {
     text-align: left;
