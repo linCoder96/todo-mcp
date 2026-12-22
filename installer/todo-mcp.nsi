@@ -36,8 +36,10 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 
 !define MUI_ABORTWARNING
-; 图标：项目只内嵌 assets/icon.png（无 .ico），安装器沿用 NSIS 默认图标，
-; 避免 CI 上缺文件导致 makensis 失败。
+; 图标：exe 自身的图标与版本信息由 go-winres 生成的 rsrc_windows_*.syso 内嵌
+; （见 main.go 的 go:generate），安装后桌面/开始菜单快捷方式自动继承 exe 图标。
+; 安装器本体（setup.exe / uninstall.exe）仍用 NSIS 默认图标：仓库只有 assets/icon.png
+; 无 .ico，避免 CI 上缺文件导致 makensis 失败。
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY

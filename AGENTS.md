@@ -4,12 +4,15 @@
 
 ```sh
 go build -tags desktop,production -trimpath -ldflags "-s -w -H=windowsgui" -o todo-mcp.exe .   # Windows 正式构建
+go generate .             # 重新生成 Windows 图标/版本资源 rsrc_windows_{amd64,arm64}.syso（需 go-winres）
 go test ./... -p 1        # 全量 Go 测试（-p 1：Windows 并行编译会 OOM）
 cd frontend && npm run build   # 前端（vue-tsc 类型检查 + vite build → app/guiweb/dist）
 cd frontend && npm run test    # 前端单测（vitest）
 ```
 
 前端产物**不入库**：`app/guiweb/dist` 已 gitignore（仅 `.gitkeep` 占位满足 `go:embed all:dist`），CI release 打包前现构前端（release.yml）。改前端源码后须先 `cd frontend && npm run build` 再 `go build` / 运行 GUI，否则 GUI 白屏；dist 不再提交。
+
+Windows 图标**入库**：`rsrc_windows_amd64.syso` / `rsrc_windows_arm64.syso`（go-winres 由 `assets/icon.png` 生成，`.` 包目录下，go build 按 GOOS/GOARCH 自动链接，CI 交叉编译同样生效）。缺它们 exe 无图标资源——桌面/开始菜单快捷方式只显示系统默认窗口图标（2026-12-22 修）。改图标或发新 tag（syso 内含 file-version，取自 `git describe --tags`）后跑 `go generate .` 重新生成并提交。
 
 ## 架构与红线
 

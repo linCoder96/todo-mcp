@@ -10,4 +10,5 @@
 *.ico binary
 *.icns binary
 *.exe binary
+*.syso binary
 *.db binary
