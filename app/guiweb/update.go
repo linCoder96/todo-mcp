@@ -30,6 +30,20 @@ func (s *TaskService) AppVersion() string {
 	return s.appVersion
 }
 
+// ExePath 当前可执行文件绝对路径（设置页「本地接入」的 MCP 配置 JSON 用）。
+// 解析符号链接取真实路径（同 ApplyUpdate 口径）；获取失败返回空串，
+// 前端回退占位路径并提示手改。
+func (s *TaskService) ExePath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return exe
+}
+
 // CheckUpdate 检查 GitHub Releases 最新版本。开发构建直接返回
 // update.ErrDevBuild，不发网络请求；同步 RPC（单次 GET，前端 await 即可）。
 func (s *TaskService) CheckUpdate() (*update.Status, error) {

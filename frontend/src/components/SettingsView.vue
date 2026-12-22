@@ -10,6 +10,7 @@ import { computed, onMounted, ref } from "vue";
 import { Browser, Dialogs } from "@wailsio/runtime";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import type { BackupInfo } from "../wailsjs/todo-mcp/app/store";
+import type { McpClientInfo } from "../wailsjs/todo-mcp/app/guiweb/models";
 import type { Status as UpdateStatus } from "../wailsjs/todo-mcp/app/update/models";
 import { toast, savePrefsSoon } from "../state";
 import { applyMode, mode, type ThemeMode } from "../theme";
@@ -303,6 +304,14 @@ onMounted(async () => {
     } catch {
         appVersion.value = "";
     }
+    // 真实 exe 路径（本地接入自动识别，失败回退占位路径）
+    try {
+        exePath.value = await api.ExePath();
+    } catch {
+        exePath.value = "";
+    }
+    // 本机已安装的 AI 客户端（一键接入列表）
+    await loadMcpClients();
 });
 
 // ---------- AI 模型接入卡片（ai_config 单行表；wire 字段名 = Go 字段名）----------
@@ -529,21 +538,47 @@ const intro = computed(() => [
     { k: "数据位置", v: "默认 %APPDATA%\\todo-mcp\\todo.db（图片/文件附件在同目录 images/、files/ 下）；可在「存储」分区改为任意本地目录，GUI 与 MCP 共用新位置。" },
 ]);
 
-// 本地接入：可复制的 MCP 客户端配置（Claude Desktop / ZCode 通用形状）。
-// exe 路径用占位（前端拿不到真实路径），用户复制后改成自己机器上的绝对路径。
-const mcpConfig = JSON.stringify(
-    { mcpServers: { "todo-mcp": { command: "D:\\apps\\todo-mcp\\todo-mcp.exe", args: ["--mcp"] } } },
-    null,
-    2,
+// 本地接入：一键写入 AI 客户端配置（后端探测 WorkBuddy / ZCode / Claude Desktop
+// 并合并写入，不覆盖已有 server）；手动 JSON 仅给其它客户端兜底。
+// exe 路径由后端 ExePath() 自动识别，无需用户手填。
+const exePath = ref("");
+const mcpConfig = computed(() =>
+    JSON.stringify(
+        { mcpServers: { "todo-mcp": { command: exePath.value || "D:\\apps\\todo-mcp\\todo-mcp.exe", args: ["--mcp"] } } },
+        null,
+        2,
+    ),
 );
 const copied = ref(false);
 async function copyConfig() {
     try {
-        await navigator.clipboard.writeText(mcpConfig);
+        await navigator.clipboard.writeText(mcpConfig.value);
         copied.value = true;
         setTimeout(() => (copied.value = false), 1600);
     } catch {
         toast("复制失败，请手动选中配置文本", "error");
+    }
+}
+const mcpClients = ref<McpClientInfo[]>([]);
+const mcpBusy = ref("");
+async function loadMcpClients() {
+    try {
+        mcpClients.value = (await api.McpClients()) ?? [];
+    } catch {
+        mcpClients.value = [];
+    }
+}
+async function installMcpClient(c: McpClientInfo) {
+    if (mcpBusy.value) return;
+    mcpBusy.value = c.id;
+    try {
+        await api.InstallMcpClient(c.id);
+        toast(`已接入 ${c.name}，请完全退出后重新打开 ${c.name}`, "ok");
+        await loadMcpClients();
+    } catch (err) {
+        toast(`接入 ${c.name} 失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+        mcpBusy.value = "";
     }
 }
 
@@ -968,22 +1003,65 @@ function openReleasePage() {
                 <p class="section-hint">30 个工具涵盖任务（含 start_task 开始 / reopen_task 重开）、字段、附件、归档、协作动态与 Markdown 笔记；详情见 docs/mcp.md。</p>
 
                 <div class="install">
-                    <h4 class="install-title">本地接入 AI 客户端</h4>
+                    <h4 class="install-title">一键接入 AI 客户端</h4>
+                    <p class="install-lead">不用复制文件、不用改配置：已自动识别本程序的安装位置，点一下就能把待办接入你电脑上的 AI 客户端。</p>
+                    <div class="install-path">
+                        <span class="install-path-label">当前程序位置（自动识别）</span>
+                        <code class="install-path-value">{{ exePath || "未能取得程序路径，请使用下方手动配置" }}</code>
+                    </div>
+
+                    <div class="mcp-clients">
+                        <div
+                            v-for="c in mcpClients"
+                            :key="c.id"
+                            class="mcp-client"
+                            :class="{ off: !c.installed, done: c.configured }"
+                        >
+                            <div class="mcp-client-main">
+                                <span class="mcp-client-name">{{ c.name }}</span>
+                                <span class="mcp-client-state">
+                                    {{ !c.installed ? "未检测到（未安装）" : c.configured ? "已接入" : "已检测到，待接入" }}
+                                </span>
+                            </div>
+                            <button
+                                class="small copy-btn"
+                                :disabled="!c.installed || !!mcpBusy"
+                                @click="installMcpClient(c)"
+                            >
+                                {{ mcpBusy === c.id ? "写入中…" : c.configured ? "重新写入" : "一键接入" }}
+                            </button>
+                        </div>
+                        <p v-if="mcpClients.length === 0" class="section-hint">
+                            未检测到 AI 客户端（支持 WorkBuddy、ZCode、Claude Desktop）。安装其中任意一个后重新打开本页即可一键接入。
+                        </p>
+                    </div>
+
                     <ol class="install-steps">
                         <li>
                             <span class="step-no">1</span>
-                            <span class="step-body">把 <code>todo-mcp.exe</code> 放到一个固定目录（如 <code>D:\apps\todo-mcp\</code>）。GUI 与 MCP 同一个 exe，双击开窗口，加 <code>--mcp</code> 给 AI 用。</span>
+                            <span class="step-body">找到你正在用的 AI 客户端，点右侧的<b>一键接入</b>（自动写入配置，不影响该客户端里已有的其它 AI 工具；首次写入前会备份原配置）。</span>
                         </li>
                         <li>
                             <span class="step-no">2</span>
-                            <span class="step-body">在 AI 客户端的 MCP 配置里加一条服务器，<code>command</code> 填 exe 的<b>绝对路径</b>，<code>args</code> 填 <code>["--mcp"]</code>。下方 JSON 直接复制，改成本机的 exe 路径即可：</span>
+                            <span class="step-body">完全退出并重新打开该客户端（不是只关窗口，托盘图标也要退出）。</span>
+                        </li>
+                        <li>
+                            <span class="step-no">3</span>
+                            <span class="step-body">在客户端里对它说「用 todo-mcp 帮我新建一个任务」，约 2 秒后本窗口就能看到。</span>
                         </li>
                     </ol>
-                    <div class="cfg">
-                        <pre class="cfg-code"><code>{{ mcpConfig }}</code></pre>
-                        <button class="small copy-btn" :class="{ copied }" @click="copyConfig">{{ copied ? "已复制" : "复制" }}</button>
-                    </div>
-                    <p class="section-hint">Claude Desktop、ZCode（<code>mcp.servers</code>）等支持「stdio + command」的客户端通用此配置；Windows 路径反斜杠写成 <code>\\</code> 或用正斜杠 <code>/</code>。配置后重启客户端，新建的任务约 2 秒内会同步到 GUI。</p>
+
+                    <details class="install-advanced">
+                        <summary>给其它 AI 客户端用手动配置</summary>
+                        <p class="section-hint">
+                            其它支持「stdio + command」配置的客户端，可在其 MCP 配置里粘贴下面 JSON（Windows 路径反斜杠写成 <code>\\</code> 或用正斜杠 <code>/</code>，配置后重启客户端）。
+                            ZCode 的配置形状不同（<code>mcp.servers</code>），请用上方一键接入。
+                        </p>
+                        <div class="cfg">
+                            <pre class="cfg-code"><code>{{ mcpConfig }}</code></pre>
+                            <button class="small copy-btn" :class="{ copied }" @click="copyConfig">{{ copied ? "已复制" : "复制" }}</button>
+                        </div>
+                    </details>
                 </div>
             </section>
 
@@ -1279,6 +1357,44 @@ function openReleasePage() {
 .cfg-code code { font: inherit; }
 .copy-btn { flex-shrink: 0; align-self: flex-start; min-width: 52px; }
 .copy-btn.copied { color: var(--ok); border-color: var(--ok); }
+
+/* 一键接入 AI 客户端：自动识别路径 + 客户端状态行 + 可折叠手动配置 */
+.install-lead { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 0 0 10px; }
+.install-path {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 7px 10px;
+    margin-bottom: 10px;
+    background: var(--hover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+.install-path-label { font-size: 11px; color: var(--faint); }
+.install-path-value {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 11.5px;
+    color: var(--text);
+    word-break: break-all;
+}
+.mcp-clients { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.mcp-client {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+}
+.mcp-client.off { opacity: 0.55; }
+.mcp-client.done { border-color: var(--ok); }
+.mcp-client-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mcp-client-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.mcp-client-state { font-size: 11.5px; color: var(--faint); }
+.mcp-client.done .mcp-client-state { color: var(--ok); }
+.install-advanced { margin-top: 12px; }
+.install-advanced summary { cursor: pointer; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
 
 /* 移动端访问卡片：二维码 + 地址 + 多网卡切换 */
 .mobile-box { display: flex; gap: 16px; align-items: flex-start; }

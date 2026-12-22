@@ -356,6 +356,15 @@ export function DeleteBackup(name: string): $CancellablePromise<void> {
 }
 
 /**
+ * ExePath 当前可执行文件绝对路径（设置页「本地接入」的 MCP 配置 JSON 用）。
+ * 解析符号链接取真实路径（同 ApplyUpdate 口径）；获取失败返回空串，
+ * 前端回退占位路径并提示手改。
+ */
+export function ExePath(): $CancellablePromise<string> {
+    return $Call.ByID(900477545);
+}
+
+/**
  * GetTask 取单条任务（行内编辑回填、M2 编辑弹窗预填）。
  */
 export function GetTask(id: string): $CancellablePromise<store$0.Task | null> {
@@ -374,6 +383,16 @@ export function InspectStorageDir(dir: string): $CancellablePromise<store$0.Stor
 }
 
 /**
+ * InstallMcpClient 把 todo-mcp server 写入指定客户端的 MCP 配置（合并，不覆盖其它
+ * server）。返回写入后的客户端状态；客户端未安装、配置损坏或写盘失败都返回错误。
+ */
+export function InstallMcpClient(id: string): $CancellablePromise<$models.McpClientInfo> {
+    return $Call.ByID(4046409972, id).then(($result: any) => {
+        return $$createType32($result);
+    });
+}
+
+/**
  * ListAllTasks 仪表盘分维度图表用：按内置固定排序取全部未归档任务
  * （与 Viva 版 refreshDashboard 的 repo.List(TaskFilter{}, RowCeiling, 0) 同源）。
  */
@@ -388,7 +407,7 @@ export function ListAllTasks(): $CancellablePromise<(store$0.Task | null)[]> {
  */
 export function ListBackups(): $CancellablePromise<store$0.BackupInfo[]> {
     return $Call.ByID(1999233373).then(($result: any) => {
-        return $$createType33($result);
+        return $$createType34($result);
     });
 }
 
@@ -397,7 +416,7 @@ export function ListBackups(): $CancellablePromise<store$0.BackupInfo[]> {
  */
 export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
     return $Call.ByID(1977936567).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType35($result);
     });
 }
 
@@ -406,7 +425,7 @@ export function ListFields(): $CancellablePromise<($models.FieldDTO | null)[]> {
  */
 export function LoadPrefs(): $CancellablePromise<store$0.ViewPrefs | null> {
     return $Call.ByID(2287485520).then(($result: any) => {
-        return $$createType36($result);
+        return $$createType37($result);
     });
 }
 
@@ -419,12 +438,22 @@ export function Log(line: string): $CancellablePromise<void> {
 }
 
 /**
+ * McpClients 探测本机 AI 客户端（已安装的排在前面）及各自是否已接入 todo-mcp。
+ * 不做任何写入；目录扫描失败的部分按未安装处理。
+ */
+export function McpClients(): $CancellablePromise<$models.McpClientInfo[]> {
+    return $Call.ByID(2977396110).then(($result: any) => {
+        return $$createType38($result);
+    });
+}
+
+/**
  * MobileInfo 返回移动端扫码访问的连接信息与二维码 PNG（设置页展示）。
  * 移动端服务未启动（异常场景）时返回 nil；前端按未启用兜底。
  */
 export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(2964619052).then(($result: any) => {
-        return $$createType38($result);
+        return $$createType40($result);
     });
 }
 
@@ -435,7 +464,7 @@ export function MobileInfo(): $CancellablePromise<$models.MobileInfoDTO | null> 
  */
 export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | null> {
     return $Call.ByID(1698338566).then(($result: any) => {
-        return $$createType38($result);
+        return $$createType40($result);
     });
 }
 
@@ -444,7 +473,7 @@ export function MobileRegenerate(): $CancellablePromise<$models.MobileInfoDTO | 
  */
 export function NoteConfigInfo(): $CancellablePromise<$models.NoteConfigInfo | null> {
     return $Call.ByID(1360364840).then(($result: any) => {
-        return $$createType40($result);
+        return $$createType42($result);
     });
 }
 
@@ -453,7 +482,7 @@ export function NoteConfigInfo(): $CancellablePromise<$models.NoteConfigInfo | n
  */
 export function NoteCreate(folder: string, name: string, content: string): $CancellablePromise<store$0.NoteEntry | null> {
     return $Call.ByID(2746482926, folder, name, content).then(($result: any) => {
-        return $$createType42($result);
+        return $$createType44($result);
     });
 }
 
@@ -520,7 +549,7 @@ export function NoteSave(folder: string, name: string, content: string): $Cancel
  */
 export function NoteSearch(query: string): $CancellablePromise<store$0.NoteEntry[]> {
     return $Call.ByID(1462186226, query).then(($result: any) => {
-        return $$createType43($result);
+        return $$createType45($result);
     });
 }
 
@@ -536,7 +565,7 @@ export function NoteSetDir(dir: string): $CancellablePromise<void> {
  */
 export function NoteTree(): $CancellablePromise<store$0.NoteTree | null> {
     return $Call.ByID(203541718).then(($result: any) => {
-        return $$createType45($result);
+        return $$createType47($result);
     });
 }
 
@@ -576,7 +605,7 @@ export function OpenStorageDir(): $CancellablePromise<string> {
  */
 export function QueryTasks(q: store$0.ListQuery): $CancellablePromise<store$0.ListResult | null> {
     return $Call.ByID(792409300, q).then(($result: any) => {
-        return $$createType47($result);
+        return $$createType49($result);
     });
 }
 
@@ -657,7 +686,7 @@ export function StartTask(id: string): $CancellablePromise<store$0.Task | null> 
  */
 export function Stats(): $CancellablePromise<store$0.TaskStats | null> {
     return $Call.ByID(2148665317).then(($result: any) => {
-        return $$createType49($result);
+        return $$createType51($result);
     });
 }
 
@@ -736,21 +765,23 @@ const $$createType28 = $models.FieldDTO.createFrom;
 const $$createType29 = $Create.Nullable($$createType28);
 const $$createType30 = store$0.StorageDirState.createFrom;
 const $$createType31 = $Create.Nullable($$createType30);
-const $$createType32 = store$0.BackupInfo.createFrom;
-const $$createType33 = $Create.Array($$createType32);
-const $$createType34 = $Create.Array($$createType29);
-const $$createType35 = store$0.ViewPrefs.createFrom;
-const $$createType36 = $Create.Nullable($$createType35);
-const $$createType37 = $models.MobileInfoDTO.createFrom;
-const $$createType38 = $Create.Nullable($$createType37);
-const $$createType39 = $models.NoteConfigInfo.createFrom;
+const $$createType32 = $models.McpClientInfo.createFrom;
+const $$createType33 = store$0.BackupInfo.createFrom;
+const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = $Create.Array($$createType29);
+const $$createType36 = store$0.ViewPrefs.createFrom;
+const $$createType37 = $Create.Nullable($$createType36);
+const $$createType38 = $Create.Array($$createType32);
+const $$createType39 = $models.MobileInfoDTO.createFrom;
 const $$createType40 = $Create.Nullable($$createType39);
-const $$createType41 = store$0.NoteEntry.createFrom;
+const $$createType41 = $models.NoteConfigInfo.createFrom;
 const $$createType42 = $Create.Nullable($$createType41);
-const $$createType43 = $Create.Array($$createType41);
-const $$createType44 = store$0.NoteTree.createFrom;
-const $$createType45 = $Create.Nullable($$createType44);
-const $$createType46 = store$0.ListResult.createFrom;
+const $$createType43 = store$0.NoteEntry.createFrom;
+const $$createType44 = $Create.Nullable($$createType43);
+const $$createType45 = $Create.Array($$createType43);
+const $$createType46 = store$0.NoteTree.createFrom;
 const $$createType47 = $Create.Nullable($$createType46);
-const $$createType48 = store$0.TaskStats.createFrom;
+const $$createType48 = store$0.ListResult.createFrom;
 const $$createType49 = $Create.Nullable($$createType48);
+const $$createType50 = store$0.TaskStats.createFrom;
+const $$createType51 = $Create.Nullable($$createType50);

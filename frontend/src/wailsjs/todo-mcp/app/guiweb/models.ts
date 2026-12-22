@@ -159,6 +159,73 @@ export class FieldDTO {
 }
 
 /**
+ * McpClientInfo 一个可一键接入的 AI 客户端及其当前状态。
+ */
+export class McpClientInfo {
+    /**
+     * 客户端标识（InstallMcpClient 入参）
+     */
+    "id": string;
+
+    /**
+     * 展示名
+     */
+    "name": string;
+
+    /**
+     * MCP 配置文件的绝对路径
+     */
+    "configPath": string;
+
+    /**
+     * 是否检测到该客户端
+     */
+    "installed": boolean;
+
+    /**
+     * 配置里是否已有 todo-mcp 条目
+     */
+    "configured": boolean;
+
+    /**
+     * 现有 todo-mcp 条目的 command（未接入为空）
+     */
+    "command": string;
+
+    /** Creates a new McpClientInfo instance. */
+    constructor($$source: Partial<McpClientInfo> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("configPath" in $$source)) {
+            this["configPath"] = "";
+        }
+        if (!("installed" in $$source)) {
+            this["installed"] = false;
+        }
+        if (!("configured" in $$source)) {
+            this["configured"] = false;
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new McpClientInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): McpClientInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new McpClientInfo($$parsedSource as Partial<McpClientInfo>);
+    }
+}
+
+/**
  * MobileInfoDTO 移动端扫码访问的连接信息（设置页展示）：
  * URL 已含访问令牌；QRPNG 是首选 URL 的二维码 data URI（生成失败为空串）。
  * URL/QRPNG 按候选网卡一一对应（URLs[i] ↔ QRPNGs[i]），供首选 IP 不可达时切换。
