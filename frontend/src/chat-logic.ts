@@ -345,6 +345,11 @@ export function formatDuration(ms: number | null | undefined): string {
     return `${m}m${String(s).padStart(2, "0")}s`;
 }
 
+/** taskRefToken 助手引用任务的标记：@任务:标题（助手用 list_tasks 按标题定位）。 */
+export function taskRefToken(title: string): string {
+    return `@任务:${title}`;
+}
+
 // badgeText 未读回复徽标的展示文本：0/无效隐藏（空串）、1~9 显示数字、
 // 超过 9 折叠为「9+」，避免长数字撑破 AI 入口按钮。
 export function badgeText(count: number): string {

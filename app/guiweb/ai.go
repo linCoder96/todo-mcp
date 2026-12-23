@@ -40,6 +40,10 @@ const aiToolDirective = "\n\n你可以调用提供的工具直接读写待办数
 // 贴入「@笔记:folder/name.md」时，先按路径拆出 folder 与 name 调 get_note 读全文再答。
 const aiNoteRefDirective = "\n\n用户消息里的「@笔记:相对路径」（如 @笔记:工作/方案.md，根目录为 @笔记:方案.md）是对本地 Markdown 笔记的引用：回答前先用 get_note 工具读取该笔记（folder 取路径中除最后一段外的部分，name 取最后一段去掉 .md），基于笔记正文回答并注明引用了哪篇笔记，不要凭空猜测内容；引用多篇就分别读取。"
 
+// aiTaskRefDirective 注入 system 的任务引用语法（2026-12-23）：用户在消息里
+// 贴入「@任务:标题」时，先用 list_tasks 按标题定位该任务再答。
+const aiTaskRefDirective = "\n\n用户消息里的「@任务:标题」（如 @任务:交周报）是对本地待办任务的引用：回答前先用 list_tasks 工具定位该任务（filter 传 [{field:\"title\",op:\"contains\",value:\"标题\"}]，多条同名时挑状态最相关的一条并说明），需要动态时再用 list_comments（task_id 传该任务 id），基于真实数据回答并注明引用了哪条任务，不要凭空猜测内容。"
+
 // aiContextMaxMessages 回放历史的条数预算（超出从最旧开始丢，见 aiTrimMessages）。
 const aiContextMaxMessages = 60
 
@@ -338,7 +342,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 	if cfg.RunCommandEnabled {
 		tools = append(tools, ai.Tool{Name: ai.CommandToolName, Description: ai.CommandToolDesc, InputSchema: json.RawMessage(ai.CommandToolSchema)})
 	}
-	system := aiSystemPrompt(cfg) + aiToolDirective + aiNoteRefDirective + aiSearchSystemPart(searcher) + aiCommandSystemPart(cfg) + aiSkillsSystemPart(skillsDir)
+	system := aiSystemPrompt(cfg) + aiToolDirective + aiNoteRefDirective + aiTaskRefDirective + aiSearchSystemPart(searcher) + aiCommandSystemPart(cfg) + aiSkillsSystemPart(skillsDir)
 	if snap := aiContextSnapshot(repo); snap != "" {
 		system += "\n\n" + snap
 	}

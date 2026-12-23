@@ -3,9 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
     appendDelta, badgeText, deriveTitle, formatClock, formatDuration, mergeWireMessages, STREAMING_ID,
     toolCallNames, toolCalls, toolCallDescription, groupToolActivity, bottomGap, CHAT_BOTTOM_SNAP_PX,
-    parseAttachments, chatAttachmentURL, chatInputHistory, historyStep,
+    parseAttachments, chatAttachmentURL, chatInputHistory, historyStep, taskRefToken,
 } from "../chat-logic";
 import type { ChatMessage } from "../chat-logic";
+
+describe("taskRefToken", () => {
+    it("生成 @任务:标题 标记", () => {
+        expect(taskRefToken("交周报")).toBe("@任务:交周报");
+    });
+});
 
 describe("appendDelta", () => {
     it("拼接增量", () => {

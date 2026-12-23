@@ -2,7 +2,7 @@
 // 任务清单表格（M1 主体）：列模型 = 序号 + 完成 + 待办事项 + 描述 + 自定义字段列
 // + 优先级 + 截止时间 + 创建/归档/完成时间 + 操作（gridCols 口径）。
 // 行内编辑、两连击删除、分组头、逾期着色、多选（含 Shift 连选）全在此组件。
-import { computed, ref } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import type { Field, Task } from "../format";
 import { decodeFieldValue, dueFlags, encodeFieldValue, fieldValueLabel, fmtDateTime, fromDatetimeLocal, PRIORITY_LABELS, toDatetimeLocal } from "../format";
 import { colOrder, sortByColOrder } from "../colorder";
@@ -11,6 +11,8 @@ import { fields, flatTasks, isColHidden, patchTask, removeTask, result, selectId
 import { childProgressByParent, groupSubtaskRows } from "../subtask";
 import { describeCron } from "../recurrence";
 import { openDetail } from "../detail";
+import { appendDraftText, openChat } from "../chat";
+import { taskRefToken } from "../chat-logic";
 import ScheduleEditor from "./ScheduleEditor.vue";
 
 // ---------- 列模型 ----------
@@ -451,48 +453,126 @@ async function clickDelete(id: string) {
     await removeTask(id);
 }
 
-// ---------- 子任务行内新建（2026-12-11 父子任务） ----------
-// ＋子 按钮 → 父行下方插入输入行；Enter 提交（createSubtask，store 校验单层
-// 口径），Esc/空标题取消；提交成功自动展开父行（首个子任务落地即可见）。
-
-const addingFor = ref("");
+// ---------- 子任务新增弹窗（2026-12-23：行内 ＋子 改为行右键「添加子任务…」） ----------
+// 弹窗只收标题，Enter 提交（createSubtask，store 校验单层口径），Esc/取消关闭；
+// 提交成功自动展开父行（首个子任务落地即可见）。
+const childDialogFor = ref<Task | null>(null);
 const childTitle = ref("");
-let childInputEl: HTMLInputElement | null = null;
+let childDialogInput: HTMLInputElement | null = null;
 
-// setChildInputRef 是模板 ref 回调（内联箭头会被 vue-tsc 的控制流收窄误判类型）。
-function setChildInputRef(el: unknown) {
-    childInputEl = (el as HTMLInputElement | null) ?? null;
+// setChildDialogInputRef 是模板 ref 回调（内联箭头会被 vue-tsc 的控制流收窄误判类型）。
+function setChildDialogInputRef(el: unknown) {
+    childDialogInput = (el as HTMLInputElement | null) ?? null;
 }
 
-function beginAddChild(id: string) {
-    addingFor.value = id;
+function openAddChildDialog(task: Task) {
+    childDialogFor.value = task;
     childTitle.value = "";
-    if (!expanded.value.has(id)) toggleExpand(id);
-    requestAnimationFrame(() => childInputEl?.focus());
+    if (!expanded.value.has(task.ID)) toggleExpand(task.ID);
+    void nextTick(() => childDialogInput?.focus());
 }
 
-function cancelAddChild() {
-    addingFor.value = "";
+function closeAddChildDialog() {
+    childDialogFor.value = null;
     childTitle.value = "";
 }
 
-async function commitChild() {
-    const parentId = addingFor.value;
+async function submitChildDialog() {
+    const parent = childDialogFor.value;
     const title = childTitle.value.trim();
-    if (!parentId || title === "") {
-        cancelAddChild();
-        return;
-    }
-    if (await createSubtask(parentId, title)) cancelAddChild();
+    if (!parent || title === "") return;
+    if (await createSubtask(parent.ID, title)) closeAddChildDialog();
 }
 
-function onChildKeydown(e: KeyboardEvent) {
+function onChildDialogKeydown(e: KeyboardEvent) {
     if (e.key === "Enter") {
         e.preventDefault();
-        void commitChild();
-    } else if (e.key === "Escape") {
-        cancelAddChild();
+        void submitChildDialog();
     }
+}
+
+// ---------- 行右键菜单（2026-12-23） ----------
+// 添加子任务 / 设置定时 / 引用至助手 三个入口；动作作用在右键的那条任务。
+type RowMenuItem = { label: string; act: () => void };
+const rowMenu = ref<{ x: number; y: number; task: Task } | null>(null);
+const MENU_W = 148;
+
+const rowMenuItems = computed<RowMenuItem[]>(() => {
+    const t = rowMenu.value?.task;
+    if (!t) return [];
+    const items: RowMenuItem[] = [];
+    if (canAddChild(t)) items.push({ label: "添加子任务…", act: () => openAddChildDialog(t) });
+    items.push({ label: "定时…", act: () => toggleSchedule(t) });
+    items.push({ label: "引用至助手", act: () => void referenceTaskInChat(t) });
+    return items;
+});
+
+const rowMenuStyle = computed<{ left?: string; top?: string }>(() => {
+    const m = rowMenu.value;
+    if (!m) return {};
+    const h = rowMenuItems.value.length * 30 + 12;
+    return {
+        left: `${Math.max(8, Math.min(m.x, window.innerWidth - MENU_W - 8))}px`,
+        top: `${Math.max(8, Math.min(m.y, window.innerHeight - h - 8))}px`,
+    };
+});
+
+function openRowMenu(task: Task, e: MouseEvent) {
+    // 行内编辑控件（标题/描述/自定义字段的 input/select/textarea）右键保留
+    // 原生复制粘贴菜单，不劫持为行菜单。
+    if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    rowMenu.value = { x: e.clientX, y: e.clientY, task };
+}
+
+function closeRowMenu() {
+    rowMenu.value = null;
+}
+
+function runRowMenuItem(item: RowMenuItem) {
+    closeRowMenu();
+    item.act();
+}
+
+function onRowMenuKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") closeRowMenu();
+}
+
+watch(rowMenu, (m) => {
+    if (m) {
+        window.addEventListener("keydown", onRowMenuKeydown);
+        window.addEventListener("blur", closeRowMenu);
+    } else {
+        window.removeEventListener("keydown", onRowMenuKeydown);
+        window.removeEventListener("blur", closeRowMenu);
+    }
+});
+
+onUnmounted(() => {
+    window.removeEventListener("keydown", onRowMenuKeydown);
+    window.removeEventListener("blur", closeRowMenu);
+});
+
+/** referenceTaskInChat 把 @任务:标题 插入聊天草稿，助手发送后先 list_tasks 定位再答。 */
+async function referenceTaskInChat(task: Task): Promise<void> {
+    appendDraftText(taskRefToken(task.Title));
+    await openChat();
+    toast("已插入任务引用，发送后助手会读取该任务", "ok");
+}
+
+/** attachmentCount 附件总数（图片 + 文件合并计数）。 */
+function attachmentCount(task: Task): number {
+    return (task.Images?.length ?? 0) + (task.Files?.length ?? 0);
+}
+
+/** attachmentTitle 附件徽标的悬停说明：拆分图片与文件数量。 */
+function attachmentTitle(task: Task): string {
+    const images = task.Images?.length ?? 0;
+    const files = task.Files?.length ?? 0;
+    const parts: string[] = [];
+    if (images > 0) parts.push(`${images} 张图片`);
+    if (files > 0) parts.push(`${files} 个文件`);
+    return `附件：${parts.join("，")}`;
 }
 
 // ---------- 空态 ----------
@@ -588,7 +668,10 @@ function scheduleTitle(task: Task): string {
             </thead>
             <tbody v-if="!hasGroups">
                 <template v-for="row in rows" :key="row.task.ID">
-                <tr :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID), 'row-child': row.depth === 1 }">
+                <tr
+                    :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID), 'row-child': row.depth === 1 }"
+                    @contextmenu="openRowMenu(row.task, $event)"
+                >
                     <template v-for="col in cols" :key="col.key">
                         <!-- 多选（行选择） -->
                         <td v-if="col.key === 'select'" class="ta-center">
@@ -635,23 +718,28 @@ function scheduleTitle(task: Task): string {
                             >{{ expanded.has(row.task.ID) ? "▾" : "▸" }}</button>
                             <button class="title-text title-link" title="查看详情（动态与附件）" @click="openDetail(row.task)">{{ row.task.Title }}</button>
                             <button
-                                class="sch-btn"
-                                :class="{ on: !!row.task.Recurrence || !!row.task.RunAt }"
+                                v-if="!!row.task.Recurrence || !!row.task.RunAt"
+                                class="sch-btn on"
                                 :title="scheduleTitle(row.task)"
                                 :aria-label="`设置 ${row.task.Title} 的定时`"
                                 @click.stop="toggleSchedule(row.task)"
-                            >⏰</button>
+                            >
+                                <svg class="sch-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <circle cx="10" cy="10" r="7" />
+                                    <path d="M10 6.2v4l2.6 1.8" />
+                                </svg>
+                            </button>
                             <span v-if="row.progress" class="badge sub-progress" :class="{ 'sub-done': row.progress.done === row.progress.total }" title="子任务进度">子{{ row.progress.done }}/{{ row.progress.total }}</span>
-                            <span v-if="row.task.CommentCount > 0" class="badge" title="任务动态条数">评{{ row.task.CommentCount }}</span>
-                            <span v-if="row.task.Images && row.task.Images.length > 0" class="badge" title="图片附件">图{{ row.task.Images.length }}</span>
-                            <span v-if="row.task.Files && row.task.Files.length > 0" class="badge" title="文件附件">文{{ row.task.Files.length }}</span>
-                            <button
-                                v-if="canAddChild(row.task)"
-                                class="add-child-btn"
-                                title="添加子任务"
-                                aria-label="添加子任务"
-                                @click.stop="beginAddChild(row.task.ID)"
-                            >＋子</button>
+                            <span v-if="row.task.CommentCount > 0" class="badge" title="任务动态条数">
+                                <svg class="badge-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.5 5h13v8h-7l-3.5 2.6V13H3.5z" />
+                                </svg>{{ row.task.CommentCount }}
+                            </span>
+                            <span v-if="attachmentCount(row.task) > 0" class="badge" :title="attachmentTitle(row.task)">
+                                <svg class="badge-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M11.5 11.5l-3.6 3.6a3.2 3.2 0 0 1-4.5-4.5l6-6a2.2 2.2 0 0 1 3.1 3.1l-5.7 5.7a1.2 1.2 0 0 1-1.7-1.7l5.2-5.2" />
+                                </svg>{{ attachmentCount(row.task) }}
+                            </span>
                         </td>
                         <!-- 描述（行内编辑：点击原地改，清空=删除，旧 GUI beginRemarkCellEdit 口径） -->
                         <td v-else-if="col.key === 'description'" :data-col="col.key" class="muted desc editable-cell" :title="row.task.Description ?? ''" @click="beginCellEdit(row.task, { kind: 'description' })">
@@ -757,18 +845,6 @@ function scheduleTitle(task: Task): string {
                         </td>
                     </template>
                 </tr>
-                <tr v-if="addingFor === row.task.ID" class="child-add-row">
-                    <td :colspan="cols.length">
-                        <input
-                            :ref="setChildInputRef"
-                            v-model="childTitle"
-                            class="cell-editor child-add-input"
-                            type="text"
-                            placeholder="子任务标题，回车保存，Esc 取消"
-                            @keydown="onChildKeydown"
-                        />
-                    </td>
-                </tr>
                 <!-- 定时行内配置（点 ⏰ 展开；表格 overflow:auto 会裁绝对定位弹层，故用内联行） -->
                 <tr v-if="scheduleFor === row.task.ID" class="schedule-row">
                     <td :colspan="cols.length">
@@ -791,7 +867,11 @@ function scheduleTitle(task: Task): string {
                     <td :colspan="cols.length">{{ group.label }} · {{ group.count }} 条</td>
                 </tr>
                 <template v-for="row in group.rows" :key="row.task.ID">
-                <tr :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID), 'row-child': row.depth === 1 }">                    <template v-for="col in cols" :key="col.key">
+                <tr
+                    :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID), 'row-child': row.depth === 1 }"
+                    @contextmenu="openRowMenu(row.task, $event)"
+                >
+                    <template v-for="col in cols" :key="col.key">
                         <td v-if="col.key === 'select'" class="ta-center">
                             <input
                                 type="checkbox"
@@ -835,21 +915,23 @@ function scheduleTitle(task: Task): string {
                             >{{ expanded.has(row.task.ID) ? "▾" : "▸" }}</button>
                             <button class="title-text title-link" title="查看详情（动态与附件）" @click="openDetail(row.task)">{{ row.task.Title }}</button>
                             <button
-                                class="sch-btn"
-                                :class="{ on: !!row.task.Recurrence || !!row.task.RunAt }"
+                                v-if="!!row.task.Recurrence || !!row.task.RunAt"
+                                class="sch-btn on"
                                 :title="scheduleTitle(row.task)"
                                 :aria-label="`设置 ${row.task.Title} 的定时`"
                                 @click.stop="toggleSchedule(row.task)"
-                            >⏰</button>
+                            >
+                                <svg class="sch-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <circle cx="10" cy="10" r="7" />
+                                    <path d="M10 6.2v4l2.6 1.8" />
+                                </svg>
+                            </button>
                             <span v-if="row.progress" class="badge sub-progress" :class="{ 'sub-done': row.progress.done === row.progress.total }" title="子任务进度">子{{ row.progress.done }}/{{ row.progress.total }}</span>
-                            <button
-                                v-if="canAddChild(row.task)"
-                                class="add-child-btn"
-                                title="添加子任务"
-                                aria-label="添加子任务"
-                                @click.stop="beginAddChild(row.task.ID)"
-                            >＋子</button>
-                            <span v-if="row.task.CommentCount > 0" class="badge">评{{ row.task.CommentCount }}</span>
+                            <span v-if="row.task.CommentCount > 0" class="badge" title="任务动态条数">
+                                <svg class="badge-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.5 5h13v8h-7l-3.5 2.6V13H3.5z" />
+                                </svg>{{ row.task.CommentCount }}
+                            </span>
                         </td>
                         <td v-else-if="col.key === 'description'" :data-col="col.key" class="muted desc editable-cell" :title="row.task.Description ?? ''" @click="beginCellEdit(row.task, { kind: 'description' })">
                             <input
@@ -947,18 +1029,6 @@ function scheduleTitle(task: Task): string {
                         </td>
                     </template>
                 </tr>
-                <tr v-if="addingFor === row.task.ID" class="child-add-row">
-                    <td :colspan="cols.length">
-                        <input
-                            :ref="setChildInputRef"
-                            v-model="childTitle"
-                            class="cell-editor child-add-input"
-                            type="text"
-                            placeholder="子任务标题，回车保存，Esc 取消"
-                            @keydown="onChildKeydown"
-                        />
-                    </td>
-                </tr>
                 <!-- 定时行内配置（点 ⏰ 展开；表格 overflow:auto 会裁绝对定位弹层，故用内联行） -->
                 <tr v-if="scheduleFor === row.task.ID" class="schedule-row">
                     <td :colspan="cols.length">
@@ -977,6 +1047,38 @@ function scheduleTitle(task: Task): string {
                 </template>
             </tbody>
         </table>
+
+        <!-- 行右键菜单：添加子任务 / 定时 / 引用至助手 -->
+        <div v-if="rowMenu" class="row-ctx-overlay" @click="closeRowMenu" @contextmenu.prevent="closeRowMenu"></div>
+        <div v-if="rowMenu" class="row-ctx-menu" :style="rowMenuStyle" role="menu">
+            <button
+                v-for="item in rowMenuItems"
+                :key="item.label"
+                class="row-ctx-item"
+                role="menuitem"
+                @click="runRowMenuItem(item)"
+            >{{ item.label }}</button>
+        </div>
+
+        <!-- 添加子任务弹窗（右键入口） -->
+        <div v-if="childDialogFor" class="child-modal-scrim" @click.self="closeAddChildDialog" @keydown.esc.stop.prevent="closeAddChildDialog">
+            <div class="child-modal" role="dialog" aria-modal="true" aria-label="添加子任务">
+                <p class="child-modal-title">添加子任务</p>
+                <p class="child-modal-parent">父任务：{{ childDialogFor.Title }}</p>
+                <input
+                    :ref="setChildDialogInputRef"
+                    v-model="childTitle"
+                    class="child-modal-input"
+                    type="text"
+                    placeholder="子任务标题，回车保存，Esc 取消"
+                    @keydown="onChildDialogKeydown"
+                />
+                <div class="child-modal-actions">
+                    <button class="ghost" @click="closeAddChildDialog">取消</button>
+                    <button class="primary" :disabled="!childTitle.trim()" @click="submitChildDialog">创建</button>
+                </div>
+            </div>
+        </div>
     </div>
 </template>
 
@@ -984,7 +1086,7 @@ function scheduleTitle(task: Task): string {
 .table-wrap {
     flex: 1;
     overflow: auto;
-    margin: 10px 16px 0;
+    margin: 10px 12px 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--card);
@@ -1061,14 +1163,14 @@ td.ta-center input[type="checkbox"] { margin: 0 3px; vertical-align: middle; }
 .row-select { accent-color: var(--primary); cursor: pointer; }
 .title-cell { white-space: normal; }
 .title-text { margin-right: 6px; }
-/* 定时图标按钮：未定时灰、已定时靛蓝高亮（沿用 .badge 语言的小圆点按钮） */
+/* 定时图标：只给已设定时的任务显示（未定时走行右键「定时…」入口）。 */
 .sch-btn {
     border: none; background: transparent; padding: 0 4px; margin-right: 6px;
-    font-size: 13px; line-height: 1; cursor: pointer; color: var(--faint);
-    filter: grayscale(1); opacity: 0.65;
+    display: inline-flex; align-items: center; line-height: 1;
+    cursor: pointer; color: var(--primary); vertical-align: 1px;
 }
-.sch-btn:hover { opacity: 1; filter: none; color: var(--primary); }
-.sch-btn.on { opacity: 1; filter: none; }
+.sch-btn:hover { color: var(--primary-strong); }
+.sch-ico { width: 13px; height: 13px; }
 .schedule-row td { padding: 4px 10px 10px 42px; }
 .schedule-panel {
     display: flex; align-items: flex-start; gap: 10px;
@@ -1088,7 +1190,9 @@ td.ta-center input[type="checkbox"] { margin: 0 3px; vertical-align: middle; }
 }
 .title-link:hover { color: var(--primary); }
 .badge {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
     font-size: 11px;
     color: var(--primary);
     background: var(--primary-soft);
@@ -1098,6 +1202,8 @@ td.ta-center input[type="checkbox"] { margin: 0 3px; vertical-align: middle; }
     margin-right: 4px;
     vertical-align: 1px;
 }
+/* 徽标内的小图标（评论气泡 / 图片 / 附件），随文字色与字号走 */
+.badge-ico { width: 11px; height: 11px; flex-shrink: 0; }
 .desc { white-space: nowrap; }
 .muted { color: var(--muted); }
 .placeholder { color: var(--faint); }
@@ -1186,21 +1292,59 @@ input[type="checkbox"].done-check { accent-color: var(--primary); }
 .expand-btn:hover { color: var(--primary); }
 .sub-progress { background: var(--hover, var(--border)); color: var(--muted); }
 .sub-progress.sub-done { background: var(--ok-bg); color: var(--ok); }
-.add-child-btn {
-    border: 1px dashed var(--border);
-    background: none;
-    color: var(--faint);
-    font-size: 11px;
-    padding: 1px 6px;
-    border-radius: 8px;
-    cursor: pointer;
-    /* 常显低透明度：仅悬停才出现的入口用户发现不了（2026-12-14 实测反馈）。 */
-    opacity: 0.4;
-    transition: opacity 120ms ease;
+/* ---------- 行右键菜单 ---------- */
+.row-ctx-overlay { position: fixed; inset: 0; z-index: 90; }
+.row-ctx-menu {
+    position: fixed;
+    z-index: 91;
+    min-width: 148px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-md);
 }
-tr:hover .add-child-btn,
-.add-child-btn:focus-visible { opacity: 1; }
-.add-child-btn:hover { color: var(--primary); border-color: var(--primary); }
-.child-add-row td { padding: 4px 10px 8px 42px; }
-.child-add-input { width: 100%; }
+.row-ctx-item {
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+.row-ctx-item:hover { background: var(--hover); }
+
+/* ---------- 添加子任务弹窗 ---------- */
+.child-modal-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    background: rgba(0, 0, 0, 0.4);
+    display: grid;
+    place-items: center;
+}
+.child-modal {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    width: min(380px, 92vw);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+.child-modal-title { margin: 0; font-size: 14px; font-weight: 600; }
+.child-modal-parent {
+    margin: 0; font-size: 12px; color: var(--muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.child-modal-input { font-size: 13px; }
+.child-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>
