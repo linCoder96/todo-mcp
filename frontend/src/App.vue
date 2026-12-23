@@ -336,8 +336,8 @@ body {
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    /* 删品牌后首项导航适度下移，不贴顶边 */
-    padding: 24px 10px 14px;
+    /* 删品牌后首项导航略下移不贴顶；与 .topbar 顶部 padding 同值保持首行对齐 */
+    padding: 12px 10px 12px;
     gap: 2px;
 }
 .nav-btn {
@@ -412,7 +412,7 @@ body {
 .statusbar {
     flex-shrink: 0;
     display: flex; align-items: center; gap: 8px;
-    min-height: 32px; padding: 4px 16px;
+    min-height: 32px; padding: 4px 12px;
     border-top: 1px solid var(--border);
     background: color-mix(in srgb, var(--card) 82%, transparent);
     backdrop-filter: var(--blur);
@@ -476,12 +476,13 @@ input:focus-visible, select:focus-visible, button:focus-visible {
     line-height: 18px;
     white-space: nowrap;
 }
-/* 顶栏：两行（品牌+页签+搜索 / 工具栏），中间留出间距 */
+/* 顶栏：两行（页签+搜索 / 工具栏），中间留出间距。
+   顶部 padding 与侧栏首项（.sidebar padding-top）同值，首行基线对齐。 */
 .topbar {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 14px 16px 0;
+    padding: 12px 12px 0;
 }
 .topbar-row {
     display: flex;

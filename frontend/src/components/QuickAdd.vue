@@ -147,7 +147,7 @@ const placeholder = computed(() => {
 
 <style scoped>
 .quickadd-wrap {
-    padding: 12px 16px 0;
+    padding: 12px 12px 0;
 }
 .staged {
     display: flex;
