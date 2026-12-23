@@ -109,6 +109,7 @@ async function del(id: string) {
                         <option v-for="t in TYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
                     </select>
                 </label>
+                <p v-if="editingId" class="form-hint">类型创建后不可改</p>
                 <label v-if="draft.type === 'number'" class="form-row">
                     <span>显示</span>
                     <select v-model="draft.display">
@@ -123,7 +124,6 @@ async function del(id: string) {
             <div class="form-actions">
                 <button class="small primary" @click="submit">{{ adding ? "创建字段" : "保存修改" }}</button>
                 <button class="small ghost" @click="cancel">取消</button>
-                <span v-if="editingId" class="muted small-text">类型创建后不可改</span>
             </div>
         </template>
     </div>
@@ -147,6 +147,9 @@ async function del(id: string) {
 .form-row span { width: 36px; color: var(--muted); font-size: 12px; flex-shrink: 0; }
 .form-row input, .form-row select { flex: 1; min-width: 0; }
 .form-actions { display: flex; align-items: center; gap: 8px; }
+/* 按钮文字不折行：弹窗宽度有限时「保存修改/取消」并排一行 */
+.form-actions button { white-space: nowrap; flex-shrink: 0; }
+.form-hint { margin: -2px 0 0 44px; color: var(--faint); font-size: 12px; }
 .muted { color: var(--muted); }
 .small-text { font-size: 12px; }
 .danger-text { color: var(--danger); }
