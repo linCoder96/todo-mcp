@@ -289,6 +289,8 @@ const menuItems = computed<MenuItem[]>(() => {
             { label: "复制文件名", act: () => void copyNoteName() },
             { label: "复制路径", act: () => void copyNotePath() },
             { label: "助手直接引用", act: () => void referenceInChat() },
+            { label: "导出 Markdown", act: () => void exportNote() },
+            { label: "打开笔记目录", act: () => void openNotesDir() },
             { label: "重命名…", act: openRename },
             { label: "移动到…", act: openMove },
             { label: "删除", danger: true, act: () => void deleteSelected() },
@@ -580,16 +582,6 @@ onBeforeUnmount(() => {
                 <div class="header-actions">
                     <button class="small ghost" :disabled="!activeNote" @click="insertSql">插入 SQL 块</button>
                     <button class="small ghost" @click="openAiChat">AI 助手</button>
-                    <details class="more">
-                        <summary class="small ghost more-summary">更多 ▾</summary>
-                        <div class="more-menu">
-                            <button class="small ghost" :disabled="!activeNote" @click="copyNoteName">复制文件名</button>
-                            <button class="small ghost" :disabled="!activeNote" @click="copyNotePath">复制路径</button>
-                            <button class="small ghost" :disabled="!activeNote" @click="referenceInChat">助手直接引用</button>
-                            <button class="small ghost" :disabled="!activeNote" @click="exportNote">导出 Markdown</button>
-                            <button class="small ghost" @click="openNotesDir">打开笔记目录</button>
-                        </div>
-                    </details>
                 </div>
             </header>
 
@@ -910,27 +902,6 @@ button:disabled {
     display: flex;
     align-items: center;
     gap: 6px;
-}
-.more {
-    position: relative;
-}
-.more-summary {
-    list-style: none;
-    cursor: pointer;
-}
-.more-summary::-webkit-details-marker {
-    display: none;
-}
-.more-menu {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 4px);
-    z-index: 20;
-    padding: 4px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: var(--shadow-md);
 }
 .notes-empty {
     flex: 1;
