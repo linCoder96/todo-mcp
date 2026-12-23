@@ -58,6 +58,8 @@ async function onPaste(e: ClipboardEvent) {
     const { images, files } = classifyPaste(dt);
     if (images.length === 0 && files.length === 0) return; // 纯文本 → 原生粘贴
     const target = e.target as HTMLElement | null;
+    // 聊天导入对话框自己接管粘贴：图片/文件随导入任务落库，不串进快捷新建暂存。
+    if (target?.closest?.(".chat-import-dialog")) return;
     const inTextField = !!target?.closest?.("input, textarea, [contenteditable]");
     // 纯文本进文本框：交给原生（不拦）。图片/文件任何时候都接管。
     if (inTextField && images.length === 0 && files.length === 0) return;

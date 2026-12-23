@@ -9,6 +9,8 @@
 import { computed, ref } from "vue";
 import { nlCreate, nlCreateBatch, toast, state, stagedAttachments, removeStagedAttachment, clearStagedAttachments, attachToTask } from "../state";
 import { parseNLBatch } from "../nlparse";
+import { htmlToText, routeImportText } from "../chat-import";
+import ChatImportDialog from "./ChatImportDialog.vue";
 import { pickRecognitionCtor, extractTranscript, composeDictation, type SREventLike } from "../voice";
 
 // commitText 统一提交入口（2026-12-15 方向B1 拆多任务）：解析出 >1 条走批量
@@ -40,7 +42,33 @@ async function commitText(text: string): Promise<void> {
 }
 
 const title = ref("");
+// 从聊天记录导入对话框（2026-12-23-chat-import-tasks）：入口为「新建」旁的图标按钮。
+const importOpen = ref(false);
+// 多行粘贴路由预填文本（打开对话框时传给 ChatImportDialog）。
+const importText = ref("");
 const listening = ref(false);
+
+// onQuickAddPaste QuickAdd 单行框粘贴：多行聊天记录改路由到导入对话框
+// （保留每行，单行框会吃掉换行）；单行仍走原生快捷新建。App.vue 的全局
+// onPaste 对纯文本不劫持，这里 preventDefault 阻止原生插入即可。
+function onQuickAddPaste(e: ClipboardEvent) {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    // IM 带图消息文字常只在 text/html：plain 空时用 html 转文本再判多行。
+    let t = dt.getData("text/plain") ?? "";
+    if (!t.trim()) t = htmlToText(dt.getData("text/html") ?? "");
+    const routed = routeImportText(t);
+    if (routed === null) return;
+    e.preventDefault();
+    importText.value = routed;
+    importOpen.value = true;
+}
+
+// openImport 图标入口：清掉上次的多行路由预填（避免打开即带旧文本）。
+function openImport() {
+    importText.value = "";
+    importOpen.value = true;
+}
 
 // 特性探测：无识别器（如 Linux WebKitGTK）→ 不渲染按钮。
 const srCtor = pickRecognitionCtor(globalThis as never) as
@@ -138,10 +166,13 @@ const placeholder = computed(() => {
                 type="text"
                 :placeholder="placeholder"
                 @keydown.enter.prevent="submit"
+                @paste="onQuickAddPaste"
             />
             <button v-if="voiceAvailable" class="mic" :class="{ active: listening }" :title="listening ? '结束听写' : '语音输入'" @click="toggleDictation">🎤</button>
+            <button class="import-btn" type="button" title="从聊天记录导入任务" aria-label="从聊天记录导入任务" @click="openImport">📥</button>
             <button class="primary" @click="submit">新建</button>
         </div>
+        <ChatImportDialog v-if="importOpen" :initial-text="importText" @close="importOpen = false" />
     </div>
 </template>
 
@@ -220,6 +251,22 @@ const placeholder = computed(() => {
     background: var(--primary-soft);
     animation: mic-pulse 1.4s ease-in-out infinite;
 }
+/* 聊天导入入口：与麦克风同规格的图标按钮，紧邻「新建」 */
+.quickadd .import-btn {
+    flex: none;
+    border: 1px solid var(--border);
+    background: var(--hover);
+    border-radius: 8px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.quickadd .import-btn:hover { border-color: var(--border-strong); color: var(--primary); }
 @keyframes mic-pulse {
     0%, 100% { box-shadow: 0 0 0 0 var(--primary-soft); }
     50% { box-shadow: 0 0 0 5px var(--primary-soft); }
