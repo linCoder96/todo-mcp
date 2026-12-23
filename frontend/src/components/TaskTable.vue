@@ -1272,12 +1272,23 @@ input[type="checkbox"].done-check { accent-color: var(--primary); }
 }
 
 /* 父子任务（2026-12-11）：子行缩进、展开箭头、进度徽标、行内添加子任务 */
-.row-child .title-cell { padding-left: 34px; }
-/* 子行归属感：浅底 + 标题左侧引导线（缩进处），呈现「包含」而非仅位移 */
+/* 子行归属感：浅底 + 树形引导线。竖线与父行 ▾ 箭头同心（left 19px =
+   td 内边距 10 + 箭头按钮宽一半 9）；子标题文字与父标题文字同起点
+  （27px ≈ 10 + 箭头按钮实测宽 17），呈现「包含」而非仅位移。 */
 .row-child td { background: color-mix(in srgb, var(--hover) 45%, transparent); }
 .row-child .title-cell {
     position: relative;
-    border-left: 2px solid color-mix(in srgb, var(--primary) 35%, transparent);
+    padding-left: 27px;
+}
+.row-child .title-cell::before {
+    content: "";
+    position: absolute;
+    left: 19px;
+    top: 2px;
+    bottom: 2px;
+    width: 2px;
+    border-radius: 1px;
+    background: color-mix(in srgb, var(--primary) 24%, transparent);
 }
 .row-child:hover td { background: color-mix(in srgb, var(--primary) 8%, var(--hover)); }
 .expand-btn {
