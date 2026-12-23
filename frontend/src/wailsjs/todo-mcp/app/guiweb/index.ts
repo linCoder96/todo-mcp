@@ -9,6 +9,7 @@ export {
 export {
     AISkillInfo,
     AISkillsResult,
+    ChatImportCandidateDTO,
     FieldDTO,
     McpClientInfo,
     MobileInfoDTO,

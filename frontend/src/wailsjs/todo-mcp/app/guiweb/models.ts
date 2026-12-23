@@ -112,6 +112,35 @@ export class AISkillsResult {
 }
 
 /**
+ * ChatImportCandidateDTO 提取出的候选任务（wire 形状）。DueAt 为 UTC epoch
+ * 毫秒；nil = 模型未识别出明确截止时间（前端卡片显示「无截止」）。
+ */
+export class ChatImportCandidateDTO {
+    "title": string;
+    "dueAt": number | null;
+
+    /** Creates a new ChatImportCandidateDTO instance. */
+    constructor($$source: Partial<ChatImportCandidateDTO> = {}) {
+        if (!("title" in $$source)) {
+            this["title"] = "";
+        }
+        if (!("dueAt" in $$source)) {
+            this["dueAt"] = null;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ChatImportCandidateDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ChatImportCandidateDTO {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ChatImportCandidateDTO($$parsedSource as Partial<ChatImportCandidateDTO>);
+    }
+}
+
+/**
  * FieldDTO 自定义字段的 wire 形状。store.Field.Options 是非导出类型
  * (*optionsJSON)，直接绑定会序列化成空对象，故此处展开为 Choices；
  * 与 app/mcp/dto.go 同一套「每个协议面一个 DTO」的模式。
