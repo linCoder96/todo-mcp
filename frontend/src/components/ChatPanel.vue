@@ -4,7 +4,7 @@
 // 都在顶部下拉管理会话。消息展示发送时间，助手与工具消息另标生成/执行耗时。
 // 视觉口径：沿用 App 的靛蓝玻璃 token；助手回复不带气泡盒（正文直出），
 // 工具活动收敛为状态点 chip；图标统一 20 viewBox 线性 SVG（禁字形/emoji）。
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { renderMD } from "../markdown";
 import {
     chatOpen, chatSessions, chatSessionId, chatMessages, chatLoading,
@@ -18,6 +18,7 @@ import { toast } from "../state";
 import { Dialogs } from "@wailsio/runtime";
 import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity, parseAttachments, chatAttachmentURL, chatInputHistory, historyStep } from "../chat-logic";
 import type { ChatMessage, ToolState } from "../chat-logic";
+import type { ChatSession } from "../chat-logic";
 import { confirmAction } from "../confirm";
 
 // Markdown 渲染共用 frontend/src/markdown.ts（与笔记预览同一口径）。
@@ -299,23 +300,79 @@ function autoGrow() {
 
 const renaming = ref(false);
 const renameDraft = ref("");
-function startRename() {
-    if (!currentSession.value) return;
-    renameDraft.value = currentSession.value.Title;
+// 重命名目标：缺省=当前会话（非全屏顶栏入口），全屏右键菜单指定任意会话。
+const renameTargetId = ref<string | null>(null);
+function startRename(id?: string) {
+    const target = id ? chatSessions.value.find((s) => s.ID === id) : currentSession.value;
+    if (!target) return;
+    renameTargetId.value = target.ID;
+    renameDraft.value = target.Title;
     renaming.value = true;
 }
 async function saveRename() {
-    if (chatSessionId.value && renameDraft.value.trim()) {
-        await renameSession(chatSessionId.value, renameDraft.value);
+    const id = renameTargetId.value;
+    if (id && renameDraft.value.trim()) {
+        await renameSession(id, renameDraft.value);
     }
     renaming.value = false;
+    renameTargetId.value = null;
+}
+function cancelRename() {
+    renaming.value = false;
+    renameTargetId.value = null;
 }
 
-async function removeSession() {
-    const s = currentSession.value;
-    if (!s) return;
-    if (!(await confirmAction(`删除会话「${s.Title}」及其全部消息？`, "删除"))) return;
-    await deleteSession(s.ID);
+async function removeSession(s?: { ID: string; Title: string }) {
+    const target = s ?? currentSession.value;
+    if (!target) return;
+    if (!(await confirmAction(`删除会话「${target.Title}」及其全部消息？`, "删除"))) return;
+    await deleteSession(target.ID);
+}
+
+// 全屏会话列表右键菜单：重命名 / 删除作用在右键的那条会话，不改选中会话。
+const sessionMenu = ref<{ x: number; y: number; session: ChatSession } | null>(null);
+const SESSION_MENU_W = 132;
+const sessionMenuStyle = computed(() => {
+    const m = sessionMenu.value;
+    if (!m) return {};
+    const h = 2 * 30 + 12;
+    return {
+        left: `${Math.max(8, Math.min(m.x, window.innerWidth - SESSION_MENU_W - 8))}px`,
+        top: `${Math.max(8, Math.min(m.y, window.innerHeight - h - 8))}px`,
+    };
+});
+function openSessionMenu(session: ChatSession, e: MouseEvent) {
+    e.preventDefault();
+    sessionMenu.value = { x: e.clientX, y: e.clientY, session };
+}
+function closeSessionMenu() {
+    sessionMenu.value = null;
+}
+function onSessionMenuKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") closeSessionMenu();
+}
+watch(sessionMenu, (m) => {
+    if (m) {
+        window.addEventListener("keydown", onSessionMenuKeydown);
+        window.addEventListener("blur", closeSessionMenu);
+    } else {
+        window.removeEventListener("keydown", onSessionMenuKeydown);
+        window.removeEventListener("blur", closeSessionMenu);
+    }
+});
+onUnmounted(() => {
+    window.removeEventListener("keydown", onSessionMenuKeydown);
+    window.removeEventListener("blur", closeSessionMenu);
+});
+function renameFromMenu() {
+    const s = sessionMenu.value?.session;
+    closeSessionMenu();
+    if (s) startRename(s.ID);
+}
+function removeFromMenu() {
+    const s = sessionMenu.value?.session;
+    closeSessionMenu();
+    if (s) void removeSession(s);
 }
 
 function onSessionChange(e: Event) {
@@ -383,7 +440,7 @@ function onSessionChange(e: Event) {
                         class="rename-input"
                         placeholder="会话名称"
                         @keydown.enter.prevent="saveRename"
-                        @keydown.esc="renaming = false"
+                        @keydown.esc.stop.prevent="cancelRename"
                         @blur="saveRename"
                     />
                 </template>
@@ -394,10 +451,10 @@ function onSessionChange(e: Event) {
                     <button class="icon-btn" title="新建会话" aria-label="新建会话" @click="newSession">
                         <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M10 5v10M5 10h10" /></svg>
                     </button>
-                    <button class="icon-btn" title="重命名" aria-label="重命名" :disabled="!currentSession" @click="startRename">
+                    <button class="icon-btn" title="重命名" aria-label="重命名" :disabled="!currentSession" @click="startRename()">
                         <svg v-bind="svgAttrs" :width="15" :height="15"><path d="M4.5 15.5l.8-3 7.2-7.2a1.6 1.6 0 0 1 2.2 2.2L7.5 14.7l-3 .8Z" /></svg>
                     </button>
-                    <button class="icon-btn danger-text" title="删除会话" aria-label="删除会话" :disabled="!currentSession" @click="removeSession">
+                    <button class="icon-btn danger-text" title="删除会话" aria-label="删除会话" :disabled="!currentSession" @click="removeSession()">
                         <svg v-bind="svgAttrs" :width="15" :height="15">
                             <path d="M4 6h12M8.5 6V4.5h3V6M6 6l.7 10h6.6L14 6M9 9.5v4M11 9.5v4" />
                         </svg>
@@ -422,6 +479,7 @@ function onSessionChange(e: Event) {
                         class="rail-item"
                         :class="{ on: s.ID === chatSessionId }"
                         @click="selectSession(s.ID)"
+                        @contextmenu="openSessionMenu(s, $event)"
                     >
                         <span class="rail-title">{{ s.Title }}</span>
                         <span v-if="statusLabel(s.ID)" class="rail-status" :class="agentStatusOf(s.ID)">{{ statusLabel(s.ID) }}</span>
@@ -429,27 +487,16 @@ function onSessionChange(e: Event) {
                     </button>
                     <p v-if="chatSessions.length === 0" class="rail-empty">还没有会话</p>
                 </div>
-                <div class="rail-foot">
-                    <template v-if="renaming">
-                        <input
-                            v-model="renameDraft"
-                            class="rename-input"
-                            placeholder="会话名称"
-                            @keydown.enter.prevent="saveRename"
-                            @keydown.esc="renaming = false"
-                            @blur="saveRename"
-                        />
-                    </template>
-                    <template v-else>
-                        <button class="rail-action" :disabled="!currentSession" @click="startRename">
-                            <svg v-bind="svgAttrs" :width="13" :height="13"><path d="M4.5 15.5l.8-3 7.2-7.2a1.6 1.6 0 0 1 2.2 2.2L7.5 14.7l-3 .8Z" /></svg>
-                            重命名
-                        </button>
-                        <button class="rail-action danger-text" :disabled="!currentSession" @click="removeSession">
-                            <svg v-bind="svgAttrs" :width="13" :height="13"><path d="M4 6h12M8.5 6V4.5h3V6M6 6l.7 10h6.6L14 6M9 9.5v4M11 9.5v4" /></svg>
-                            删除
-                        </button>
-                    </template>
+                <!-- 重命名输入只在编辑态占位；重命名/删除入口在会话项右键菜单。 -->
+                <div v-if="renaming" class="rail-foot">
+                    <input
+                        v-model="renameDraft"
+                        class="rename-input"
+                        placeholder="会话名称"
+                        @keydown.enter.prevent="saveRename"
+                        @keydown.esc.stop.prevent="cancelRename"
+                        @blur="saveRename"
+                    />
                 </div>
             </aside>
 
@@ -668,6 +715,11 @@ function onSessionChange(e: Event) {
                 </footer>
             </div>
         </div>
+        <div v-if="sessionMenu" class="session-ctx-overlay" @click="closeSessionMenu" @contextmenu.prevent="closeSessionMenu"></div>
+        <div v-if="sessionMenu" class="session-ctx-menu" :style="sessionMenuStyle" role="menu">
+            <button class="session-ctx-item" role="menuitem" @click="renameFromMenu">重命名</button>
+            <button class="session-ctx-item danger" role="menuitem" @click="removeFromMenu">删除</button>
+        </div>
     </div>
 </template>
 
@@ -814,15 +866,39 @@ function onSessionChange(e: Event) {
 .rail-empty { color: var(--faint); font-size: 12px; text-align: center; margin: 14px 0; }
 .rail-foot {
     padding: 8px; border-top: 1px solid var(--border);
-    display: flex; flex-direction: column; gap: 2px;
 }
-.rail-action {
-    display: flex; align-items: center; gap: 7px;
-    text-align: left; border: none; background: none; cursor: pointer;
-    color: var(--muted); font-size: 12px; padding: 6px 10px; border-radius: 8px;
+/* 会话项右键菜单（与笔记树 .ctx-menu 同一尺寸与配色语言） */
+.session-ctx-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
 }
-.rail-action:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.rail-action:disabled { opacity: .4; cursor: default; }
+.session-ctx-menu {
+    position: fixed;
+    z-index: 91;
+    min-width: 132px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-md);
+}
+.session-ctx-item {
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+.session-ctx-item:hover { background: var(--hover); }
+.session-ctx-item.danger { color: var(--danger); }
 
 /* ---------- 对话区 ---------- */
 /* 消息滚动区包裹层：为「回到底部」悬浮按钮提供定位锚点（随消息区，不碰输入框）。 */
