@@ -641,6 +641,10 @@ function openReleasePage() {
     void Browser.OpenURL("https://github.com/linCoder96/todo-mcp/releases/latest");
 }
 
+/** openRepoPage 打开项目仓库主页（关于页引导链接）。 */
+function openRepoPage() {
+    void Browser.OpenURL("https://github.com/linCoder96/todo-mcp");
+}
 </script>
 
 <template>
@@ -1084,6 +1088,12 @@ function openReleasePage() {
                     <span class="about-label">当前版本</span>
                     <span class="about-version">{{ displayVersion(appVersion) }}</span>
                 </div>
+                <div class="about-row">
+                    <span class="about-label">项目仓库</span>
+                    <button class="about-link" title="在浏览器打开项目仓库" @click="openRepoPage">
+                        github.com/linCoder96/todo-mcp ↗
+                    </button>
+                </div>
                 <p class="section-hint">从 GitHub Releases 检查并安装新版本；更新只替换程序本体，不触碰你的任务数据。</p>
 
                 <div class="update-actions">
@@ -1489,6 +1499,11 @@ function openReleasePage() {
 /* 关于与更新 */
 .about-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .about-label { color: var(--muted); font-size: 13px; }
+.about-link {
+    border: none; background: none; padding: 0; cursor: pointer;
+    color: var(--primary); font-size: 13px;
+}
+.about-link:hover { text-decoration: underline; }
 .about-version {
     font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
     font-size: 13px;
