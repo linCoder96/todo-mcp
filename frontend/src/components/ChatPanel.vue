@@ -17,7 +17,7 @@ import {
 import { toast } from "../state";
 import { Dialogs } from "@wailsio/runtime";
 import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity, parseAttachments, chatAttachmentURL, chatInputHistory, historyStep } from "../chat-logic";
-import type { ChatMessage, ToolState } from "../chat-logic";
+import type { ChatMessage, ToolActivityItem, ToolState } from "../chat-logic";
 import type { ChatSession } from "../chat-logic";
 import { confirmAction } from "../confirm";
 
@@ -65,6 +65,54 @@ function toggleTool(id: string | undefined) {
 
 // 视图渲染单元：普通消息 + 连续工具调用折叠组（live 工具事件并入末尾组）。
 const viewEntries = computed(() => groupToolActivity(view.value, liveTools.value));
+
+// 时间轴日期头：消息按天分节；tools 组与 CreatedAt=0（流式中）沿用上一节，
+// 不产生新日期头。
+const WEEK_LABELS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+function dateLabel(ms: number): string {
+    const d = new Date(ms);
+    return `${d.getMonth() + 1}月${d.getDate()}日 (${WEEK_LABELS[d.getDay()]})`;
+}
+
+type TimelineEntry =
+    | { kind: "date"; label: string; key: string }
+    | { kind: "message"; key: string; message: ChatMessage }
+    | { kind: "tools"; key: string; title: string; items: ToolActivityItem[] };
+
+// 模板内判别收窄（vue-tsc 对 v-else-if 链）不可靠，工具组访问走这两个 helper。
+function isTimelineGroupOpen(entry: TimelineEntry): boolean {
+    return entry.kind === "tools" && isGroupOpen(entry);
+}
+
+function groupItemsOf(entry: TimelineEntry): ToolActivityItem[] {
+    return entry.kind === "tools" ? entry.items : [];
+}
+
+function firstToolOf(entry: TimelineEntry): ToolActivityItem | null {
+    return entry.kind === "tools" && entry.items.length > 0 ? entry.items[0] : null;
+}
+
+function groupTitleOf(entry: TimelineEntry): string {
+    return entry.kind === "tools" ? entry.title : "";
+}
+
+const datedEntries = computed<TimelineEntry[]>(() => {
+    const out: TimelineEntry[] = [];
+    let last = "";
+    for (const entry of viewEntries.value) {
+        const ms = entry.kind === "message" ? entry.message.CreatedAt : 0;
+        if (ms > 0) {
+            const label = dateLabel(ms);
+            if (label !== last) {
+                last = label;
+                out.push({ kind: "date", label, key: `date-${label}` });
+            }
+        }
+        out.push(entry);
+    }
+    return out;
+});
 // 折叠组展开集合（2026-12-15：默认收起，长对话减负；点击组头展开看明细）。
 // 存「已展开」的 key 集合，默认空 = 全收起；含运行中工具的组强制展开（下方
 // isGroupOpen），让用户实时看到执行进度。
@@ -502,7 +550,7 @@ function onSessionChange(e: Event) {
 
             <div class="chat-col">
                 <div class="chat-body-wrap">
-                <div ref="bodyEl" class="chat-body" @scroll.passive="onBodyScroll">
+                <div ref="bodyEl" class="chat-body" :class="{ 'has-msgs': view.length > 0 }" @scroll.passive="onBodyScroll">
                     <p v-if="chatReady === false" class="chat-banner">
                         尚未配置 AI 模型：请到「设置 → AI 模型」填好协议与密钥后再对话。
                     </p>
@@ -519,8 +567,15 @@ function onSessionChange(e: Event) {
                             <button v-for="s in suggestions" :key="s" class="chip" @click="sendText(s)">{{ s }}</button>
                         </div>
                     </div>
-                    <template v-for="entry in viewEntries" :key="entry.key">
-                        <div v-if="entry.kind === 'message'" class="msg" :class="entry.message.Role">
+                    <template v-for="entry in datedEntries" :key="entry.key">
+                        <!-- 日期分隔头：跨天会话按天分节（沿用系统时区） -->
+                        <p v-if="entry.kind === 'date'" class="date-head">{{ entry.label }}</p>
+                        <div v-else-if="entry.kind === 'message'" class="msg" :class="entry.message.Role">
+                            <!-- 时间轴左列：助手消息挂圆头像，用户/工具行留空避让竖线 -->
+                            <div class="tl-rail" aria-hidden="true">
+                                <span v-if="entry.message.Role === 'assistant'" class="tl-avatar">AI</span>
+                            </div>
+                            <div class="msg-main">
                             <template v-if="entry.message.Role === 'user'">
                                 <div class="bubble user-bubble">
                                     <template v-if="msgAttachments(entry.message).length > 0">
@@ -548,15 +603,6 @@ function onSessionChange(e: Event) {
                             </template>
                             <template v-else-if="entry.message.Role === 'assistant'">
                                 <div class="assistant-body" :class="{ streaming: entry.message.ID === STREAMING_ID }">
-                                    <!-- 轻量 AI 标识：× 与用户气泡形成角色区分，正文仍直出不套盒 -->
-                                    <div class="assistant-ident" aria-hidden="true">
-                                        <span class="ident-mark">
-                                            <svg v-bind="svgAttrs" :width="11" :height="11">
-                                                <path d="M10 2.8c.7 4 2.7 6 6.7 6.7-4 .7-6 2.7-6.7 6.7-.7-4-2.7-6-6.7-6.7 4-.7 6-2.7 6.7-6.7Z" fill="currentColor" stroke="none" />
-                                            </svg>
-                                        </span>
-                                        <span>AI</span>
-                                    </div>
                                     <div v-if="toolCallNames(entry.message.ToolCallsJSON).length" class="tool-announce">
                                         调用 {{ toolCallNames(entry.message.ToolCallsJSON).join("、") }}
                                     </div>
@@ -581,39 +627,48 @@ function onSessionChange(e: Event) {
                                     </svg>
                                 </button>
                             </div>
+                            </div>
                         </div>
                         <!-- 单次工具调用保持原 pill 卡片形态 -->
-                        <div v-else-if="entry.items.length === 1" class="tool-block">
+                        <div v-else-if="entry.kind === 'tools' && entry.items.length === 1" class="tl-row">
+                            <div class="tl-rail" aria-hidden="true"></div>
+                            <div class="msg-main">
+                                <div class="tool-block">
                             <button
                                 class="tool-card"
-                                :class="{ failed: entry.items[0].state === 'failed', live: entry.items[0].state === 'running' }"
-                                @click="toggleTool(entry.items[0].callId)"
+                                :class="{ failed: firstToolOf(entry)!.state === 'failed', live: firstToolOf(entry)!.state === 'running' }"
+                                @click="toggleTool(firstToolOf(entry)!.callId)"
                             >
-                                <span class="tool-dot" :class="entry.items[0].state === 'running' ? 'run' : entry.items[0].state === 'failed' ? 'bad' : 'ok'" aria-hidden="true"></span>
-                                <span class="tool-name">{{ entry.items[0].name }}</span>
-                                <span class="tool-state">{{ entry.items[0].state === "running" ? "执行中…" : entry.items[0].state === "failed" ? "失败" : "完成" }}</span>
-                                <span v-if="entry.items[0].elapsedMs != null" class="tool-ms">{{ formatDuration(entry.items[0].elapsedMs) }}</span>
-                                <svg v-if="entry.items[0].state !== 'running'" v-bind="svgAttrs" class="chev" :class="{ open: expandedTools.has(entry.items[0].callId) }" :width="12" :height="12">
+                                <span class="tool-dot" :class="firstToolOf(entry)!.state === 'running' ? 'run' : firstToolOf(entry)!.state === 'failed' ? 'bad' : 'ok'" aria-hidden="true"></span>
+                                <span class="tool-name">{{ firstToolOf(entry)!.name }}</span>
+                                <span class="tool-state">{{ firstToolOf(entry)!.state === "running" ? "执行中…" : firstToolOf(entry)!.state === "failed" ? "失败" : "完成" }}</span>
+                                <span v-if="firstToolOf(entry)!.elapsedMs != null" class="tool-ms">{{ formatDuration(firstToolOf(entry)!.elapsedMs) }}</span>
+                                <svg v-if="firstToolOf(entry)!.state !== 'running'" v-bind="svgAttrs" class="chev" :class="{ open: expandedTools.has(firstToolOf(entry)!.callId) }" :width="12" :height="12">
                                     <path d="M6.5 8.5l3.5 3.5 3.5-3.5" />
                                 </svg>
                             </button>
-                            <pre v-if="entry.items[0].result && expandedTools.has(entry.items[0].callId)" class="tool-detail">{{ entry.items[0].result }}</pre>
+                                <pre v-if="firstToolOf(entry)!.result && expandedTools.has(firstToolOf(entry)!.callId)" class="tool-detail">{{ firstToolOf(entry)!.result }}</pre>
+                                </div>
+                            </div>
                         </div>
                         <!-- 连续多次工具调用折叠成一组：默认收起，组头汇总条数，
                              点击展开看明细；组内有工具执行中时强制展开看进度 -->
-                        <div v-else class="tool-group">
+                        <div v-else-if="'items' in entry" class="tl-row">
+                            <div class="tl-rail" aria-hidden="true"></div>
+                            <div class="msg-main">
+                                <div class="tool-group">
                             <button class="tool-group-head" @click="toggleGroup(entry.key)">
                                 <svg v-bind="svgAttrs" class="group-icon" :width="14" :height="14">
                                     <rect x="3" y="4.5" width="14" height="11" rx="2.5" />
                                     <path d="M6.5 2.75v3.5M13.5 2.75v3.5M7.5 10h5" />
                                 </svg>
-                                <span class="tool-group-title">{{ entry.title }}</span>
-                                <svg v-bind="svgAttrs" class="chev" :class="{ open: isGroupOpen(entry) }" :width="12" :height="12">
+                                <span class="tool-group-title">{{ groupTitleOf(entry) }}</span>
+                                <svg v-bind="svgAttrs" class="chev" :class="{ open: isTimelineGroupOpen(entry) }" :width="12" :height="12">
                                     <path d="M6.5 8.5l3.5 3.5 3.5-3.5" />
                                 </svg>
                             </button>
-                            <div v-if="isGroupOpen(entry)" class="tool-group-list">
-                                <div v-for="item in entry.items" :key="item.callId" class="tool-item">
+                            <div v-if="isTimelineGroupOpen(entry)" class="tool-group-list">
+                                <div v-for="item in groupItemsOf(entry)" :key="item.callId" class="tool-item">
                                     <button class="tool-row" :class="{ failed: item.state === 'failed' }" @click="toggleTool(item.callId)">
                                         <span class="tool-check" :class="item.state" aria-hidden="true">
                                             <svg v-if="item.state === 'running'" v-bind="svgAttrs" :width="12" :height="12">
@@ -634,11 +689,13 @@ function onSessionChange(e: Event) {
                                         </svg>
                                     </button>
                                     <pre v-if="item.result && expandedTools.has(item.callId)" class="tool-detail">{{ item.result }}</pre>
-                                </div>
-                            </div>
+                                 </div>
+                             </div>
+                             </div>
+                         </div>
                         </div>
-                    </template>
-                    <p v-if="chatLoading && view.length === 0" class="chat-loading">加载中…</p>
+                     </template>
+                     <p v-if="chatLoading && view.length === 0" class="chat-loading">加载中…</p>
                     <!-- 会话级失败提示 + 重试入口：ai:error 不落库失败消息，故挂在列表末尾 -->
                     <div v-if="canRetry()" class="chat-error-bar">
                         <svg v-bind="svgAttrs" :width="14" :height="14" aria-hidden="true">
@@ -972,9 +1029,57 @@ function onSessionChange(e: Event) {
 }
 .chat-loading { color: var(--faint); font-size: 12.5px; text-align: center; margin: auto 0; }
 
-.msg { display: flex; flex-direction: column; max-width: 100%; }
-.msg.user { align-items: flex-end; }
-.msg.assistant { align-items: flex-start; }
+/* ---------- 时间轴：左竖线 + 助手圆头像 + 日期分节 ---------- */
+/* 竖线画在容器上，穿过左列头像圆心（26px 列 → 线在 13px）；空态不画。 */
+.chat-body.has-msgs { position: relative; }
+.chat-body.has-msgs::before {
+    content: "";
+    position: absolute;
+    left: 29px; /* padding 16px + 列半宽 13px */
+    top: 10px;
+    bottom: 10px;
+    width: 1px;
+    background: var(--border);
+}
+.date-head {
+    margin: 2px 0 2px 40px;
+    font-size: 11px;
+    color: var(--muted);
+}
+.msg, .tl-row { display: flex; gap: 10px; max-width: 100%; }
+/* 头像列与消息卡片之间的呼吸间距（gap 10px），行距由容器 gap 14px 兜底 */
+.tl-rail {
+    width: 26px;
+    flex-shrink: 0;
+    display: flex;
+    justify-content: center;
+    padding-top: 2px;
+    position: relative;
+    z-index: 1;
+}
+.tl-avatar {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+    color: var(--primary-text);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: .02em;
+    display: grid;
+    place-items: center;
+    user-select: none;
+}
+.msg-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+    max-width: 92%;
+}
+.msg.user .msg-main { align-items: flex-end; }
+.msg.assistant .msg-main { align-items: flex-start; }
+.tl-row .msg-main { align-items: flex-start; }
 .bubble {
     max-width: 92%; border-radius: 14px; padding: 9px 13px;
     font-size: 13px; line-height: 1.6;
@@ -990,19 +1095,6 @@ function onSessionChange(e: Event) {
 .assistant-body {
     max-width: 92%; min-width: 0;
     font-size: 13px; line-height: 1.65; word-break: break-word;
-}
-/* 轻量 AI 标识：一行小字 + 渐变星标，明确角色但不抢正文 */
-.assistant-ident {
-    display: inline-flex; align-items: center; gap: 5px;
-    font-size: 10.5px; font-weight: 650; letter-spacing: .04em;
-    color: var(--primary); margin-bottom: 4px;
-    opacity: .85;
-}
-.assistant-ident .ident-mark {
-    display: grid; place-items: center;
-    width: 16px; height: 16px; border-radius: 5px;
-    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-    color: #fff;
 }
 /* v-html 注入的 markdown 元素不带 data-v 属性，scoped 选择器必须 :deep 穿透才能命中 */
 .assistant-body.streaming :deep(.md > :last-child)::after {
