@@ -647,7 +647,7 @@ export async function init() {
     });
 
     // 启动静默更新检查（R5）：每日至多一次（localStorage 节流），有新版 toast
-    // 一次；开发构建/无网/限流等一律静默。手动检查（设置页按钮）不受节流限制。
+    // 一次；本地构建/无网/限流等一律静默。手动检查（设置页按钮）不受节流限制。
     void silentUpdateCheck();
 }
 
@@ -658,7 +658,7 @@ async function silentUpdateCheck() {
     try {
         localStorage.setItem(LAST_CHECK_KEY, new Date().toISOString());
         const appVersion = await api.AppVersion();
-        if (!appVersion) return; // 开发构建：后端会拒检查，直接跳过
+        if (!appVersion) return; // 本地构建：不做静默检查，手动检查仍可用
         const st = await api.CheckUpdate();
         if (st && st.has_update) {
             // 2026-12-15 通知重做：新版本提示带「去更新」操作入口，一键切到

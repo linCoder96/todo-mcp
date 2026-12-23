@@ -218,7 +218,7 @@ export function AddImageFile(taskID: string, path: string): $CancellablePromise<
 
 /**
  * AppVersion 当前应用版本（-X main.version 注入；本地构建为空串，
- * 前端显示「开发构建」并禁用检查更新）。
+ * 前端显示「本地构建」，仍可检查并安装最新发布版本）。
  */
 export function AppVersion(): $CancellablePromise<string> {
     return $Call.ByID(3697570215);
@@ -312,8 +312,8 @@ export function ChangeStorage(dir: string, useExisting: boolean): $CancellablePr
 }
 
 /**
- * CheckUpdate 检查 GitHub Releases 最新版本。开发构建直接返回
- * update.ErrDevBuild，不发网络请求；同步 RPC（单次 GET，前端 await 即可）。
+ * CheckUpdate 检查 GitHub Releases 最新版本；本地构建（版本为空）同样可查、
+ * 可装（安装后即为带版本号的正式构建）。同步 RPC（单次 GET，前端 await 即可）。
  */
 export function CheckUpdate(): $CancellablePromise<update$0.Status | null> {
     return $Call.ByID(3426789495).then(($result: any) => {

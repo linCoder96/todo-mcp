@@ -298,7 +298,7 @@ onMounted(async () => {
     await loadAIConfig();
     // AI 技能清单（目录由 Go 侧注入；不可用时区块显示兜底文案）
     await loadSkills();
-    // 当前版本（关于 tab 展示；失败按开发构建兜底，检查按钮会置灰）
+    // 当前版本（关于 tab 展示；失败按本地构建兜底，仍允许检查更新）
     try {
         appVersion.value = await api.AppVersion();
     } catch {
@@ -616,7 +616,13 @@ async function checkUpdate() {
 
 async function installUpdate() {
     if (!updateStatus.value || installing.value) return;
-    installing.value = true;
+    // 开发构建无版本号，无法判断新旧：安装会替换为官方发布版，显式确认防降级误操作。
+    if (!appVersion.value) {
+        const ok = window.confirm(
+            `当前为开发构建，无法判断版本新旧。\n将下载并安装最新发布版本 ${updateStatus.value.latest}，替换程序本体（任务数据不受影响）。继续？`,
+        );
+        if (!ok) return;
+    }
     installError.value = "";
     updateDone.value = "";
     updateProgress.value = { received: 0, total: updateStatus.value.asset_size || 0 };
@@ -634,6 +640,7 @@ async function installUpdate() {
 function openReleasePage() {
     void Browser.OpenURL("https://github.com/linCoder96/todo-mcp/releases/latest");
 }
+
 </script>
 
 <template>
@@ -1082,10 +1089,10 @@ function openReleasePage() {
                 <div class="update-actions">
                     <button
                         class="small ghost"
-                        :disabled="updateChecking || installing || !appVersion"
+                        :disabled="updateChecking || installing"
                         @click="checkUpdate"
                     >{{ updateChecking ? "检查中…" : "检查更新" }}</button>
-                    <span v-if="!appVersion" class="update-hint">开发构建无法检查更新</span>
+                    <span v-if="!appVersion" class="update-hint">开发构建：更新将安装最新发布版本</span>
                 </div>
 
                 <p v-if="updateError" class="update-error">{{ updateError }}</p>
@@ -1097,7 +1104,7 @@ function openReleasePage() {
                 <div v-if="updateStatus && updateStatus.has_update" class="update-result">
                     <p class="update-latest">
                         发现新版本 <b>{{ updateStatus.latest }}</b>
-                        <span class="update-current">（当前 {{ updateStatus.current }}）</span>
+                        <span class="update-current">（当前 {{ updateStatus.current || "开发构建" }}）</span>
                     </p>
                     <pre v-if="updateStatus.notes" class="update-notes">{{ updateStatus.notes }}</pre>
 

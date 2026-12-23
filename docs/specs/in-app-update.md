@@ -18,8 +18,8 @@ todo-mcp 以单 exe 分发（GitHub Release：Windows zip 便携包 + NSIS setup
 
 ## 需求范围
 
-- **R1 版本暴露**：`-X main.version` 注入的版本传到 guiweb；设置页显示「当前版本」（本地构建为空显示「开发构建」）。
-- **R2 检查更新**：`CheckUpdate()` 调 GitHub API，语义版本比较，返回 `{current, latest, hasUpdate, notes, downloadUrl}`。无网/超时/限流返回明确错误。
+- **R1 版本暴露**：`-X main.version` 注入的版本传到 guiweb；设置页显示「当前版本」（本地构建为空显示「开发构建」，仍允许检查更新）。
+- **R2 检查更新**：`CheckUpdate()` 调 GitHub API，语义版本比较，返回 `{current, latest, hasUpdate, notes, downloadUrl}`。无网/超时/限流返回明确错误。开发构建（版本为空）按未知版本处理，仍可检查并安装最新发布版本（安装前显式确认）。
 - **R3 一键安装（仅 Windows）**：`ApplyUpdate()` 下载（进度事件推前端）→ 解压 → 自替换 → 重启。托盘常驻下 `app.Quit()` 真正退出。
 - **R4 设置页「关于与更新」卡片**：当前版本、检查按钮、更新说明、下载进度条、完成后提示重启。
 - **R5 启动静默检查**：前端 localStorage 每日节流（当天已查过不再查），有更新 toast 一次；手动按钮不受节流。
@@ -45,7 +45,7 @@ todo-mcp 以单 exe 分发（GitHub Release：Windows zip 便携包 + NSIS setup
 
 | # | AC | 验证方式 |
 |---|----|---------|
-| 1 | Given version 为空（本地构建），When CheckUpdate，Then 返回「开发构建」错误且不发网络请求 | 单测（httptest 断言零请求） |
+| 1 | Given version 为空（本地构建），When CheckUpdate，Then 正常请求 API、hasUpdate=true、Current 回显空串 | httptest 模拟 API 单测 |
 | 2 | Given 当前 v0.6.0、API 返回 v0.7.0，When CheckUpdate，Then hasUpdate=true 且 latest/notes/downloadUrl 正确 | httptest 模拟 API 单测 |
 | 3 | Given 当前版本=latest，When CheckUpdate，Then hasUpdate=false | 同上 |
 | 4 | Given v0.10.0 vs v0.9.0，When 比较版本，Then 判定 0.10.0 > 0.9.0（数字比较非字典序） | 纯函数单测 |

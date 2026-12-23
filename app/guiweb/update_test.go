@@ -1,7 +1,6 @@
 package guiweb
 
 import (
-	"errors"
 	"testing"
 
 	"todo-mcp/app/update"
@@ -16,16 +15,6 @@ func TestAppVersionPlumbing(t *testing.T) {
 	svc.appVersion = "v0.6.0"
 	if got := svc.AppVersion(); got != "v0.6.0" {
 		t.Fatalf("appVersion = %q, want v0.6.0", got)
-	}
-}
-
-// TestCheckUpdateDevBuild 开发构建拒绝检查且不发网络请求
-// （ErrDevBuild 在 checkAt 的网络请求之前返回）。AC1 后半。
-func TestCheckUpdateDevBuild(t *testing.T) {
-	svc, _ := newTestService(t)
-	_, err := svc.CheckUpdate()
-	if !errors.Is(err, update.ErrDevBuild) {
-		t.Fatalf("CheckUpdate err = %v, want ErrDevBuild", err)
 	}
 }
 

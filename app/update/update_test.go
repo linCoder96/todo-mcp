@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -58,7 +57,7 @@ func releaseJSON(tag string, body string) string {
 	}`, tag, body, tag, tag, arch, tag)
 }
 
-func TestCheckRejectsDevBuildWithoutNetwork(t *testing.T) {
+func TestCheckDevBuildAllowed(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -66,12 +65,15 @@ func TestCheckRejectsDevBuildWithoutNetwork(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := checkAt(context.Background(), srv.Client(), srv.URL, "")
-	if !errors.Is(err, ErrDevBuild) {
-		t.Fatalf("dev build: err = %v, want ErrDevBuild", err)
+	st, err := checkAt(context.Background(), srv.Client(), srv.URL, "")
+	if err != nil {
+		t.Fatalf("dev build checkAt: %v", err)
 	}
-	if hits.Load() != 0 {
-		t.Fatalf("dev build must not hit network, got %d requests", hits.Load())
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("requests = %d, want 1", got)
+	}
+	if st.Current != "" || st.Latest != "v0.7.0" || !st.HasUpdate {
+		t.Fatalf("status = %+v, want empty current / latest v0.7.0 / hasUpdate", st)
 	}
 }
 

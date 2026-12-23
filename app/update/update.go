@@ -29,10 +29,6 @@ const (
 	exeName = "todo-mcp.exe"
 )
 
-// ErrDevBuild 本地构建（-X main.version 未注入）无法判断版本，拒绝检查。
-// 检查入口先于任何网络请求返回该错误，保证开发构建零网络开销。
-var ErrDevBuild = errors.New("开发构建，无法检查更新")
-
 // Executor 启动外部命令（注入以便测试断言重启命令构造）。
 type Executor func(name string, args []string, dir string) error
 
@@ -81,16 +77,15 @@ func parseVersion(v string) [3]int {
 	return out
 }
 
-// Check 检查 GitHub Releases 最新版本。current 为注入的当前版本（本地构建为空）。
+// Check 检查 GitHub Releases 最新版本。current 为注入的当前版本；本地构建（-X 未注入）
+// 为空串，按「未知版本」处理——仍可检查与安装最新发布版本（安装后即为带版本号的正式构建），
+// Status.Current 回显空串，由前端标注「本地构建」。
 func Check(ctx context.Context, current string) (*Status, error) {
 	return checkAt(ctx, nil, apiBase, current)
 }
 
 // checkAt 可注入 API 基址的检查实现（测试用 httptest 指向本地服务）。
 func checkAt(ctx context.Context, client *http.Client, baseURL, current string) (*Status, error) {
-	if current == "" {
-		return nil, ErrDevBuild
-	}
 	if client == nil {
 		client = defaultHTTPClient()
 	}
