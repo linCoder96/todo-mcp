@@ -13,6 +13,7 @@ import { describeCron } from "../recurrence";
 import { openDetail } from "../detail";
 import { appendDraftText, openChat } from "../chat";
 import { taskRefToken } from "../chat-logic";
+import { fontScale, menuStyleAt } from "../appearance";
 import ScheduleEditor from "./ScheduleEditor.vue";
 
 // ---------- 列模型 ----------
@@ -79,7 +80,8 @@ function onResizeStart(e: PointerEvent, key: string, base: number) {
 }
 function onResizeMove(e: PointerEvent) {
     if (!resizing) return;
-    const w = Math.max(MIN_COL_WIDTH, resizing.startW + (e.clientX - resizing.startX));
+    // 拖拽位移是视口 px，列宽是缩放前的布局 px，须除掉 UI 缩放才算长度一致。
+    const w = Math.max(MIN_COL_WIDTH, resizing.startW + (e.clientX - resizing.startX) / fontScale.value);
     colWidths.value = { ...colWidths.value, [resizing.key]: Math.round(w) };
 }
 function onResizeEnd(e: PointerEvent) {
@@ -510,11 +512,7 @@ const rowMenuItems = computed<RowMenuItem[]>(() => {
 const rowMenuStyle = computed<{ left?: string; top?: string }>(() => {
     const m = rowMenu.value;
     if (!m) return {};
-    const h = rowMenuItems.value.length * 30 + 12;
-    return {
-        left: `${Math.max(8, Math.min(m.x, window.innerWidth - MENU_W - 8))}px`,
-        top: `${Math.max(8, Math.min(m.y, window.innerHeight - h - 8))}px`,
-    };
+    return menuStyleAt(m.x, m.y, MENU_W, rowMenuItems.value.length * 30 + 12);
 });
 
 function openRowMenu(task: Task, e: MouseEvent) {

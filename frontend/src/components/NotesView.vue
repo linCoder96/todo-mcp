@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
 import { mode, resolvedTheme } from "../theme";
 import { toast } from "../state";
+import { menuStyleAt } from "../appearance";
 import { appendDraftText, chatOpen, copyToClipboard, openChat } from "../chat";
 import { formatClock } from "../chat-logic";
 import { bytesToBase64, classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "../clipboard";
@@ -306,10 +307,7 @@ const menuItems = computed<MenuItem[]>(() => {
 
 const menuStyle = computed<{ left?: string; top?: string }>(() => {
     if (!menu.value) return {};
-    const h = menuItems.value.length * 30 + 12;
-    const x = Math.min(menu.value.x, window.innerWidth - MENU_W - 8);
-    const y = Math.min(menu.value.y, window.innerHeight - h - 8);
-    return { left: `${Math.max(8, x)}px`, top: `${Math.max(8, y)}px` };
+    return menuStyleAt(menu.value.x, menu.value.y, MENU_W, menuItems.value.length * 30 + 12);
 });
 
 function closeMenu(): void {

@@ -1,6 +1,6 @@
 // 外观（字体/字号）纯逻辑测试：注入假 :root，只断言 CSS 变量与合法化。
 import { beforeEach, describe, expect, it } from "vitest";
-import { _injectForTest, applyAppearance, fontFamily, fontScale, initAppearance, sanitizeFamily, sanitizeScale } from "../appearance";
+import { _injectForTest, applyAppearance, fontFamily, fontScale, initAppearance, menuStyleAt, sanitizeFamily, sanitizeScale } from "../appearance";
 
 function fakeRoot() {
     const vars = new Map<string, string>();
@@ -36,6 +36,19 @@ describe("sanitize", () => {
         expect(sanitizeFamily('  "Bad" ; font  ')).toBe("Bad  font");
         expect(sanitizeFamily("")).toBe("");
         expect(sanitizeFamily(undefined)).toBe("");
+    });
+});
+
+describe("menuStyleAt", () => {
+    it("标准档位直接取鼠标坐标", () => {
+        expect(menuStyleAt(240, 120, 132, 72)).toEqual({ left: "240px", top: "120px" });
+    });
+    it("缩放档位按倍数换算，避免 fixed 浮层被二次放大", () => {
+        initAppearance(undefined, 1.2);
+        expect(menuStyleAt(240, 120, 132, 72)).toEqual({ left: "200px", top: "100px" });
+    });
+    it("贴边时按浮层尺寸收敛，且保留 8px 边距", () => {
+        expect(menuStyleAt(-50, -50, 132, 72)).toEqual({ left: "8px", top: "8px" });
     });
 });
 

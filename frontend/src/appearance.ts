@@ -85,6 +85,31 @@ export function applyAppearance(family: string | undefined | null, scale: number
     else el.style.removeProperty("--ui-scale");
 }
 
+/**
+ * menuStyleAt 把鼠标视口坐标换算成浮层定位（left/top 的 px 字符串）。
+ * .app 上的 transform: scale 让内部 position: fixed 的包含块变成缩放后的 .app，
+ * 直接把 clientX/clientY 当 left/top 会被再放大一次（离左上越远偏得越多），
+ * 故先除以缩放倍数，再按浮层尺寸收敛到窗口内。
+ * @param clientX 鼠标视口 X
+ * @param clientY 鼠标视口 Y
+ * @param width 浮层宽度（布局 px）
+ * @param height 浮层高度（布局 px）
+ * @returns 可直接绑定到浮层 :style 的 left/top
+ */
+export function menuStyleAt(
+    clientX: number,
+    clientY: number,
+    width: number,
+    height: number,
+): { left: string; top: string } {
+    const sc = fontScale.value;
+    const vw = typeof window === "undefined" ? Infinity : window.innerWidth / sc;
+    const vh = typeof window === "undefined" ? Infinity : window.innerHeight / sc;
+    const x = Math.max(8, Math.min(clientX / sc, vw - width - 8));
+    const y = Math.max(8, Math.min(clientY / sc, vh - height - 8));
+    return { left: `${x}px`, top: `${y}px` };
+}
+
 /** initAppearance 启动加载：回填 ViewPrefs.FontFamily / FontScale（损坏值兜底）。 */
 export function initAppearance(family: string | undefined, scale: number | undefined): void {
     applyAppearance(family, scale ?? 1);

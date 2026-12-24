@@ -20,6 +20,7 @@ import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CH
 import type { ChatMessage, ToolActivityItem, ToolState } from "../chat-logic";
 import type { ChatSession } from "../chat-logic";
 import { confirmAction } from "../confirm";
+import { menuStyleAt } from "../appearance";
 
 // Markdown 渲染共用 frontend/src/markdown.ts（与笔记预览同一口径）。
 
@@ -380,14 +381,11 @@ async function removeSession(s?: { ID: string; Title: string }) {
 // 全屏会话列表右键菜单：重命名 / 删除作用在右键的那条会话，不改选中会话。
 const sessionMenu = ref<{ x: number; y: number; session: ChatSession } | null>(null);
 const SESSION_MENU_W = 132;
+// 坐标换算收口在 menuStyleAt（.app 缩放会让 fixed 浮层被二次放大）。
 const sessionMenuStyle = computed(() => {
     const m = sessionMenu.value;
     if (!m) return {};
-    const h = 2 * 30 + 12;
-    return {
-        left: `${Math.max(8, Math.min(m.x, window.innerWidth - SESSION_MENU_W - 8))}px`,
-        top: `${Math.max(8, Math.min(m.y, window.innerHeight - h - 8))}px`,
-    };
+    return menuStyleAt(m.x, m.y, SESSION_MENU_W, 2 * 30 + 12);
 });
 function openSessionMenu(session: ChatSession, e: MouseEvent) {
     e.preventDefault();
