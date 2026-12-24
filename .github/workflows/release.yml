@@ -172,18 +172,20 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     steps:
+      # 发版说明取仓库 CHANGELOG.md 里当前 tag 的那一段（只含新增特性与重大修复）；
+      # 找不到对应段时回落到 GitHub 自动生成说明。checkout 必须先于汇集产物：
+      # 它的 workspace 清理会把先下载的 dist/ 一并删掉（v0.9.4 首跑踩到：
+      # "no matches found for dist/*"）。
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: CHANGELOG.md
+
       - name: 汇集三端产物
         uses: actions/download-artifact@v4
         with:
           pattern: dist-*
           merge-multiple: true
           path: dist
-
-      # 发版说明取仓库 CHANGELOG.md 里当前 tag 的那一段（只含新增特性与重大修复）；
-      # 找不到对应段时回落到 GitHub 自动生成说明。
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: CHANGELOG.md
 
       - name: 创建 GitHub Release
         env:
