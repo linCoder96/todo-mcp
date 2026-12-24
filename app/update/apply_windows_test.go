@@ -24,7 +24,7 @@ func TestApplySelfReplace(t *testing.T) {
 
 	newBin := []byte("NEW BINARY")
 	zipBytes := buildZip(t, map[string][]byte{"todo-mcp.exe": newBin, "README.md": []byte("r")})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(zipBytes)
 	}))
 	defer srv.Close()
@@ -106,7 +106,7 @@ func TestApplyDownloadFailureLeavesExeIntact(t *testing.T) {
 	if err := os.WriteFile(exePath, []byte("OLD BINARY"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer srv.Close()
@@ -136,7 +136,7 @@ func TestApplyFallbackDownload(t *testing.T) {
 	zipBytes := buildZip(t, map[string][]byte{"todo-mcp.exe": newBin})
 
 	var primaryHits, fallbackHits int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/primary.zip":
 			primaryHits++
@@ -184,7 +184,7 @@ func TestApplyFallbackAlsoFails(t *testing.T) {
 	if err := os.WriteFile(exePath, []byte("OLD"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
@@ -192,6 +192,34 @@ func TestApplyFallbackAlsoFails(t *testing.T) {
 	err := Apply(context.Background(), srv.Client(), st, exePath, func(string, []string, string) error { return nil }, nil)
 	if err == nil || !strings.Contains(err.Error(), "备源") {
 		t.Fatalf("err = %v, want 双方失败提示", err)
+	}
+	if got, _ := os.ReadFile(exePath); string(got) != "OLD" {
+		t.Fatalf("exe 被改动: %q", got)
+	}
+}
+
+// TestApplyRejectsPlainHTTP 更新包地址只认 https：明文 http 主源/备源都拒绝。
+func TestApplyRejectsPlainHTTP(t *testing.T) {
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "todo-mcp.exe")
+	if err := os.WriteFile(exePath, []byte("OLD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := "http://example.com/todo-mcp.zip"
+	if err := Apply(context.Background(), nil, &Status{DownloadURL: plain, CanInstall: true}, exePath, nil, nil); err == nil {
+		t.Fatal("http 主源应被拒绝")
+	}
+
+	// 主源 404 后，http 备源不得被使用（不发请求，直接失败）。
+	var hits int
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer srv.Close()
+	st := &Status{DownloadURL: srv.URL + "/a.zip", DownloadFallback: plain, CanInstall: true}
+	if err := Apply(context.Background(), srv.Client(), st, exePath, nil, nil); err == nil {
+		t.Fatal("http 备源应被拒绝")
+	}
+	if hits != 1 {
+		t.Fatalf("只应请求主源一次，hits=%d", hits)
 	}
 	if got, _ := os.ReadFile(exePath); string(got) != "OLD" {
 		t.Fatalf("exe 被改动: %q", got)

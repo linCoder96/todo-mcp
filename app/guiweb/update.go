@@ -60,8 +60,12 @@ func (s *TaskService) ApplyUpdate(st *update.Status) error {
 	if st == nil || !st.HasUpdate {
 		return errors.New("没有可用的更新")
 	}
+	// 自替换 exe 只认 https：主源与备源同一红线（status 经前端回传，按不可信输入校验）。
 	if !strings.HasPrefix(st.DownloadURL, "https://") {
 		return errors.New("更新包地址无效")
+	}
+	if st.DownloadFallback != "" && !strings.HasPrefix(st.DownloadFallback, "https://") {
+		return errors.New("更新包备选地址无效")
 	}
 	exe, err := os.Executable()
 	if err != nil {

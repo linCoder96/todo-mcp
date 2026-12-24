@@ -18,9 +18,10 @@ import (
 // createNoWindow CREATE_NO_WINDOW：重启协程不闪控制台窗口。
 const createNoWindow = 0x08000000
 
-// isHTTPURL 备源只接受 http(s) 绝对地址（status 来自本包检查结果，仍做兜底校验）。
-func isHTTPURL(u string) bool {
-	return strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")
+// isHTTPSURL 更新包地址只接受 https 绝对地址。自替换 exe 是不可逆动作，
+// 明文 http 可被中间人换成任意程序，故主源与备源同一红线（security.md §5）。
+func isHTTPSURL(u string) bool {
+	return strings.HasPrefix(u, "https://")
 }
 
 // Apply 下载 zip 并自替换当前 exe，最后以延迟命令拉起新进程。
@@ -33,11 +34,14 @@ func Apply(ctx context.Context, client *http.Client, st *Status, exePath string,
 	if st == nil || st.DownloadURL == "" {
 		return errors.New("没有可用的更新包")
 	}
+	if !isHTTPSURL(st.DownloadURL) {
+		return errors.New("更新包地址无效")
+	}
 	zipPath := filepath.Join(os.TempDir(), fmt.Sprintf("todo-mcp-update-%d.zip", time.Now().UnixNano()))
 	defer os.Remove(zipPath)
 	if err := Download(ctx, client, st.DownloadURL, zipPath, onProgress); err != nil {
 		// 主源失败（断流/404）：换成备源再试一次（CNB ↔ GitHub 互为备胎）。
-		if !isHTTPURL(st.DownloadFallback) {
+		if !isHTTPSURL(st.DownloadFallback) {
 			return err
 		}
 		if onProgress != nil {
