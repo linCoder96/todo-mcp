@@ -5,6 +5,6 @@ project:
   name: todo-mcp
   product_name: 待办
   identifier: com.todomcp.app
-  version: 0.9.3
+  version: 0.9.4
 frontend:
   disabled: true
