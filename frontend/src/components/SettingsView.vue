@@ -637,13 +637,24 @@ async function installUpdate() {
     }
 }
 
+// 下载页默认给 CNB 镜像（国内直连快），GitHub 作为备用入口并列展示。
 function openReleasePage() {
+    void Browser.OpenURL("https://cnb.cool/progowner/todo-mcp/-/releases/latest");
+}
+
+/** openGitHubReleases 打开 GitHub 侧发布页（备用下载入口）。 */
+function openGitHubReleases() {
     void Browser.OpenURL("https://github.com/linCoder96/todo-mcp/releases/latest");
 }
 
 /** openRepoPage 打开项目仓库主页（关于页引导链接）。 */
 function openRepoPage() {
     void Browser.OpenURL("https://github.com/linCoder96/todo-mcp");
+}
+
+/** openOfficialSite 打开项目官网。 */
+function openOfficialSite() {
+    void Browser.OpenURL("https://todo-mcp-47-113-102-128.sslip.io/");
 }
 </script>
 
@@ -1089,12 +1100,27 @@ function openRepoPage() {
                     <span class="about-version">{{ displayVersion(appVersion) }}</span>
                 </div>
                 <div class="about-row">
+                    <span class="about-label">官方网站</span>
+                    <button class="about-link" title="在浏览器打开项目官网" @click="openOfficialSite">
+                        todo-mcp-47-113-102-128.sslip.io ↗
+                    </button>
+                </div>
+                <div class="about-row">
                     <span class="about-label">项目仓库</span>
                     <button class="about-link" title="在浏览器打开项目仓库" @click="openRepoPage">
                         github.com/linCoder96/todo-mcp ↗
                     </button>
                 </div>
-                <p class="section-hint">从 GitHub Releases 检查并安装新版本；更新只替换程序本体，不触碰你的任务数据。</p>
+                <div class="about-row">
+                    <span class="about-label">下载页</span>
+                    <button class="about-link" title="在浏览器打开 CNB 发布页（默认下载源）" @click="openReleasePage">
+                        cnb.cool/progowner/todo-mcp ↗
+                    </button>
+                    <button class="about-link" title="在浏览器打开 GitHub 发布页（备用）" @click="openGitHubReleases">
+                        github.com Releases ↗
+                    </button>
+                </div>
+                <p class="section-hint">检查更新默认走 CNB（国内直连快），不可用时自动回落 GitHub Releases；下载与安装只替换程序本体，不触碰你的任务数据。</p>
 
                 <div class="update-actions">
                     <button

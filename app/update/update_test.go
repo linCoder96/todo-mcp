@@ -255,3 +255,102 @@ func TestExtractExeFromZipMissingEntry(t *testing.T) {
 		t.Error("failed extraction must not leave dest file")
 	}
 }
+
+// ---------- CNB 优先源 ----------
+
+func TestTagFromRedirect(t *testing.T) {
+	cases := []struct{ loc, want string }{
+		{"/progowner/todo-mcp/-/releases/tag/v0.9.3", "v0.9.3"},
+		{"https://cnb.cool/progowner/todo-mcp/-/releases/tag/v0.9.3?x=1", "v0.9.3"},
+		{"/releases/tag/v1.2.3/", "v1.2.3"},
+		{"/releases/latest", ""},
+		{"/releases/tag/0.9.3", ""}, // 缺 v 前缀视为异常
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := tagFromRedirect(c.loc); got != c.want {
+			t.Errorf("tagFromRedirect(%q) = %q, want %q", c.loc, got, c.want)
+		}
+	}
+}
+
+func TestCheckCNBAssetReady(t *testing.T) {
+	arch := runtime.GOARCH
+	assetPath := "/progowner/todo-mcp/-/releases/download/v0.9.3/todo-mcp-v0.9.3-windows-" + arch + ".zip"
+	var heads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/progowner/todo-mcp/-/releases/latest":
+			http.Redirect(w, r, "/progowner/todo-mcp/-/releases/tag/v0.9.3", http.StatusTemporaryRedirect)
+		case assetPath:
+			if r.Method != http.MethodHead {
+				t.Errorf("method = %s, want HEAD", r.Method)
+			}
+			heads.Add(1)
+			w.Header().Set("Content-Length", "7419278")
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	st, err := checkCNBAt(context.Background(), srv.Client(), srv.URL+"/progowner/todo-mcp", "v0.9.2")
+	if err != nil {
+		t.Fatalf("checkCNBAt: %v", err)
+	}
+	if st.Latest != "v0.9.3" || !st.HasUpdate || st.Current != "v0.9.2" {
+		t.Fatalf("status = %+v, want latest v0.9.3 hasUpdate", st)
+	}
+	if st.DownloadURL != srv.URL+assetPath {
+		t.Errorf("download_url = %q, want %q", st.DownloadURL, srv.URL+assetPath)
+	}
+	if st.AssetSize != 7419278 {
+		t.Errorf("asset_size = %d, want 7419278", st.AssetSize)
+	}
+	if heads.Load() != 1 {
+		t.Errorf("HEAD 次数 = %d, want 1", heads.Load())
+	}
+}
+
+func TestCheckCNBMissingAsset(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/progowner/todo-mcp/-/releases/latest" {
+			http.Redirect(w, r, "/progowner/todo-mcp/-/releases/tag/v0.9.3", http.StatusFound)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	st, err := checkCNBAt(context.Background(), srv.Client(), srv.URL+"/progowner/todo-mcp", "v0.9.0")
+	if err != nil {
+		t.Fatalf("checkCNBAt: %v", err)
+	}
+	if st.Latest != "v0.9.3" || !st.HasUpdate {
+		t.Fatalf("status = %+v, want 版本仍可判定", st)
+	}
+	if st.DownloadURL != "" || st.AssetSize != 0 {
+		t.Errorf("缺资产时应无下载地址，got %q / %d", st.DownloadURL, st.AssetSize)
+	}
+}
+
+func TestCheckCNBBadResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	if _, err := checkCNBAt(context.Background(), srv.Client(), srv.URL+"/p/r", "v0.9.0"); err == nil {
+		t.Fatal("500 应返回错误（触发 GitHub 回落）")
+	}
+
+	noTag := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/somewhere/else")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+	defer noTag.Close()
+	if _, err := checkCNBAt(context.Background(), noTag.Client(), noTag.URL+"/p/r", "v0.9.0"); err == nil {
+		t.Fatal("重定向无版本号应返回错误")
+	}
+}

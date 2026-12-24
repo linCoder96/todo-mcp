@@ -1,5 +1,5 @@
-// Package update 应用内更新：检查 GitHub Releases 最新版本、下载 Windows
-// zip 资产、自替换 exe 并延迟重启。纯 Go（net/http + archive/zip），零新依赖，
+// Package update 应用内更新：检查最新发布版本（默认 CNB 镜像，失败回落 GitHub）、
+// 下载 Windows zip 资产、自替换 exe 并延迟重启。纯 Go（net/http + archive/zip），零新依赖，
 // 不 import wails —— 事件出口由 guiweb 装配注入（同 app/ai 形态）。
 package update
 
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -20,10 +21,16 @@ const (
 	RepoOwner = "linCoder96"
 	RepoName  = "todo-mcp"
 
-	// ReleasePage 「打开下载页」地址（非 Windows 平台或下载 URL 缺失时使用）。
+	// ReleasePage 「打开下载页」地址（GitHub 侧；CNB 侧见 cnbBase）。
 	ReleasePage = "https://github.com/" + RepoOwner + "/" + RepoName + "/releases/latest"
 
 	apiBase = "https://api.github.com"
+
+	// cnbRepo / cnbBase CNB 镜像仓库：检查与下载的默认源（国内直连快、无限流），
+	// 失败再回落 GitHub。CNB 的 OpenAPI 对未登录请求一律拒绝，而网页路由匿名可用，
+	// 故走 /-/releases/latest 的 307 跳到 tag 页、资产地址按规则推导。
+	cnbRepo = "progowner/todo-mcp"
+	cnbBase = "https://cnb.cool/" + cnbRepo
 
 	// exeName release zip 包内的可执行文件名（与 workflow 的 BIN 一致）。
 	exeName = "todo-mcp.exe"
@@ -77,11 +84,115 @@ func parseVersion(v string) [3]int {
 	return out
 }
 
-// Check 检查 GitHub Releases 最新版本。current 为注入的当前版本；本地构建（-X 未注入）
-// 为空串，按「未知版本」处理——仍可检查与安装最新发布版本（安装后即为带版本号的正式构建），
-// Status.Current 回显空串，由前端标注「本地构建」。
+// Check 检查最新发布版本：默认先查 CNB 镜像（国内直连快），失败回落 GitHub Releases。
+// current 为注入的当前版本；本地构建（-X 未注入）为空串，按「未知版本」处理——仍可
+// 检查与安装最新发布版本（安装后即为带版本号的正式构建），Status.Current 回显空串，
+// 由前端标注「本地构建」。
 func Check(ctx context.Context, current string) (*Status, error) {
-	return checkAt(ctx, nil, apiBase, current)
+	st, cnbErr := checkCNB(ctx, nil, current)
+	if cnbErr == nil {
+		log.Printf("UPDATE check source=cnb latest=%s", st.Latest)
+		return st, nil
+	}
+	log.Printf("UPDATE check cnb 失败，回落 GitHub: %v", cnbErr)
+	st, ghErr := checkAt(ctx, nil, apiBase, current)
+	if ghErr == nil {
+		log.Printf("UPDATE check source=github latest=%s", st.Latest)
+		return st, nil
+	}
+	return nil, fmt.Errorf("CNB 检查失败（%v）；GitHub 回落失败（%v）", cnbErr, ghErr)
+}
+
+// checkCNB 以固定 CNB 镜像为源的检查入口。
+func checkCNB(ctx context.Context, client *http.Client, current string) (*Status, error) {
+	return checkCNBAt(ctx, client, cnbBase, current)
+}
+
+// checkCNBAt 可注入基址的 CNB 检查实现（测试用 httptest）。
+// 版本取自 /-/releases/latest 的重定向 Location（…/releases/tag/<tag>）；
+// Windows zip 资产名可推导，HEAD 一次拿大小。CNB 无匿名说明接口，Notes 留空，
+// 前端在说明为空时不渲染该块。
+func checkCNBAt(ctx context.Context, client *http.Client, baseURL, current string) (*Status, error) {
+	if client == nil {
+		client = defaultHTTPClient()
+	}
+	base := strings.TrimSuffix(baseURL, "/")
+	noFollow := *client
+	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/-/releases/latest", nil)
+	if err != nil {
+		return nil, fmt.Errorf("检查更新失败: %w", err)
+	}
+	req.Header.Set("User-Agent", "todo-mcp-updater")
+	resp, err := noFollow.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("检查更新失败（CNB 不可达）: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusMultipleChoices || resp.StatusCode >= http.StatusBadRequest {
+		return nil, fmt.Errorf("检查更新失败（CNB）: HTTP %d", resp.StatusCode)
+	}
+	tag := tagFromRedirect(resp.Header.Get("Location"))
+	if tag == "" {
+		return nil, errors.New("检查更新失败（CNB）: 重定向里没有版本号")
+	}
+
+	st := &Status{
+		Current:    current,
+		Latest:     tag,
+		HasUpdate:  CompareVersion(tag, current) > 0,
+		CanInstall: runtime.GOOS == "windows",
+	}
+	assetURL := base + "/-/releases/download/" + tag + "/" + windowsAssetName(tag)
+	if size, ok := headSize(ctx, client, assetURL); ok {
+		st.DownloadURL = assetURL
+		st.AssetSize = size
+	}
+	return st, nil
+}
+
+// tagFromRedirect 从 …/releases/tag/<tag> 形式的 Location 里取 tag（query 截断）。
+func tagFromRedirect(location string) string {
+	const marker = "/releases/tag/"
+	i := strings.LastIndex(location, marker)
+	if i < 0 {
+		return ""
+	}
+	tag := location[i+len(marker):]
+	if q := strings.IndexAny(tag, "?#"); q >= 0 {
+		tag = tag[:q]
+	}
+	tag = strings.Trim(tag, "/")
+	if !strings.HasPrefix(tag, "v") {
+		return ""
+	}
+	return tag
+}
+
+// headSize 跟随重定向做一次 HEAD，取资产字节数（拿不到长度按 0，进度条转不定态）。
+func headSize(ctx context.Context, client *http.Client, url string) (int64, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return 0, false
+	}
+	req.Header.Set("User-Agent", "todo-mcp-updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, false
+	}
+	if resp.ContentLength < 0 {
+		return 0, true
+	}
+	return resp.ContentLength, true
+}
+
+// windowsAssetName release 里 Windows zip 资产的固定命名（与 release.yml 一致）。
+func windowsAssetName(tag string) string {
+	return fmt.Sprintf("todo-mcp-%s-windows-%s.zip", tag, runtime.GOARCH)
 }
 
 // checkAt 可注入 API 基址的检查实现（测试用 httptest 指向本地服务）。
@@ -132,7 +243,7 @@ func checkAt(ctx context.Context, client *http.Client, baseURL, current string) 
 		CanInstall: runtime.GOOS == "windows",
 	}
 	// 选 Windows 资产（release.yml 命名：todo-mcp-<tag>-windows-<arch>.zip）。
-	wantName := fmt.Sprintf("todo-mcp-%s-windows-%s.zip", rel.TagName, runtime.GOARCH)
+	wantName := windowsAssetName(rel.TagName)
 	for _, a := range rel.Assets {
 		if a.Name == wantName {
 			st.DownloadURL = a.DownloadURL
