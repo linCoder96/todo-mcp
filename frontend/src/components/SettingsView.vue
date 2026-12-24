@@ -596,6 +596,8 @@ const downloadPct = computed(() =>
 );
 const downloadedText = computed(() => formatBytes(updateProgress.value.received));
 const downloadTotalText = computed(() => formatBytes(updateProgress.value.total));
+// 进度百分比文案：总量未知（无 Content-Length）时不显示数字，只留光条滚动。
+const downloadPctText = computed(() => (downloadPct.value >= 0 ? `${downloadPct.value}%` : ""));
 
 async function checkUpdate() {
     if (updateChecking.value || installing.value) return;
@@ -626,6 +628,9 @@ async function installUpdate() {
     installError.value = "";
     updateDone.value = "";
     updateProgress.value = { received: 0, total: updateStatus.value.asset_size || 0 };
+    // 必须在 await 前置位：否则整个下载期间进度块（v-if=installing）不渲染，
+    // 用户只看到按钮文字没变化，下载完才突然蹦出「已 100%」。
+    installing.value = true;
     try {
         await api.ApplyUpdate(updateStatus.value);
         // 替换已就位：后端延迟退出，约 2 秒后由更新器拉起新版本。
@@ -1165,7 +1170,8 @@ function openOfficialSite() {
                         </div>
                         <p class="progress-text">
                             <template v-if="installing">
-                                已下载 {{ downloadedText }}<template v-if="downloadTotalText"> / {{ downloadTotalText }}</template>
+                                已下载 {{ downloadedText || "0 B" }}<template v-if="downloadTotalText"> / {{ downloadTotalText }}</template>
+                                <template v-if="downloadPctText">（{{ downloadPctText }}）</template>
                             </template>
                             <template v-else>更新完成，应用即将重启…</template>
                         </p>
