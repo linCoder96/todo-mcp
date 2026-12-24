@@ -5,7 +5,7 @@
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)
 ![UI](https://img.shields.io/badge/UI-Wails%20v3%20%2B%20WebView2-4C8BF5)
-![Version](https://img.shields.io/badge/version-v0.9.2-green)
+![Version](https://img.shields.io/badge/version-v0.9.3-green)
 
 ## 它解决什么问题
 
@@ -35,6 +35,7 @@
 ### GUI（Wails v3 + 系统 WebView，Vue 3 web 前端）
 
 - **任务清单**：表格视图，列宽拖拽、行多选批量删除、行内编辑、逾期整行高亮、粘性分组头；标题列自适应剩余宽度
+- **从聊天记录导入**（v0.9.3）：新建旁把微信 / 钉钉 / QQ 等聊天粘贴进来，由已配置的模型抽出待办（最多 20 条），勾选后写入标题和截止；附带的图片挂到第一条新建任务上
 - **任务状态三态**（v0.6.0）：待开始 ○ / 进行中 ◐ / 已完成 ✓，行内一键流转；新建任务默认待开始，点开始或 agent 更新后才进入进行中
 - **托盘常驻**：关闭窗口即隐藏到系统托盘（不退出），后台仍与 MCP 读写同一库；托盘左键切换显示/隐藏，右键菜单显示/隐藏/退出
 - **单实例防多开**：重复启动把已运行实例的主窗口唤到前台，自己退出

@@ -21,7 +21,7 @@ todo-mcp 是一个**单 exe 双模式**的跨平台桌面应用(Windows / macOS 
         └────────────┘
 ```
 
-- MCP 服务器名:`todo`,版本 `v0.9.2`,传输为 stdio(换行分隔的 JSON-RPC)。
+- MCP 服务器名:`todo`,版本 `v0.9.3`,传输为 stdio(换行分隔的 JSON-RPC)。
 - stdout 是协议通道,**日志一律走 stderr**(`[todo-mcp]` 前缀),排错时在客户端的日志里找。
 - MCP 进程的生命周期由宿主客户端管理:启动、重启、stdin 关闭(EOF)即退出。
 - 单实例锁只作用于 GUI 模式;MCP 是独立进程,**可与 GUI 同时运行**(这正是设计场景)。
@@ -177,7 +177,7 @@ npx @modelcontextprotocol/inspector
 预期输出(节选,已实测):
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"logging":{},"tools":{"listChanged":true}},"protocolVersion":"2025-03-26","serverInfo":{"name":"todo","version":"v0.9.2"}}}
+{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"logging":{},"tools":{"listChanged":true}},"protocolVersion":"2025-03-26","serverInfo":{"name":"todo","version":"v0.9.3"}}}
 {"jsonrpc":"2.0","id":2,"result":{...,"tools":[{"name":"archive_task",...}, {"name":"create_task",...}, ...]}}
 ```
 
@@ -259,7 +259,7 @@ npx @modelcontextprotocol/inspector
 
 笔记是真实 `.md` 文件,默认存 `<数据目录>/notes/`,可在 GUI 设置页「存储」分区改到任意本地目录(如 `D:\md`;与 DBX 的 AI.MD 插件可共用同一目录,不触碰其 `.mdnotes/` 索引)。笔记不与任务关联,移动端页面不提供笔记。
 
-### 工具注解(v0.9.2)
+### 工具注解(v0.9.3)
 
 工具定义附带 MCP 标准注解(annotations),供支持的客户端做调用前确认与展示:
 
@@ -268,7 +268,7 @@ npx @modelcontextprotocol/inspector
 
 其余工具(创建/更新/开始/完成/附件/批量/笔记写入)不带注解,保持中性——`remove_note` 移入 `.trash/` 可恢复,不算破坏性。注解只是提示,不改变任何工具的参数与行为;不支持注解的客户端完全无感。
 
-### 协作 prompt 与只读资源(v0.9.2)
+### 协作 prompt 与只读资源(v0.9.3)
 
 除 30 个工具外,server 另注册 **1 个 prompt** 与 **1 个只读资源**(不计入工具数):
 

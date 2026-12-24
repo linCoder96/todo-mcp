@@ -15,7 +15,7 @@ import (
 
 // serverVersion 是 MCP server 对外版本口径（initialize 返回）。与 GUI 应用
 // 版本同步维护：发布 vX.Y.Z 时此处一并更新（独立常量，不引 GUI 包）。
-const serverVersion = "v0.9.1"
+const serverVersion = "v0.9.3"
 
 // Run 启动 stdio MCP server，返回进程退出码。
 // 进程生命周期由宿主 agent 管理：stdin EOF → Run 返回 → 进程退出。
