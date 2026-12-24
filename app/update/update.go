@@ -51,7 +51,7 @@ type Status struct {
 	// GitHub」在两端任一侧故障时都还有第二条腿。
 	DownloadFallback string `json:"download_fallback"`
 	AssetSize        int64  `json:"asset_size"`
-	CanInstall  bool   `json:"can_install"` // 仅 Windows 支持应用内安装
+	CanInstall       bool   `json:"can_install"` // 仅 Windows 支持应用内安装
 }
 
 // CompareVersion 比较两个 vX.Y.Z 标签：a<b 返回 -1、相等 0、a>b 返回 1。

@@ -323,7 +323,7 @@ export function ChangeStorage(dir: string, useExisting: boolean): $CancellablePr
 }
 
 /**
- * CheckUpdate 检查 GitHub Releases 最新版本；本地构建（版本为空）同样可查、
+ * CheckUpdate 检查最新发布版本（默认 CNB 镜像，失败回落 GitHub Releases）；本地构建（版本为空）同样可查、
  * 可装（安装后即为带版本号的正式构建）。同步 RPC（单次 GET，前端 await 即可）。
  */
 export function CheckUpdate(): $CancellablePromise<update$0.Status | null> {

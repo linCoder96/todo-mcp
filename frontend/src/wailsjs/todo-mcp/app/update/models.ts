@@ -18,6 +18,13 @@ export class Status {
      * Windows zip 资产；空表示该版本暂无匹配资产
      */
     "download_url": string;
+
+    /**
+     * DownloadFallback 备选下载地址（主源断流/404 时重试）：检查走 CNB 时指向
+     * GitHub 直链，回落 GitHub 检查时指向 CNB 直链——保证「先从 CNB 下载，再走
+     * GitHub」在两端任一侧故障时都还有第二条腿。
+     */
+    "download_fallback": string;
     "asset_size": number;
 
     /**
@@ -41,6 +48,9 @@ export class Status {
         }
         if (!("download_url" in $$source)) {
             this["download_url"] = "";
+        }
+        if (!("download_fallback" in $$source)) {
+            this["download_fallback"] = "";
         }
         if (!("asset_size" in $$source)) {
             this["asset_size"] = 0;
