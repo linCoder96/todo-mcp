@@ -582,7 +582,7 @@ async function installMcpClient(c: McpClientInfo) {
     }
 }
 
-// ---------- 关于与更新（app/update：GitHub Releases 检查 + Windows zip 自替换）----------
+// ---------- 关于与更新（app/update：CNB 优先检查、GitHub 回落 + Windows zip 自替换 + 下载备源）----------
 const appVersion = ref("");
 const updateStatus = ref<UpdateStatus | null>(null);
 const updateChecking = ref(false);

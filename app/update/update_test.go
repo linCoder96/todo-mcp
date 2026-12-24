@@ -104,6 +104,9 @@ func TestCheckUpdateAvailable(t *testing.T) {
 	if st.AssetSize != 12345678 {
 		t.Errorf("asset_size = %d, want 12345678", st.AssetSize)
 	}
+	if st.DownloadFallback != cnbAssetURL("v0.7.0") {
+		t.Errorf("download_fallback = %q, want CNB 直链", st.DownloadFallback)
+	}
 	if want := runtime.GOOS == "windows"; st.CanInstall != want {
 		t.Errorf("can_install = %v, want %v", st.CanInstall, want)
 	}
@@ -308,6 +311,9 @@ func TestCheckCNBAssetReady(t *testing.T) {
 	if st.AssetSize != 7419278 {
 		t.Errorf("asset_size = %d, want 7419278", st.AssetSize)
 	}
+	if st.DownloadFallback != "https://github.com/linCoder96/todo-mcp/releases/download/v0.9.3/"+windowsAssetName("v0.9.3") {
+		t.Errorf("download_fallback = %q, want GitHub 直链", st.DownloadFallback)
+	}
 	if heads.Load() != 1 {
 		t.Errorf("HEAD 次数 = %d, want 1", heads.Load())
 	}
@@ -330,8 +336,12 @@ func TestCheckCNBMissingAsset(t *testing.T) {
 	if st.Latest != "v0.9.3" || !st.HasUpdate {
 		t.Fatalf("status = %+v, want 版本仍可判定", st)
 	}
-	if st.DownloadURL != "" || st.AssetSize != 0 {
-		t.Errorf("缺资产时应无下载地址，got %q / %d", st.DownloadURL, st.AssetSize)
+	// CNB 没挂资产时退回 GitHub 直链，避免"有新版本却装不了"。
+	if want := "https://github.com/linCoder96/todo-mcp/releases/download/v0.9.3/" + windowsAssetName("v0.9.3"); st.DownloadURL != want {
+		t.Errorf("download_url = %q, want %q", st.DownloadURL, want)
+	}
+	if st.DownloadFallback != "" || st.AssetSize != 0 {
+		t.Errorf("fallback/asset_size = %q/%d, want 空/0", st.DownloadFallback, st.AssetSize)
 	}
 }
 

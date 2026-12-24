@@ -124,3 +124,76 @@ func TestApplyDownloadFailureLeavesExeIntact(t *testing.T) {
 		t.Fatalf("exe must stay intact, got %q err=%v", got, err)
 	}
 }
+
+// TestApplyFallbackDownload 主源 404（断流/资产缺失）时改用备源重试并成功替换。
+func TestApplyFallbackDownload(t *testing.T) {
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "todo-mcp.exe")
+	if err := os.WriteFile(exePath, []byte("OLD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	newBin := []byte("NEW VIA FALLBACK")
+	zipBytes := buildZip(t, map[string][]byte{"todo-mcp.exe": newBin})
+
+	var primaryHits, fallbackHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary.zip":
+			primaryHits++
+			http.NotFound(w, r)
+		case "/fallback.zip":
+			fallbackHits++
+			w.Write(zipBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	st := &Status{
+		Latest:           "v0.9.3",
+		HasUpdate:        true,
+		DownloadURL:      srv.URL + "/primary.zip",
+		DownloadFallback: srv.URL + "/fallback.zip",
+		CanInstall:       true,
+	}
+	var lastProgress int64 = -1
+	if err := Apply(context.Background(), srv.Client(), st, exePath, func(string, []string, string) error { return nil },
+		func(received, _ int64) { lastProgress = received }); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if primaryHits != 1 || fallbackHits != 1 {
+		t.Fatalf("请求次数 primary=%d fallback=%d, want 1/1", primaryHits, fallbackHits)
+	}
+	got, err := os.ReadFile(exePath)
+	if err != nil {
+		t.Fatalf("read exe: %v", err)
+	}
+	if !bytes.Equal(got, newBin) {
+		t.Fatalf("exe content = %q, want fallback binary", got)
+	}
+	if lastProgress != int64(len(newBin)) && lastProgress <= 0 {
+		t.Fatalf("进度回调异常: %d", lastProgress)
+	}
+}
+
+// TestApplyFallbackAlsoFails 主备都失败时返回错误且不动现有 exe。
+func TestApplyFallbackAlsoFails(t *testing.T) {
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "todo-mcp.exe")
+	if err := os.WriteFile(exePath, []byte("OLD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	st := &Status{Latest: "v0.9.3", HasUpdate: true, DownloadURL: srv.URL + "/a.zip", DownloadFallback: srv.URL + "/b.zip", CanInstall: true}
+	err := Apply(context.Background(), srv.Client(), st, exePath, func(string, []string, string) error { return nil }, nil)
+	if err == nil || !strings.Contains(err.Error(), "备源") {
+		t.Fatalf("err = %v, want 双方失败提示", err)
+	}
+	if got, _ := os.ReadFile(exePath); string(got) != "OLD" {
+		t.Fatalf("exe 被改动: %q", got)
+	}
+}

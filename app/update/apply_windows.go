@@ -10,12 +10,18 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
 
 // createNoWindow CREATE_NO_WINDOW：重启协程不闪控制台窗口。
 const createNoWindow = 0x08000000
+
+// isHTTPURL 备源只接受 http(s) 绝对地址（status 来自本包检查结果，仍做兜底校验）。
+func isHTTPURL(u string) bool {
+	return strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")
+}
 
 // Apply 下载 zip 并自替换当前 exe，最后以延迟命令拉起新进程。
 //
@@ -30,7 +36,16 @@ func Apply(ctx context.Context, client *http.Client, st *Status, exePath string,
 	zipPath := filepath.Join(os.TempDir(), fmt.Sprintf("todo-mcp-update-%d.zip", time.Now().UnixNano()))
 	defer os.Remove(zipPath)
 	if err := Download(ctx, client, st.DownloadURL, zipPath, onProgress); err != nil {
-		return err
+		// 主源失败（断流/404）：换成备源再试一次（CNB ↔ GitHub 互为备胎）。
+		if !isHTTPURL(st.DownloadFallback) {
+			return err
+		}
+		if onProgress != nil {
+			onProgress(0, st.AssetSize) // 进度归零，前端进度条重来
+		}
+		if fbErr := Download(ctx, client, st.DownloadFallback, zipPath, onProgress); fbErr != nil {
+			return fmt.Errorf("%w（备源 %s 同样失败: %v）", err, st.DownloadFallback, fbErr)
+		}
 	}
 
 	// 新 exe 先落到同目录（同卷 rename 才可靠）。

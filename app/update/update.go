@@ -46,7 +46,11 @@ type Status struct {
 	HasUpdate   bool   `json:"has_update"`
 	Notes       string `json:"notes"`
 	DownloadURL string `json:"download_url"` // Windows zip 资产；空表示该版本暂无匹配资产
-	AssetSize   int64  `json:"asset_size"`
+	// DownloadFallback 备选下载地址（主源断流/404 时重试）：检查走 CNB 时指向
+	// GitHub 直链，回落 GitHub 检查时指向 CNB 直链——保证「先从 CNB 下载，再走
+	// GitHub」在两端任一侧故障时都还有第二条腿。
+	DownloadFallback string `json:"download_fallback"`
+	AssetSize        int64  `json:"asset_size"`
 	CanInstall  bool   `json:"can_install"` // 仅 Windows 支持应用内安装
 }
 
@@ -143,12 +147,32 @@ func checkCNBAt(ctx context.Context, client *http.Client, baseURL, current strin
 		HasUpdate:  CompareVersion(tag, current) > 0,
 		CanInstall: runtime.GOOS == "windows",
 	}
-	assetURL := base + "/-/releases/download/" + tag + "/" + windowsAssetName(tag)
-	if size, ok := headSize(ctx, client, assetURL); ok {
-		st.DownloadURL = assetURL
+	cnbURL := cnbAssetURLAt(base, tag)
+	if size, ok := headSize(ctx, client, cnbURL); ok {
+		st.DownloadURL = cnbURL
 		st.AssetSize = size
+		st.DownloadFallback = githubAssetURL(tag)
+	} else {
+		// CNB 没挂这个资产：直接用 GitHub 直链，别让版本信息白查。
+		st.DownloadURL = githubAssetURL(tag)
 	}
 	return st, nil
+}
+
+// githubAssetURL GitHub 侧资产直链（release.yml 命名固定，可确定性拼出）。
+func githubAssetURL(tag string) string {
+	return "https://github.com/" + RepoOwner + "/" + RepoName + "/releases/download/" + tag + "/" + windowsAssetName(tag)
+}
+
+// cnbAssetURL 固定 CNB 镜像下的资产直链。
+func cnbAssetURL(tag string) string {
+	return cnbAssetURLAt(cnbBase, tag)
+}
+
+// cnbAssetURLAt 指定基址的 CNB 资产直链（与前端「下载页」字面量同一仓库，
+// 改仓库名时两处一起改）。
+func cnbAssetURLAt(base, tag string) string {
+	return strings.TrimSuffix(base, "/") + "/-/releases/download/" + tag + "/" + windowsAssetName(tag)
 }
 
 // tagFromRedirect 从 …/releases/tag/<tag> 形式的 Location 里取 tag（query 截断）。
@@ -248,6 +272,8 @@ func checkAt(ctx context.Context, client *http.Client, baseURL, current string) 
 		if a.Name == wantName {
 			st.DownloadURL = a.DownloadURL
 			st.AssetSize = a.Size
+			// GitHub 检查成功也给出 CNB 备源（国内直连更稳）。
+			st.DownloadFallback = cnbAssetURL(rel.TagName)
 			break
 		}
 	}
