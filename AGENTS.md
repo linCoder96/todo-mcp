@@ -36,6 +36,11 @@ Windows 图标**入库**：`rsrc_windows_amd64.syso` / `rsrc_windows_arm64.syso`
 - GitHub git 通道（SSH/HTTPS）全断，但 api.github.com 正常：推代码走 Git Data API（blob→tree→commit→ref），能触发 Actions。
 - `-H=windowsgui=true` 是错语法，正确是 `-H=windowsgui`；Windows 上 `go test` 记得 `-p 1`。
 
+## 版本与变更记录
+
+- `CHANGELOG.md` 只记**新增特性**与**重大修复**，小的缺陷修复/样式/重构不记录；发版提交时同步追加当版条目。
+- 版本号改动点：`wails.yaml` `project.version`、README badge、`docs/mcp.md`（版本行/serverInfo/两个标题），`.syso` 由 `go generate .` 重生成（CI 无 generate 步骤）。
+
 ## 测试纪律
 
 - store/mcp 既有测试必须全绿；guiweb 的 service 测试走临时库（`store.OpenAt`，别碰真实数据）。

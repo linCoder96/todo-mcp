@@ -175,6 +175,12 @@ jobs:
           merge-multiple: true
           path: dist
 
+      # 发版说明取仓库 CHANGELOG.md 里当前 tag 的那一段（只含新增特性与重大修复）；
+      # 找不到对应段时回落到 GitHub 自动生成说明。
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: CHANGELOG.md
+
       - name: 创建 GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -185,7 +191,20 @@ jobs:
             echo "Release ${GITHUB_REF_NAME} 已存在，删除后重建"
             gh release delete "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --yes
           fi
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "todo-mcp ${GITHUB_REF_NAME}" \
-            --generate-notes
+          awk -v ver="${GITHUB_REF_NAME}" '
+            /^## / { keep = ($0 ~ ("^## " ver "($|[ (])")) }
+            keep
+          ' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then
+            echo "使用 CHANGELOG.md 中 ${GITHUB_REF_NAME} 段落作为发版说明"
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "todo-mcp ${GITHUB_REF_NAME}" \
+              --notes-file notes.md
+          else
+            echo "CHANGELOG.md 无 ${GITHUB_REF_NAME} 段落，回落自动生成说明"
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "todo-mcp ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
