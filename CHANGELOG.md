@@ -5,6 +5,10 @@
 
 ## 未发布
 
+### 重大修复
+
+- Windows 发布包缺 `-H=windowsgui`，PE 子系统为 console：装正式版后每次启动都弹一个带 BOOT 日志的黑窗（v0.9.3 及更早的 Windows 包均受影响）。CI 已改为 Windows 目标追加 `-H=windowsgui`。
+
 ### 新增特性
 
 - 应用内更新默认从 CNB 镜像检查与下载：检查失败自动回落 GitHub Releases，下载主源失败会用另一侧直链重试。

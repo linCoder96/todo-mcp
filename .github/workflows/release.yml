@@ -88,9 +88,13 @@ jobs:
           # Mac/Linux 目标在 CGO_ENABLED=0 下走 wails v3 的 CGO-free 后端，
           # 必须加 purego tag（否则 internal/buildguard 报错拦编译）；Windows 不需要。
           EXTRA_TAGS=""
+          GUI_FLAGS=""
           if [ "${{ matrix.target }}" != "windows" ]; then EXTRA_TAGS=",purego"; fi
+          # Windows 必须 -H=windowsgui：否则 PE 子系统是 console，双击/安装后
+          # 每次启动都弹一个带 BOOT 日志的黑窗（v0.9.3 及更早的 Windows 包都中了这枪）。
+          if [ "${{ matrix.target }}" = "windows" ]; then GUI_FLAGS=" -H=windowsgui"; fi
           go build -tags "desktop,production${EXTRA_TAGS}" -trimpath \
-            -ldflags "-s -w -X main.version=${VERSION}" \
+            -ldflags "-s -w -X main.version=${VERSION}${GUI_FLAGS}" \
             -o "dist/${BIN}" .
           # Linux/Mac 下 windows.exe 的可执行位对最终用户无害
           cp README.md docs/mcp.md dist/ 2>/dev/null || true
