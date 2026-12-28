@@ -503,10 +503,13 @@ const rowMenuItems = computed<RowMenuItem[]>(() => {
     const t = rowMenu.value?.task;
     if (!t) return [];
     const items: RowMenuItem[] = [];
-    // 状态动作与状态列按钮同语义（2026-12-28）：待开始→开始，进行中→完成，已完成→重开；
+    // 状态动作与状态列按钮同语义（2026-12-28；12-28 增补：待开始也提供直接完成）：
+    // 待开始→开始/完成，进行中→完成，已完成→重开；
     // 父任务有未完成子任务时完成会被 store 拒绝，报错经 report 提示。
-    if (t.Status === 0) items.push({ label: "开始", act: () => void startTask(t.ID) });
-    else if (t.Status === 1) items.push({ label: "完成", act: () => void toggleDone(t.ID, true) });
+    if (t.Status === 0) {
+        items.push({ label: "开始", act: () => void startTask(t.ID) });
+        items.push({ label: "完成", act: () => void toggleDone(t.ID, true) });
+    } else if (t.Status === 1) items.push({ label: "完成", act: () => void toggleDone(t.ID, true) });
     else items.push({ label: "重开", act: () => void toggleDone(t.ID, false) });
     if (canAddChild(t)) items.push({ label: "添加子任务…", act: () => openAddChildDialog(t) });
     items.push({ label: "定时…", act: () => toggleSchedule(t) });
