@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bucketTasks, clockLabel, dateKey, dayMoment, hasClock, packLanes, rangeMs, taskSpan, visibleDays, weekStart, type CalView } from "../calendar";
+import { addCalendarDays, bucketTasks, calendarDayDiff, clockLabel, dateKey, dayMoment, dragEligibility, hasClock, packLanes, rangeMs, shiftSpanForDrop, taskSpan, visibleDays, weekStart, type CalView } from "../calendar";
 import { computeMetrics, countByDimension } from "../dashboard";
 import type { Field, Task } from "../format";
 
@@ -161,5 +161,70 @@ describe("周视图时刻与车道", () => {
         const unsorted = packLanes([{ top: 50 }, { top: 0 }, { top: 4 }]);
         expect(unsorted.map((l) => l.lane)).toEqual([0, 0, 1]);
         expect(unsorted.every((l) => l.lanes === 2)).toBe(true);
+    });
+});
+
+describe("日历拖拽平移（平移整段）", () => {
+    const from = new Date(2026, 11, 10); // 拖起所在日历日
+
+    it("calendarDayDiff 按日历日差，跨月跨年不漂移", () => {
+        expect(calendarDayDiff(from, new Date(2026, 11, 13))).toBe(3);
+        expect(calendarDayDiff(from, new Date(2026, 11, 8))).toBe(-2);
+        expect(calendarDayDiff(new Date(2026, 11, 31), new Date(2027, 0, 2))).toBe(2);
+        expect(calendarDayDiff(from, from)).toBe(0);
+    });
+
+    it("addCalendarDays 保留本地时分秒毫秒，跨月自动进位", () => {
+        const ms = new Date(2026, 11, 31, 9, 30, 15, 123).getTime();
+        const next = new Date(addCalendarDays(ms, 2));
+        expect([next.getFullYear(), next.getMonth(), next.getDate()]).toEqual([2027, 0, 2]);
+        expect([next.getHours(), next.getMinutes(), next.getSeconds(), next.getMilliseconds()]).toEqual([9, 30, 15, 123]);
+    });
+
+    it("dragEligibility：周期任务/已完成/归档/无日期不可拖", () => {
+        const due = new Date(2026, 11, 10).getTime();
+        expect(dragEligibility(task({ DueAt: due })).draggable).toBe(true);
+        expect(dragEligibility(task({ DueAt: due, Recurrence: "0 9 * * *" })).draggable).toBe(false);
+        expect(dragEligibility(task({ DueAt: due, Status: 2 })).draggable).toBe(false);
+        expect(dragEligibility(task({ DueAt: due, ArchivedAt: 1 })).draggable).toBe(false);
+        expect(dragEligibility(task({})).draggable).toBe(false);
+    });
+
+    it("StartAt+DueAt 同天数平移：跨度与本地时分保留，输出 RFC3339", () => {
+        const start = new Date(2026, 11, 9, 9, 0).getTime();
+        const due = new Date(2026, 11, 11, 18, 30).getTime();
+        const patch = shiftSpanForDrop(task({ StartAt: start, DueAt: due }), from, new Date(2026, 11, 15));
+        expect(patch).not.toBeNull();
+        const s = new Date(patch!.start_at!);
+        const d = new Date(patch!.due_at!);
+        expect([s.getFullYear(), s.getMonth(), s.getDate(), s.getHours(), s.getMinutes()]).toEqual([2026, 11, 14, 9, 0]);
+        expect([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()]).toEqual([2026, 11, 16, 18, 30]);
+        expect(calendarDayDiff(s, d)).toBe(calendarDayDiff(new Date(start), new Date(due)));
+        expect(patch!.start_at).toMatch(/Z$/);
+        expect(patch!.due_at).toMatch(/Z$/);
+    });
+
+    it("仅 DueAt：只写 due_at，不凭空补 start_at，保留原时分", () => {
+        const due = new Date(2026, 11, 10, 14, 15).getTime();
+        const patch = shiftSpanForDrop(task({ DueAt: due }), from, new Date(2026, 11, 12));
+        expect(patch && Object.keys(patch)).toEqual(["due_at"]);
+        const d = new Date(patch!.due_at!);
+        expect([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()]).toEqual([2026, 11, 12, 14, 15]);
+    });
+
+    it("仅 StartAt：只写 start_at，向前平移跨年", () => {
+        const start = new Date(2027, 0, 2, 8, 5).getTime();
+        const patch = shiftSpanForDrop(task({ StartAt: start }), new Date(2027, 0, 2), new Date(2026, 11, 31));
+        expect(patch && Object.keys(patch)).toEqual(["start_at"]);
+        const s = new Date(patch!.start_at!);
+        expect([s.getFullYear(), s.getMonth(), s.getDate(), s.getHours(), s.getMinutes()]).toEqual([2026, 11, 31, 8, 5]);
+    });
+
+    it("同日落点与不可拖任务返回 null（不写库）", () => {
+        const due = new Date(2026, 11, 10).getTime();
+        expect(shiftSpanForDrop(task({ DueAt: due }), from, from)).toBeNull();
+        expect(shiftSpanForDrop(task({ DueAt: due, Recurrence: "0 9 * * *" }), from, new Date(2026, 11, 12))).toBeNull();
+        expect(shiftSpanForDrop(task({ DueAt: due, Status: 2 }), from, new Date(2026, 11, 12))).toBeNull();
+        expect(shiftSpanForDrop(task({}), from, new Date(2026, 11, 12))).toBeNull();
     });
 });

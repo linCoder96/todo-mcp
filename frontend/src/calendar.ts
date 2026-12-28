@@ -171,3 +171,50 @@ export function packLanes(poses: WeekPose[], gap = 7): WeekLanePos[] {
     // 总数，宽度才能按 1/lanes 一致均分。
     return poses.map((_, i) => ({ lane: laneOf[i], lanes: laneLast.length }));
 }
+
+// ---------- 日历拖拽改期（平移整段，2026-12-25） ----------
+
+// 两个本地日历日之间的天数差：用 UTC 日序相减，避开夏令时 23/25 小时漂移。
+export function calendarDayDiff(from: Date, to: Date): number {
+    const a = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+    const b = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
+    return Math.round((b - a) / 86400000);
+}
+
+// 按本地日历日平移 UTC 毫秒，保留原本地时分秒毫秒（跨夏令时仍保持本地钟点）。
+export function addCalendarDays(ms: number, deltaDays: number): number {
+    const d = new Date(ms);
+    return new Date(
+        d.getFullYear(), d.getMonth(), d.getDate() + deltaDays,
+        d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds(),
+    ).getTime();
+}
+
+// 拖拽准入：周期任务（虚拟展开无单实例语义）、已完成/归档、无时间字段均不可拖。
+export function dragEligibility(task: Task): { draggable: boolean; reason?: string } {
+    if (task.Recurrence) return { draggable: false, reason: "周期任务请在编辑中修改规则" };
+    if (task.Status === 2) return { draggable: false, reason: "已完成任务不能拖拽改期" };
+    if (task.ArchivedAt !== null) return { draggable: false, reason: "已归档任务不能拖拽改期" };
+    if (task.StartAt === null && task.DueAt === null) return { draggable: false, reason: "该任务没有可平移的日期" };
+    return { draggable: true };
+}
+
+// 拖拽补丁：只含实际变动的时间字段，形状与 detail.ts saveEdit 的三态补丁一致
+// （RFC3339 UTC 字符串，直接传给 UpdateTask；缺席字段不写）。
+export interface DragShiftPatch {
+    due_at?: string;
+    start_at?: string;
+}
+
+// 拖拽落点补丁：fromDay 是拖起时任务块所在的日历日，toDay 是落点日历日。
+// 口径（用户拍板「平移整段」）：StartAt 与 DueAt 同天数平移以保留跨度；只有一端
+// 时只平移该端（不凭空补另一端）；同日落点、不可拖任务返回 null（不写库）。
+export function shiftSpanForDrop(task: Task, fromDay: Date, toDay: Date): DragShiftPatch | null {
+    if (!dragEligibility(task).draggable) return null;
+    const delta = calendarDayDiff(fromDay, toDay);
+    if (delta === 0) return null;
+    const patch: DragShiftPatch = {};
+    if (task.StartAt !== null) patch.start_at = new Date(addCalendarDays(task.StartAt, delta)).toISOString();
+    if (task.DueAt !== null) patch.due_at = new Date(addCalendarDays(task.DueAt, delta)).toISOString();
+    return patch;
+}
