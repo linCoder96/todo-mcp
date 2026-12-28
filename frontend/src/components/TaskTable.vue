@@ -235,6 +235,17 @@ const someSelected = computed(() => rows.value.some((r) => selection.value.has(r
 
 let anchorId: string | null = null;
 
+/** onRowClick 行 Ctrl/⌘+点击快捷加选/减选（捕获阶段拦截，避免标题/状态按钮等动作叠加）；
+ *  复选框与输入框自身保留原生交互。 */
+function onRowClick(task: Task, e: MouseEvent) {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleSelect(task.ID, !selection.value.has(task.ID));
+}
+
 function onRowCheck(task: Task, checked: boolean, shift: boolean) {
     if (shift && anchorId) {
         // 范围选择按可见行序（2026-12-11 父子任务：折叠的子任务不可被波及）。
@@ -676,6 +687,7 @@ function scheduleTitle(task: Task): string {
                 <template v-for="row in rows" :key="row.task.ID">
                 <tr
                     :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID), 'row-child': row.depth === 1 }"
+                    @click.capture="onRowClick(row.task, $event)"
                     @contextmenu="openRowMenu(row.task, $event)"
                 >
                     <template v-for="col in cols" :key="col.key">
@@ -875,6 +887,7 @@ function scheduleTitle(task: Task): string {
                 <template v-for="row in group.rows" :key="row.task.ID">
                 <tr
                     :class="{ 'row-done': row.task.Status === 2, 'row-overdue': row.overdue, 'row-selected': selection.has(row.task.ID), 'row-child': row.depth === 1 }"
+                    @click.capture="onRowClick(row.task, $event)"
                     @contextmenu="openRowMenu(row.task, $event)"
                 >
                     <template v-for="col in cols" :key="col.key">

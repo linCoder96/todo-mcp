@@ -27,14 +27,18 @@ import {
 } from "../note-logic";
 import NoteEditor from "./NoteEditor.vue";
 import {
+    clearMultiSelected,
     configDir,
     content,
     createFolder,
     createNote,
+    deleteMultiSelected,
     deleteSelected,
     matched,
+    moveMultiSelected,
     moveNoteTo,
     moveSelected,
+    multiSelected,
     noteTree,
     query,
     refreshTree,
@@ -48,6 +52,7 @@ import {
     setContent,
     setQuery,
     setViewMode,
+    toggleMultiSelected,
     viewMode,
 } from "../notes";
 
@@ -145,7 +150,7 @@ const activeEntry = computed(() => {
     return (noteTree.value.notes ?? []).find((n) => n.folder === note.folder && n.name === note.name) ?? null;
 });
 
-const canMove = computed(() => !!activeNote.value);
+const canMove = computed(() => !!activeNote.value || multiSelected.value.size > 0);
 // 「移动到文件夹」对话框的文件夹选项：根目录 + 全部现有文件夹（按层级缩进），不受检索过滤影响。
 const folderOptions = computed(() => flattenFolderOptions(noteTree.value?.folders ?? []));
 const previewHtml = computed(() => renderNoteMD(content.value, activeNote.value?.folder ?? ""));
@@ -160,6 +165,32 @@ function isFolderSelected(row: Extract<TreeRow, { kind: "folder" }>): boolean {
 function isNoteSelected(row: Extract<TreeRow, { kind: "note" }>): boolean {
     const s = selected.value;
     return !!s && s.kind === "note" && s.folder === row.folder && s.name === row.name;
+}
+
+function isNoteMulti(row: Extract<TreeRow, { kind: "note" }>): boolean {
+    return multiSelected.value.has(row.rel);
+}
+
+/** onNoteRowClick 笔记行点击：Ctrl/⌘+点击切换多选（不动当前打开笔记），普通点击单选并清空多选。 */
+async function onNoteRowClick(row: Extract<TreeRow, { kind: "note" }>, e: MouseEvent): Promise<void> {
+    if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        toggleMultiSelected(row.folder, row.name);
+        return;
+    }
+    clearMultiSelected();
+    await selectNote(row.folder, row.name);
+}
+
+function onFolderRowClick(row: Extract<TreeRow, { kind: "folder" }>): void {
+    clearMultiSelected();
+    selectFolder(row.folder, row.name);
+}
+
+/** onDeleteClick 有多选时批量删除多选笔记，否则走单选删除。 */
+function onDeleteClick(): void {
+    if (multiSelected.value.size > 0) void deleteMultiSelected();
+    else void deleteSelected();
 }
 
 function onSearchInput(e: Event): void {
@@ -261,9 +292,8 @@ async function confirmRename(): Promise<void> {
 }
 
 function openMove(): void {
-    const note = activeNote.value;
-    if (!note) return;
-    moveValue.value = note.folder;
+    if (!canMove.value) return;
+    moveValue.value = activeNote.value?.folder ?? "";
     moveOpen.value = true;
 }
 
@@ -271,7 +301,10 @@ async function confirmMove(): Promise<void> {
     if (moveBusy.value) return;
     moveBusy.value = true;
     try {
-        if (await moveSelected(moveValue.value)) moveOpen.value = false;
+        const ok = multiSelected.value.size > 0
+            ? await moveMultiSelected(moveValue.value)
+            : await moveSelected(moveValue.value);
+        if (ok) moveOpen.value = false;
     } finally {
         moveBusy.value = false;
     }
@@ -341,6 +374,7 @@ watch(menu, (m) => {
 /** onRowContextmenu 树行右键：先选中（菜单动作复用 selected 语义），再在光标处弹出。 */
 async function onRowContextmenu(row: TreeRow, e: MouseEvent): Promise<void> {
     e.preventDefault();
+    clearMultiSelected();
     if (row.kind === "note") {
         await selectNote(row.folder, row.name);
         // 选中失败（如脏内容保存失败）则不弹菜单，避免菜单动作作用在旧选中上。
@@ -523,7 +557,7 @@ onBeforeUnmount(() => {
                         class="tree-row folder-row"
                         :class="{ selected: isFolderSelected(row), 'drop-target': dragOver === row.path }"
                         :style="{ paddingLeft: 6 + row.depth * 14 + 'px' }"
-                        @click="selectFolder(row.folder, row.name)"
+                        @click="onFolderRowClick(row)"
                         @contextmenu="onRowContextmenu(row, $event)"
                         @dragover="onFolderDragOver(row, $event)"
                         @dragleave="onFolderDragLeave(row, $event)"
@@ -541,10 +575,10 @@ onBeforeUnmount(() => {
                     <div
                         v-else
                         class="tree-row note-row"
-                        :class="{ selected: isNoteSelected(row) }"
+                        :class="{ selected: isNoteSelected(row), 'multi-selected': isNoteMulti(row) }"
                         :style="{ paddingLeft: 6 + row.depth * 14 + 20 + 'px' }"
                         draggable="true"
-                        @click="selectNote(row.folder, row.name)"
+                        @click="onNoteRowClick(row, $event)"
                         @contextmenu="onRowContextmenu(row, $event)"
                         @dragstart="onNoteDragStart(row, $event)"
                         @dragend="onNoteDragEnd"
@@ -562,11 +596,14 @@ onBeforeUnmount(() => {
             </div>
             <div class="side-footer">
                 <div class="footer-actions">
-                    <button class="small ghost" :disabled="!selected" @click="openRename">重命名</button>
+                    <button class="small ghost" :disabled="!selected || multiSelected.size > 0" @click="openRename">重命名</button>
                     <button class="small ghost" :disabled="!canMove" @click="openMove">移动到…</button>
-                    <button class="small ghost danger" :disabled="!selected" @click="deleteSelected">删除</button>
+                    <button class="small ghost danger" :disabled="!selected && multiSelected.size === 0" @click="onDeleteClick">删除</button>
                 </div>
-                <div class="footer-count">
+                <div v-if="multiSelected.size > 0" class="footer-count multi-count">
+                    已选 {{ multiSelected.size }} 篇 · <button class="link-btn" @click="clearMultiSelected">清空</button>
+                </div>
+                <div v-else class="footer-count">
                     {{ noteTree?.notes.length ?? 0 }} 篇笔记 · {{ noteTree?.folders.length ?? 0 }} 个文件夹
                 </div>
             </div>
@@ -767,6 +804,13 @@ onBeforeUnmount(() => {
     background: var(--primary-soft);
     color: var(--primary);
 }
+.tree-row.multi-selected {
+    background: var(--selection);
+    color: var(--text);
+}
+.tree-row.multi-selected .row-icon {
+    color: var(--primary);
+}
 .fold-btn {
     width: 16px;
     height: 20px;
@@ -829,6 +873,9 @@ button:disabled {
     margin-top: 6px;
     font-size: 11px;
     color: var(--faint);
+}
+.multi-count {
+    color: var(--primary);
 }
 
 /* ---------- Markdown 快捷工具栏 ---------- */

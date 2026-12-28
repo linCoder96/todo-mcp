@@ -19,6 +19,8 @@ export type NoteViewMode = "split" | "source" | "preview";
 
 export const noteTree = ref<NoteTree | null>(null);
 export const selected = ref<NoteSelection | null>(null);
+// 多选集合（Ctrl/⌘+点击）：键为 noteRel（folder/name.md），与当前打开的单选 selected 相互独立。
+export const multiSelected = ref<Set<string>>(new Set());
 export const content = ref("");
 export const dirty = ref(false);
 export const saveState = ref<NoteSaveState>("saved");
@@ -82,6 +84,10 @@ export async function refreshTree(): Promise<void> {
         const [tree, cfg] = await Promise.all([api.NoteTree(), api.NoteConfigInfo()]);
         noteTree.value = tree;
         configDir.value = cfg?.dir ?? "";
+        // 多选集合只保留仍存在的笔记（外部删除/AI 改动后不残留幻影项）。
+        const aliveNotes = new Set((tree?.notes ?? []).map((n) => noteRel(n.folder, n.name)));
+        const nextMulti = new Set([...multiSelected.value].filter((k) => aliveNotes.has(k)));
+        if (nextMulti.size !== multiSelected.value.size) multiSelected.value = nextMulti;
         const s = selected.value;
         if (s) {
             if (s.kind === "note") {
@@ -137,6 +143,20 @@ export async function selectNote(folder: string, name: string): Promise<void> {
 /** selectFolder 选中一个文件夹（供新建/重命名/删除定位）。 */
 export function selectFolder(folder: string, name: string): void {
     selected.value = { kind: "folder", folder, name };
+}
+
+/** toggleMultiSelected 多选集合加选/减选一篇笔记（Ctrl/⌘+点击入口）。 */
+export function toggleMultiSelected(folder: string, name: string): void {
+    const key = noteRel(folder, name);
+    const next = new Set(multiSelected.value);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    multiSelected.value = next;
+}
+
+/** clearMultiSelected 清空多选集合。 */
+export function clearMultiSelected(): void {
+    if (multiSelected.value.size > 0) multiSelected.value = new Set();
 }
 
 /** setContent 编辑正文：标记脏并重置 800ms 防抖自动保存。 */
@@ -282,6 +302,52 @@ export async function moveSelected(newFolder: string): Promise<boolean> {
     const s = selected.value;
     if (!s || s.kind !== "note") return false;
     return moveNoteTo({ folder: s.folder, name: s.name }, newFolder);
+}
+
+/** deleteMultiSelected 批量删除多选笔记（二次确认；逐篇移入 .trash，失败计数汇总）。 */
+export async function deleteMultiSelected(): Promise<void> {
+    const keys = [...multiSelected.value];
+    if (keys.length === 0) return;
+    const ok = await confirmAction(`确定删除选中的 ${keys.length} 篇笔记吗？\n\n删除后会移入笔记目录下的 .trash/，不会物理清除。`, "删除");
+    if (!ok) return;
+    const map = new Map((noteTree.value?.notes ?? []).map((n) => [noteRel(n.folder, n.name), n]));
+    let failed = 0;
+    for (const key of keys) {
+        const n = map.get(key);
+        if (!n) continue;
+        const cur = selectedNote();
+        if (cur && cur.folder === n.folder && cur.name === n.name) clearSaveTimer();
+        try {
+            await api.NoteDelete(n.folder, n.name);
+        } catch {
+            failed++;
+        }
+    }
+    multiSelected.value = new Set();
+    const cur = selectedNote();
+    if (cur && keys.includes(noteRel(cur.folder, cur.name))) {
+        selected.value = null;
+        content.value = "";
+        dirty.value = false;
+        saveState.value = "saved";
+    }
+    await refreshTree();
+    if (failed > 0) toast(`有 ${failed} 篇笔记删除失败`, "error");
+}
+
+/** moveMultiSelected 批量移动多选笔记到目标文件夹（"" = 根目录）；清空多选并返回是否全部成功。 */
+export async function moveMultiSelected(newFolder: string): Promise<boolean> {
+    const keys = [...multiSelected.value];
+    if (keys.length === 0) return false;
+    const map = new Map((noteTree.value?.notes ?? []).map((n) => [noteRel(n.folder, n.name), n]));
+    let allOk = true;
+    for (const key of keys) {
+        const n = map.get(key);
+        if (!n) continue;
+        allOk = (await moveNoteTo({ folder: n.folder, name: n.name }, newFolder)) && allOk;
+    }
+    multiSelected.value = new Set();
+    return allOk;
 }
 
 /** deleteSelected 删除当前选中的笔记或文件夹（二次确认；笔记移入 .trash）。 */
