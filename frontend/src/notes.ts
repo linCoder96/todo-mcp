@@ -346,7 +346,9 @@ export async function moveMultiSelected(newFolder: string): Promise<boolean> {
         if (!n) continue;
         allOk = (await moveNoteTo({ folder: n.folder, name: n.name }, newFolder)) && allOk;
     }
-    multiSelected.value = new Set();
+    // 全部成功才清空多选；部分失败保留剩余项（已成功项的新 rel 在 refreshTree 剪枝时已自动移除），
+    // 对话框保持打开可重试，不会错误回落到单选分支。
+    if (allOk) multiSelected.value = new Set();
     return allOk;
 }
 
