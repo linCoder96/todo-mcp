@@ -493,8 +493,8 @@ function onChildDialogKeydown(e: KeyboardEvent) {
     }
 }
 
-// ---------- 行右键菜单（2026-12-23） ----------
-// 添加子任务 / 设置定时 / 引用至助手 三个入口；动作作用在右键的那条任务。
+// ---------- 行右键菜单（2026-12-23；2026-12-28 增状态动作） ----------
+// 状态动作（开始/完成/重开）+ 添加子任务 / 设置定时 / 引用至助手；动作作用在右键的那条任务。
 type RowMenuItem = { label: string; act: () => void };
 const rowMenu = ref<{ x: number; y: number; task: Task } | null>(null);
 const MENU_W = 148;
@@ -503,6 +503,11 @@ const rowMenuItems = computed<RowMenuItem[]>(() => {
     const t = rowMenu.value?.task;
     if (!t) return [];
     const items: RowMenuItem[] = [];
+    // 状态动作与状态列按钮同语义（2026-12-28）：待开始→开始，进行中→完成，已完成→重开；
+    // 父任务有未完成子任务时完成会被 store 拒绝，报错经 report 提示。
+    if (t.Status === 0) items.push({ label: "开始", act: () => void startTask(t.ID) });
+    else if (t.Status === 1) items.push({ label: "完成", act: () => void toggleDone(t.ID, true) });
+    else items.push({ label: "重开", act: () => void toggleDone(t.ID, false) });
     if (canAddChild(t)) items.push({ label: "添加子任务…", act: () => openAddChildDialog(t) });
     items.push({ label: "定时…", act: () => toggleSchedule(t) });
     items.push({ label: "引用至助手", act: () => void referenceTaskInChat(t) });
