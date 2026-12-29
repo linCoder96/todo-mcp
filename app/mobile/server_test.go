@@ -372,3 +372,49 @@ func TestMobileCreateTaskParentIDPassthrough(t *testing.T) {
 		t.Fatalf("挂不存在父应 400，实际 %d body=%s", resp.StatusCode, data)
 	}
 }
+
+// TestRemoveTaskEndpoint DELETE /api/tasks/{id}：物理删除（含级联子任务），
+// 删除后列表不含；不存在 id 返回 404。与桌面删除同一入口。
+func TestRemoveTaskEndpoint(t *testing.T) {
+	srv, token := newTestServer(t)
+
+	// 建父 + 子
+	_, data := httpDo(t, "POST", apiURL(srv, token, "/api/tasks"), token, map[string]any{"title": "父"})
+	var parent store.Task
+	if err := json.Unmarshal(data, &parent); err != nil || parent.ID == "" {
+		t.Fatalf("建父失败: %v %s", err, data)
+	}
+	resp, data := httpDo(t, "POST", apiURL(srv, token, "/api/tasks"), token,
+		map[string]any{"title": "子", "parent_id": parent.ID})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("建子应 201，实际 %d body=%s", resp.StatusCode, data)
+	}
+
+	// 删除父（级联子）
+	resp, data = httpDo(t, http.MethodDelete, apiURL(srv, token, "/api/tasks/"+parent.ID), token, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("删除应 200，实际 %d body=%s", resp.StatusCode, data)
+	}
+	var deleted store.Task
+	if err := json.Unmarshal(data, &deleted); err != nil || deleted.ID != parent.ID {
+		t.Fatalf("删除结果异常: %v %s", err, data)
+	}
+
+	// 列表应不含父（子已级联删）
+	_, data = httpDo(t, "GET", apiURL(srv, token, "/api/tasks"), token, nil)
+	var list struct {
+		Tasks []*store.Task `json:"tasks"`
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatalf("解析清单: %v", err)
+	}
+	if len(list.Tasks) != 0 {
+		t.Fatalf("删除后应无任务（含级联子），实际 %d", len(list.Tasks))
+	}
+
+	// 不存在 id → 404
+	resp, _ = httpDo(t, http.MethodDelete, apiURL(srv, token, "/api/tasks/0nope"), token, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("删不存在应 404，实际 %d", resp.StatusCode)
+	}
+}

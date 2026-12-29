@@ -20,6 +20,7 @@ import (
 
 	"todo-mcp/app/ai"
 	"todo-mcp/app/mcp"
+	"todo-mcp/app/mobile"
 	"todo-mcp/app/store"
 )
 
@@ -86,10 +87,69 @@ func aiProviderConfig(c *store.AIConfig) ai.ProviderConfig {
 	return ai.ConfigFromStore(c)
 }
 
-// aiEmit nil 安全的事件出口。
+// aiEmit nil 安全的事件出口：桌面窗口走 aiEvents，移动端 SSE 订阅者走
+// aiBroadcast（同一份事件两路投递，互不影响）。
 func aiEmit(event string, payload map[string]any) {
 	if aiEvents != nil {
 		aiEvents(event, payload)
+	}
+	aiBroadcast(event, payload)
+}
+
+// aiSubscriberBuffer 单个移动端订阅者的事件缓冲。生成事件频率低、帧小，
+// 256 足够吸收瞬时积压；超出即丢弃该帧而非阻塞生成——终态可由移动端
+// messages 端点补全，丢增量只影响打字效果，不影响消息完整性。
+const aiSubscriberBuffer = 256
+
+// aiSubscribers 移动端 SSE 订阅者（2026-12-29 移动端聊天）：事件多播注册表。
+// 发送与取消订阅都在 mu 内完成——aiBroadcast 不会向已关闭的 channel 发送。
+var aiSubscribers = struct {
+	mu   sync.Mutex
+	next int
+	subs map[int]chan mobile.ChatEvent
+}{subs: make(map[int]chan mobile.ChatEvent)}
+
+// aiSubscribe 订阅生成事件流，返回事件 channel 与取消订阅函数（幂等）。
+func aiSubscribe() (<-chan mobile.ChatEvent, func()) {
+	ch := make(chan mobile.ChatEvent, aiSubscriberBuffer)
+	aiSubscribers.mu.Lock()
+	id := aiSubscribers.next
+	aiSubscribers.next++
+	aiSubscribers.subs[id] = ch
+	aiSubscribers.mu.Unlock()
+
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			aiSubscribers.mu.Lock()
+			defer aiSubscribers.mu.Unlock()
+			if _, ok := aiSubscribers.subs[id]; ok {
+				delete(aiSubscribers.subs, id)
+				close(ch)
+			}
+		})
+	}
+}
+
+// aiBroadcast 把事件发给全部移动端订阅者。终态帧（ai:done/ai:error）不丢：
+// 缓冲满时阻塞发送（订阅者通常即时排空，持锁时间短），保证 SSE 循环必能
+// 收口、移动端不会永久挂起；非终态帧（增量/工具中间态）可丢，只影响打字
+// 效果与工具卡片，不影响最终一致性（落库消息由 messages 端点补全）。
+func aiBroadcast(event string, payload map[string]any) {
+	aiSubscribers.mu.Lock()
+	defer aiSubscribers.mu.Unlock()
+	terminal := event == "ai:done" || event == "ai:error"
+	for _, ch := range aiSubscribers.subs {
+		ev := mobile.ChatEvent{Name: event, Payload: payload}
+		if terminal {
+			// 终态帧必须送达：阻塞到订阅者排空（SSE 循环读走即返回）。
+			ch <- ev
+			continue
+		}
+		select {
+		case ch <- ev:
+		default:
+		}
 	}
 }
 

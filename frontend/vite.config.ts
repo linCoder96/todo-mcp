@@ -11,7 +11,10 @@ export default defineConfig({
     build: {
         outDir: "../app/guiweb/dist",
         emptyOutDir: true,
-        target: "chrome120", // WebView2 131 常驻环境，无需兼容老内核
+        // es2018：桌面 WebView2 131 与移动端手机浏览器（iOS Safari 13+/Android
+        // WebView 8+）均兼容。chrome120 会让 Vite 不转译 ??/?.，产物残留 ES2020
+        // 语法——旧内核手机解析即 SyntaxError 整页白屏（2026-12-29 实测修复）。
+        target: "es2018",
         rollupOptions: {
             input: {
                 index: resolve(__dirname, "index.html"),

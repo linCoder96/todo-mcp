@@ -52,16 +52,16 @@ const title = computed(() => {
     return monthTitle(view.value === "month" ? month.value : day.value);
 });
 
-// 当天负荷：按未完成任务数分三档 → 闲/一般/忙碌（像素风图标 + 数量角标）。
+// 当天负荷：按未完成任务数分三档 → 闲/一般/忙碌（数量角标，2026-12-29 像素图标已移除）。
 // 未完成 = 待开始(0) 或 进行中(1)，即 Status !== 2；阈值 0-2 闲 / 3-5 一般 / 6+ 忙碌。
 type Load = "idle" | "normal" | "busy";
 const LOAD_LABEL: Record<Load, string> = { idle: "闲", normal: "一般", busy: "忙碌" };
-interface DayLoad { level: Load; label: string; count: number }
+interface DayLoad { label: string; count: number }
 const dayLoads = computed<DayLoad[]>(() =>
     buckets.value.map((b) => {
         const count = b.filter((t) => t.Status !== 2).length;
         const level: Load = count <= 2 ? "idle" : count <= 5 ? "normal" : "busy";
-        return { level, label: LOAD_LABEL[level], count };
+        return { label: LOAD_LABEL[level], count };
     }),
 );
 
@@ -248,7 +248,6 @@ onUnmounted(() => window.clearInterval(nowTimer));
                 <div class="rail-wd">周{{ WEEKDAYS[(day.getDay() + 6) % 7] }}</div>
                 <div class="rail-month">{{ day.getMonth() + 1 }} 月</div>
                 <div class="rail-load" :title="`${dayLoads[0].label}：${dayLoads[0].count} 个未完成`">
-                    <span class="load-icon" :class="`load-${dayLoads[0].level}`" />
                     <span class="rail-load-text">{{ dayLoads[0].label }} · {{ dayLoads[0].count }}</span>
                 </div>
             </aside>
@@ -262,7 +261,6 @@ onUnmounted(() => window.clearInterval(nowTimer));
                 </div>
                 <template v-else>
                     <div class="agenda-empty">
-                        <span class="load-icon load-idle" aria-hidden="true" />
                         这天没有任务
                     </div>
                 </template>
@@ -312,9 +310,8 @@ onUnmounted(() => window.clearInterval(nowTimer));
                 <div class="day-head">
                     <span class="day-num">{{ d.getDate() }}</span>
                     <span v-if="isToday(d)" class="today-tag">今天</span>
-                    <!-- 负荷角标上移与日期同排：闲/一般/忙碌像素图标 + 未完成数 -->
+                    <!-- 负荷角标上移与日期同排：未完成数（2026-12-29 像素图标已移除） -->
                     <span class="day-load" :title="`${dayLoads[i].label}：${dayLoads[i].count} 个未完成`">
-                        <span class="load-icon" :class="`load-${dayLoads[i].level}`" />
                         <span v-if="dayLoads[i].count > 0" class="day-load-n">{{ dayLoads[i].count }}</span>
                     </span>
                 </div>
@@ -423,30 +420,14 @@ onUnmounted(() => window.clearInterval(nowTimer));
 .row-sch { flex-shrink: 0; font-size: 12px; line-height: 1; }
 .more { border: none; background: transparent; color: var(--primary); font-size: 11px; text-align: left; padding: 1px 5px; }
 
-/* 负荷角标：与日期号同排（像素图标 + 未完成数），不再孤悬右下角 */
+/* 负荷角标：与日期号同排（未完成数，2026-12-29 像素图标已移除），不再孤悬右下角 */
 .day-load {
     margin-left: auto;
     display: inline-flex; align-items: center; gap: 4px;
     color: var(--muted);
 }
-.day-load-n { font-size: 10px; font-variant-numeric: tabular-nums; }
-/* 像素图标：一个 3px 点阵，用 box-shadow 在 4x4 网格上点亮像素拼出图标。
-   闲=单点（空） 一般=横条 中 忙碌=堆叠满（满） */
-.load-icon {
-    width: 3px;
-    height: 3px;
-    flex-shrink: 0;
-    image-rendering: pixelated;
-}
-/* 闲：低位一个孤点 */
-.load-idle { background: transparent; box-shadow: 3px 6px 0 currentColor; color: var(--ok); }
-/* 一般：中间横排三点 */
-.load-normal { background: transparent; box-shadow:
-    0 6px 0 currentColor, 3px 6px 0 currentColor, 6px 6px 0 currentColor; color: var(--warn-text); }
-/* 忙碌：两层堆叠（上 3 + 下 3）填满 */
-.load-busy { background: transparent; box-shadow:
-    0 3px 0 currentColor, 3px 3px 0 currentColor, 6px 3px 0 currentColor,
-    0 6px 0 currentColor, 3px 6px 0 currentColor, 6px 6px 0 currentColor; color: var(--danger); }
+/* 未完成数角标：与日期号同排（2026-12-29 像素表情已按用户要求移除，仅留计数） */
+.day-load-n { font-size: 10px; font-variant-numeric: tabular-nums; margin-left: 2px; }
 
 /* ---------- 日视图：日期栏 + 议程列表 ---------- */
 .day-agenda {

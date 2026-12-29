@@ -52,6 +52,10 @@ type Server struct {
 	// staticHandler 提供移动端静态文件（由 guiweb 注入，见 guiweb/mobile.go）。
 	// 非 nil 时 / 与 /mobile/ 委托给它；仅测试可直接设为 nil。
 	staticHandler http.Handler
+
+	// chatEngine 提供移动端 AI 聊天的生成能力（由 guiweb 注入，见
+	// guiweb/mobile_chat.go）。nil 时聊天端点返回 501（独立测试场景）。
+	chatEngine ChatEngine
 }
 
 // Info 是对外暴露的连接信息（供 GUI 设置页展示二维码）。
@@ -206,6 +210,12 @@ func (s *Server) Token() string {
 // 用 nil 或不设置——此时 / 返回 404，/api/* 不受影响）。
 func (s *Server) SetStaticHandler(h http.Handler) {
 	s.staticHandler = h
+}
+
+// SetChatEngine 注入 AI 聊天生成引擎（由 guiweb 调用；测试可注入 fake）。
+// 未注入时聊天端点返回 501，其余 /api/* 不受影响。
+func (s *Server) SetChatEngine(e ChatEngine) {
+	s.chatEngine = e
 }
 
 // Close 关停 HTTP 服务与监听。

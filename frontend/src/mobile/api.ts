@@ -8,6 +8,8 @@
 // 的 Task 接口一致，故直接复用，不另立类型。
 import type { Field, Task } from "../format";
 import type { RawVoiceCandidate } from "../voice-confirm";
+import type { ChatMessage, ChatSession } from "../chat-logic";
+import { parseSSEFrame, splitSSEFrames } from "./sse";
 
 interface ListResponse {
     tasks: Task[];
@@ -97,6 +99,12 @@ export async function taskAction(id: string, action: string): Promise<Task> {
     return request<Task>("POST", `/api/tasks/${encodeURIComponent(id)}/${action}`);
 }
 
+// removeTask DELETE /api/tasks/{id}：物理删除 + 级联子任务/评论/附件/字段值。
+// 与桌面删除同一入口；调用方负责两连击防误删。
+export async function removeTask(id: string): Promise<Task> {
+    return request<Task>("DELETE", `/api/tasks/${encodeURIComponent(id)}`);
+}
+
 // addComment 写动态。
 export async function addComment(id: string, body: string): Promise<void> {
     await request("POST", `/api/tasks/${encodeURIComponent(id)}/comments`, { body });
@@ -123,4 +131,94 @@ export async function stats(): Promise<{ Total: number; Active: number; Complete
 // attachmentURL 附件回放 URL（已含 token，可直接 <img src>）。
 export function attachmentURL(kind: string, taskID: string, storedName: string): string {
     return `/attachment/${kind}/${encodeURIComponent(taskID)}/${encodeURIComponent(storedName)}?token=${encodeURIComponent(token)}`;
+}
+
+// ---------- AI 聊天（2026-12-29）----------
+// 会话与消息经 /api/ai/sessions/* 转发到桌面同一份 agent 引擎；发送走 SSE
+// 流式回传 ai:* 事件（与桌面聊天面板同口径）。
+
+// aiSessions 全部会话，最近活跃在前。
+export async function aiSessions(): Promise<ChatSession[]> {
+    const data = await request<{ sessions?: ChatSession[] }>("GET", "/api/ai/sessions");
+    return data.sessions ?? [];
+}
+
+// aiNewSession 新建会话（标题可空）。
+export async function aiNewSession(title = ""): Promise<ChatSession> {
+    const data = await request<{ session: ChatSession }>("POST", "/api/ai/sessions", { title });
+    return data.session;
+}
+
+// aiMessages 会话内全部消息（时间正序）。
+export async function aiMessages(sessionID: string): Promise<ChatMessage[]> {
+    const data = await request<{ messages?: ChatMessage[] }>(
+        "GET",
+        `/api/ai/sessions/${encodeURIComponent(sessionID)}/messages`,
+    );
+    return data.messages ?? [];
+}
+
+// aiDeleteSession 删除会话（服务端先取消该会话生成，再级联删消息）。
+export async function aiDeleteSession(sessionID: string): Promise<void> {
+    await request("DELETE", `/api/ai/sessions/${encodeURIComponent(sessionID)}`);
+}
+
+// aiCancel 取消该会话的生成（幂等）。
+export async function aiCancel(sessionID: string): Promise<void> {
+    await request("POST", `/api/ai/sessions/${encodeURIComponent(sessionID)}/cancel`);
+}
+
+// ChatStreamEvent 一帧流式事件：name 与桌面 ai:* 事件同名（ai:delta /
+// ai:reasoning / ai:tool / ai:done / ai:error / ai:status）。
+export interface ChatStreamEvent {
+    name: string;
+    payload: Record<string, unknown>;
+}
+
+// aiSendStream 发送消息并消费 SSE 流：每帧回调 onEvent。signal 用于本地中止
+// （连接断开后服务端生成继续，与桌面关闭面板同语义）。非 2xx 抛 ApiError
+// 并带出服务端文案（会话忙 / 模型未配置等）。
+export async function aiSendStream(
+    sessionID: string,
+    text: string,
+    onEvent: (ev: ChatStreamEvent) => void,
+    signal?: AbortSignal,
+): Promise<void> {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const resp = await fetch(`/api/ai/sessions/${encodeURIComponent(sessionID)}/send`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text }),
+        signal,
+    });
+    if (!resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new ApiError(resp.status, data?.error || `请求失败（${resp.status}）`);
+    }
+    if (!resp.body) throw new ApiError(500, "当前浏览器不支持流式响应");
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const { frames, rest } = splitSSEFrames(buffer);
+        buffer = rest;
+        for (const frame of frames) {
+            const parsed = parseSSEFrame(frame);
+            if (!parsed) continue;
+            let payload: Record<string, unknown> = {};
+            if (parsed.data) {
+                try {
+                    payload = JSON.parse(parsed.data) as Record<string, unknown>;
+                } catch {
+                    payload = {};
+                }
+            }
+            onEvent({ name: parsed.event, payload });
+        }
+    }
 }

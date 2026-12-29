@@ -19,6 +19,30 @@ export function noteRefToken(folder: string, name: string): string {
     return `@笔记:${noteRel(folder, name)}`;
 }
 
+/** collectFolderNotes 收集文件夹（含子文件夹递归）下所有笔记，返回 ZIP 内相对路径映射。
+ *  selPath 是选中文件夹的完整相对路径（"" = 根）。 */
+export function collectFolderNotes(
+    notes: { folder: string; name: string }[],
+    selPath: string,
+): { folder: string; name: string; zipPath: string }[] {
+    const prefix = selPath ? `${selPath}/` : "";
+    return notes
+        .filter((n) => (selPath ? n.folder === selPath || n.folder.startsWith(prefix) : true))
+        .map((n) => ({
+            folder: n.folder,
+            name: n.name,
+            // ZIP 内路径相对选中文件夹：
+            //  - selPath 非空且笔记直接在选中夹 → name.md
+            //  - selPath 非空且笔记在子目录 → 保留相对选中夹的层级
+            //  - selPath 空（根）→ 保留笔记自身 folder 层级
+            zipPath: !selPath
+                ? (n.folder ? `${n.folder}/${n.name}.md` : `${n.name}.md`)
+                : n.folder === selPath
+                    ? `${n.name}.md`
+                    : `${n.folder.slice(selPath.length + 1)}/${n.name}.md`,
+        }));
+}
+
 type FolderNode = Extract<NoteNode, { type: "folder" }>;
 
 function compareZh(a: string, b: string): number {

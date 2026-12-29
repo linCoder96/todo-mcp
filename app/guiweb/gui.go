@@ -179,7 +179,7 @@ func Run(version string) {
 
 	// 移动端扫码访问：局域网服务（自动端口），注入移动端静态处理器。
 	// 与托盘常驻同生命周期（关窗隐藏时进程仍活，扫码继续可用）。
-	startMobileServer(repo)
+	startMobileServer(repo, svc)
 	defer closeMobileServer()
 
 	// 每日备份巡检（2026-12-17）：启动后异步补一次到期备份；失败只记 stderr，

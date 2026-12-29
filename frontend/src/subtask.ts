@@ -59,6 +59,39 @@ export function groupSubtasksInGroup(tasks: Task[]): GroupSubtaskRow[] {
     return rows;
 }
 
+// SubtaskTree 是父卡片嵌套子任务的视图节点（2026-12-29 移动端折叠卡片）。
+// 语义与 groupSubtaskRows 完全一致：父保持原序、子按 id 序紧随父、父不在
+// 结果集时子按原位置平铺（孤儿，无父包裹）。仅把「父行 + 子行」的平铺序列
+// 重排为「父节点内含子行数组」，供嵌套卡片渲染；深度折叠状态由消费端管理。
+export interface SubtaskTree {
+    /** 父（或孤儿）行；parent 恒 null（本节点是包裹容器） */
+    row: SubtaskRow;
+    /** depth=1 的子行（父卡片折叠后隐藏）；无子时为空数组 */
+    children: SubtaskRow[];
+}
+
+// groupSubtaskTree 把平铺 SubtaskRow[] 转为嵌套树：depth=0 是包裹节点，
+// 其后的 depth=1 行归入该节点的 children。入参必须来自 groupSubtaskRows
+// （已保证 depth=1 行恒紧随其父的 depth=0 行），故 else 分支是防御性兜底：
+// 正常口径不触发，但若未来入参违约（depth=1 无父包裹）仍平铺单节点不丢行。
+export function groupSubtaskTree(rows: SubtaskRow[]): SubtaskTree[] {
+    const tree: SubtaskTree[] = [];
+    let current: SubtaskTree | null = null;
+    for (const row of rows) {
+        if (row.depth === 0) {
+            current = { row, children: [] };
+            tree.push(current);
+        } else if (current && row.parent !== null && row.parent.ID === current.row.task.ID) {
+            // 子任务归入当前父包裹
+            current.children.push(row);
+        } else {
+            // 防御性兜底：入参违约时（depth=1 无父包裹）作为单节点平铺，不丢行
+            tree.push({ row, children: [] });
+        }
+    }
+    return tree;
+}
+
 export function groupSubtaskRows(tasks: Task[]): SubtaskRow[] {
     const byId = new Map(tasks.map((t) => [t.ID, t]));
     const childrenOf = new Map<string, Task[]>();

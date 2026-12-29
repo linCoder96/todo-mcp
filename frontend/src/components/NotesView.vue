@@ -10,6 +10,7 @@ import { toast } from "../state";
 import { menuStyleAt } from "../appearance";
 import { appendDraftText, chatOpen, copyToClipboard, openChat } from "../chat";
 import { formatClock } from "../chat-logic";
+import { strToU8, zipSync } from "fflate";
 import { bytesToBase64, classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "../clipboard";
 import { renderNoteMD } from "../markdown";
 import {
@@ -19,6 +20,7 @@ import {
     filterNoteTree,
     flattenFolderOptions,
     noteRefToken,
+    collectFolderNotes,
     NOTE_DRAG_MIME,
     noteRel,
     parseNoteTree,
@@ -274,6 +276,41 @@ async function exportNote(): Promise<void> {
     toast("已导出 Markdown 文件", "ok");
 }
 
+/** exportFolder 导出整个文件夹（含子文件夹递归）为 .zip，ZIP 内保持相对目录结构。 */
+async function exportFolder(): Promise<void> {
+    const s = selected.value;
+    if (!s || s.kind !== "folder") return;
+    const selPath = s.folder ? `${s.folder}/${s.name}` : s.name;
+    const tree = noteTree.value;
+    if (!tree) return;
+    // 该文件夹下所有笔记（含子文件夹递归），ZIP 内保持相对目录结构
+    const entries = collectFolderNotes(tree.notes ?? [], selPath);
+    if (entries.length === 0) {
+        toast("文件夹内没有笔记", "error");
+        return;
+    }
+    try {
+        const files: Record<string, Uint8Array> = {};
+        for (const n of entries) {
+            const text = await api.NoteRead(n.folder, n.name);
+            files[n.zipPath] = strToU8(text);
+        }
+        const zipped = zipSync(files);
+        const url = URL.createObjectURL(new Blob([zipped], { type: "application/zip" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${s.name}.zip`;
+        link.rel = "noopener";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast(`已导出 ${entries.length} 篇笔记为 ${s.name}.zip`, "ok");
+    } catch (err) {
+        toast(`导出文件夹失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    }
+}
+
 function openRename(): void {
     const s = selected.value;
     if (!s) return;
@@ -333,6 +370,7 @@ const menuItems = computed<MenuItem[]>(() => {
     return [
         { label: "新建笔记", act: () => void createNote() },
         { label: "新建文件夹", act: () => void createFolder() },
+        { label: "导出文件夹", act: () => void exportFolder() },
         { label: "重命名…", act: openRename },
         { label: "删除", danger: true, act: () => void deleteSelected() },
     ];
