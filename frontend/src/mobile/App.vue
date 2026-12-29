@@ -257,6 +257,8 @@ let swipeOpenStart = false;          // 手势起点卡片是否已露出删除�
 let suppressClick = false;           // 滑动命中后抑制随后的 click（防右滑同时开详情）
 // swipeDragX 拖动中的实时位移（跟手）：正 = 卡片右移（露出删除/拖回原位）。
 const swipeDragX = ref(0);
+// swipingId 当前正在拖动的卡片 id（区分多卡，避免其他卡跟着滑）。
+const swipingId = ref("");
 
 // 兼容 TouchEvent 与 MouseEvent（手机触摸 + 桌面拖拽/触控板）。
 function onSwipeStart(e: TouchEvent | MouseEvent, id: string) {
@@ -266,6 +268,7 @@ function onSwipeStart(e: TouchEvent | MouseEvent, id: string) {
     swipeActive = false;
     suppressClick = false;
     swipeOpenStart = swipedId.value === id; // 起点是否已展开（决定拖回语义）
+    swipingId.value = id;
     swipeDragX.value = swipeOpenStart ? -96 : 0;
     if (swipedId.value && swipedId.value !== id) swipedId.value = ""; // 只留一个露出
 }
@@ -288,6 +291,7 @@ function onSwipeMove(e: TouchEvent | MouseEvent) {
 function onSwipeEnd(id: string) {
     if (!swipeActive) return;
     swipeActive = false;
+    swipingId.value = "";
     const wasOpen = swipeOpenStart;
     // 已展开：右滑拖回（dx>48 相对起点）关闭；未展开：右滑（>48）展开；否则回原位。
     const open = swipeEndOpen(wasOpen, swipeDragX.value);
@@ -298,7 +302,7 @@ function onSwipeEnd(id: string) {
 // swipeTransform 计算卡片水平位移：拖动中跟手（swipeDragX），松手后按
 // 终态（swipedId 匹配 → -96px 露出删除，否则 0 原位）。
 function swipeTransform(id: string): string {
-    if (swipeActive && swipeOpenStart === (swipedId.value === id)) {
+    if (swipingId.value === id) {
         const x = swipeDragX.value;
         return x ? `translateX(${x}px)` : "";
     }
