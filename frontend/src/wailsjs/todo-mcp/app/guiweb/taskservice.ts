@@ -68,6 +68,17 @@ export function AIExtractChatTasks(text: string): $CancellablePromise<($models.C
 }
 
 /**
+ * AIExtractVoiceTasks 把语音识别转写文本交给配置的模型，提取候选任务列表。
+ * 未配置模型 / 输入为空 / 超长直接报错；模型或解析失败报可读错误由前端
+ * 降级本地规则解析。
+ */
+export function AIExtractVoiceTasks(text: string): $CancellablePromise<($models.ChatImportCandidateDTO | null)[]> {
+    return $Call.ByID(356883209, text).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
  * AIMessages 会话内全部消息（时间正序）。
  */
 export function AIMessages(sessionID: string): $CancellablePromise<(store$0.AIMessage | null)[]> {

@@ -6,7 +6,9 @@
 // 语音：复用桌面 voice.ts 纯函数；局域网 HTTP 直连非安全上下文时点击给明确
 // 提示（浏览器拒绝麦克风），不无声失效。
 import { computed, nextTick, onMounted, ref } from "vue";
-import { listTasks, createTask, updateTask, taskAction, addComment, getTask, ApiError } from "./api";
+import { listTasks, createTask, updateTask, taskAction, addComment, getTask, aiExtractVoice, ApiError } from "./api";
+import VoiceConfirmDialog from "../components/VoiceConfirmDialog.vue";
+import type { VoiceCreateInput } from "../voice-confirm";
 import { fmtDateTime, toDatetimeLocal, fromDatetimeLocal, dueFlags, PRIORITY_LABELS, type Task } from "../format";
 import { describeCron } from "../recurrence";
 import { groupSubtaskRows } from "../subtask";
@@ -47,6 +49,8 @@ function openCompose() {
 
 function closeCompose() {
     composeOpen.value = false;
+    // 关闭弹层时结束听写：标记丢弃，避免 onend 有定稿又弹确认窗。
+    discardDictation = true;
     stopDictation();
     cTitle.value = "";
     cPriority.value = 0;
@@ -63,14 +67,13 @@ async function submitCompose() {
         await createTask({
             title,
             priority: cPriority.value > 0 ? cPriority.value : undefined,
-            due_at: cDue.value ? new Date(fromDatetimeLocal(cDue.value)!).toISOString() : undefined,
+            DueAt: fromDatetimeLocal(cDue.value) ?? undefined,
         });
         // 新任务是待开始；当前页签看不到时切回「全部」，确保新建立即可见。
         if (activeTab.value === "已完成") activeTab.value = "全部";
-        composeOpen.value = false;
-        cTitle.value = "";
-        cPriority.value = 0;
-        cDue.value = "";
+        // 统一走 closeCompose：顺带丢弃进行中的听写（2026-12-29 评审修复），
+        // 避免 onend 有定稿时在已关闭的弹层之外弹出确认窗。
+        closeCompose();
         await refresh();
     } catch (e) {
         cError.value = e instanceof ApiError ? e.message : String(e);
@@ -79,9 +82,44 @@ async function submitCompose() {
     }
 }
 
-// ---------- 语音听写（新建弹层内，转写回填标题框，人工确认后保存） ----------
+// ---------- 语音听写（新建弹层内） ----------
+// 2026-12-28：识别中显示独立状态条 + 实时中间文本；识别结束不再回填标题框手动
+// 保存，而是打开共享的轻量确认弹窗（AI 提取候选，失败/未配置降级本地规则解析），
+// 确认后才创建。
 const listening = ref(false);
+const liveText = ref("");
 const voiceHint = ref("");
+const voiceTranscript = ref("");
+const voiceConfirmOpen = ref(false);
+// discardDictation 关闭弹层/取消听写时置位：onend 不再弹确认窗。
+let discardDictation = false;
+
+// confirmVoiceCreate 语音确认弹窗确认后的创建回调（口径与 submitCompose 一致，
+// DueAt 走 Go 字段名口径传 epoch 毫秒）。部分失败时先刷新已入库的条数再上抛，
+// 错误文案带已完成条数，避免用户重试整批造成重复创建。
+async function confirmVoiceCreate(items: VoiceCreateInput[]): Promise<void> {
+    let created = 0;
+    try {
+        for (const it of items) {
+            await createTask({
+                title: it.title,
+                priority: it.priority > 0 ? it.priority : undefined,
+                DueAt: it.dueAt ?? undefined,
+            });
+            created++;
+        }
+    } catch (err) {
+        if (created > 0) await refresh();
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(created > 0 ? `前 ${created} 条已创建，第 ${created + 1} 条失败：${msg}` : `创建失败：${msg}`);
+    }
+    if (activeTab.value === "已完成") activeTab.value = "全部";
+    await refresh();
+}
+
+function onVoiceCreated() {
+    closeCompose();
+}
 
 // 特性探测：无识别器 → 不渲染按钮；有但非安全上下文（HTTP 直连）→ 点击先提示。
 const srCtor = pickRecognitionCtor(globalThis as never) as
@@ -102,29 +140,41 @@ const voiceAvailable = voice.supported;
 let rec: InstanceType<NonNullable<typeof srCtor>> | null = null;
 
 function startDictation() {
-    if (!srCtor || listening.value) return;
+    // 确认弹窗开着时不接受新的听写：避免新一轮 onend 改写 transcript，弹窗里
+    // 出现「新转写 + 旧候选」的错配（2026-12-29 评审修复）。
+    if (!srCtor || listening.value || voiceConfirmOpen.value) return;
     if (voice.blockedByInsecure) {
         voiceHint.value = voiceErrorHint("not-allowed");
         return;
     }
     voiceHint.value = "";
+    discardDictation = false;
     rec = new srCtor();
     rec.lang = "zh-CN";
     rec.interimResults = true;
     rec.continuous = false;
     // 定稿口径与桌面一致（composeDictation：最新 final 替换，不累加）。
-    // 移动端不自动提交：转写留在标题框，用户补优先级/到期后手动保存。
     let lastFinal = "";
     rec.onresult = (e: SREventLike) => {
         const cur = extractTranscript(e);
         if (cur.final) lastFinal = cur.final;
-        cTitle.value = composeDictation(lastFinal, cur.interim);
+        liveText.value = composeDictation(lastFinal, cur.interim);
     };
     rec.onerror = (e: { error: string }) => {
         voiceHint.value = voiceErrorHint(e.error);
     };
     rec.onend = () => {
         listening.value = false;
+        liveText.value = "";
+        const text = lastFinal.trim();
+        if (discardDictation) {
+            discardDictation = false;
+            return;
+        }
+        if (text) {
+            voiceTranscript.value = text;
+            voiceConfirmOpen.value = true;
+        }
     };
     listening.value = true;
     try {
@@ -311,7 +361,10 @@ onMounted(refresh);
                                 @click="toggleDictation"
                             >🎤</button>
                         </div>
-                        <p v-if="listening" class="m-voice-live">正在听写……（再点 🎤 结束）</p>
+                        <div v-if="listening" class="m-voice-live">
+                            <span class="m-voice-live-label">🎙 正在听写…（再点 🎤 结束）</span>
+                            <span class="m-voice-live-text" aria-live="polite">{{ liveText || "请说话…" }}</span>
+                        </div>
                         <p v-if="voiceHint" class="m-voice-hint">{{ voiceHint }}</p>
                     </div>
                     <div class="m-field">
@@ -433,6 +486,15 @@ onMounted(refresh);
                 </div>
             </section>
         </div>
+
+        <VoiceConfirmDialog
+            v-if="voiceConfirmOpen"
+            :transcript="voiceTranscript"
+            :extract="aiExtractVoice"
+            :create="confirmVoiceCreate"
+            @created="onVoiceCreated"
+            @close="voiceConfirmOpen = false"
+        />
     </div>
 </template>
 
@@ -517,7 +579,21 @@ body {
     0%, 100% { box-shadow: 0 0 0 0 rgba(91, 91, 214, 0.2); }
     50% { box-shadow: 0 0 0 6px rgba(91, 91, 214, 0.2); }
 }
-.m-voice-live { font-size: 12px; color: var(--mprimary); margin: 6px 2px 0; }
+.m-voice-live {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 6px 2px 0;
+    padding: 6px 10px;
+    border: 1px solid rgba(91, 91, 214, 0.3);
+    background: #e6e6fb;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--mprimary);
+}
+.m-voice-live-label { font-weight: 600; }
+.m-voice-live-text { color: var(--mtext); word-break: break-word; opacity: 0.85; }
 .m-voice-hint { font-size: 12px; color: #9a6b00; margin: 6px 2px 0; line-height: 1.5; }
 
 /* 优先级分段胶囊（与设置页主题段同风格） */

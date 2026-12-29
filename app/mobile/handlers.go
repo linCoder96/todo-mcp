@@ -2,7 +2,8 @@
 //
 // 只做 store 的只读/写转发，零语义重实现；写操作沿用 store 层三态补丁。
 // 移动端只实现基础功能，故 API 面收敛为：清单/单条/新建/更新/状态切换/
-// 动态/字段/统计/附件回放。全部请求须带访问令牌（Bearer 或 ?token=）。
+// 动态/字段/统计/附件回放/语音 AI 提取（/ai-extract，核心在 app/ai）。
+// 全部请求须带访问令牌（Bearer 或 ?token=）。
 package mobile
 
 import (
@@ -65,6 +66,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.stats(w, r)
 	case path == "/fields" && r.Method == http.MethodGet:
 		s.listFields(w, r)
+	case path == "/ai-extract" && r.Method == http.MethodPost:
+		s.aiExtract(w, r)
 	default:
 		// 子路径：/tasks/{id}、/tasks/{id}/{action}、/tasks/{id}/comments
 		parts := strings.Split(strings.Trim(path, "/"), "/")

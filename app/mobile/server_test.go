@@ -79,6 +79,27 @@ func apiURL(srv *Server, token, path string) string {
 	return "http://" + srv.Addr() + path + "?token=" + token
 }
 
+// TestCreateTaskDueAt 锁定创建请求的键名口径（2026-12-29）：TaskInput 无 json
+// tag，`due_at` 下划线键匹配不到 DueAt 字段会被静默丢弃——移动端语音确认创建
+// 的截止时间曾因此丢失，改走 Go 字段名 `DueAt`（epoch 毫秒）后必须有值。
+func TestCreateTaskDueAt(t *testing.T) {
+	srv, token := newTestServer(t)
+	due := int64(1790000000000)
+	resp, data := httpDo(t, "POST", apiURL(srv, token, "/api/tasks"), token, map[string]any{
+		"title": "带截止时间", "DueAt": due,
+	})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("新建应 201，实际 %d body=%s", resp.StatusCode, data)
+	}
+	var created store.Task
+	if err := json.Unmarshal(data, &created); err != nil {
+		t.Fatalf("解析新建: %v", err)
+	}
+	if created.DueAt == nil || *created.DueAt != due {
+		t.Fatalf("DueAt 应为 %d，得 %+v", due, created.DueAt)
+	}
+}
+
 func TestAuthRequired(t *testing.T) {
 	srv, _ := newTestServer(t)
 	// 无令牌 → 401

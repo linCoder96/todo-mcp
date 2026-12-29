@@ -9,6 +9,7 @@ import { initFromPrefs } from "./theme";
 import { fontFamily, fontScale, initAppearance } from "./appearance";
 import { LAST_CHECK_KEY, shouldCheckToday, updateDone, updateProgress } from "./updater";
 import { parseNL, parseNLBatch } from "./nlparse";
+import type { VoiceCreateInput } from "./voice-confirm";
 import { bytesToBase64 } from "./clipboard";
 import { capList, dedupeBefore, normalize, type Notification, type NewNotification } from "./notification-logic";
 
@@ -334,6 +335,27 @@ export async function quickCreate(title: string): Promise<string | null> {
     }
 }
 
+// createDraftTask 单条草稿的创建口径（nlCreate / nlCreateBatch / 语音确认三处
+// 共用）：纯标题走 QuickCreate，带优先级或截止走 CreateTask。失败原样上抛，
+// 由调用方决定是 report 吞掉（自然语言入口）还是上抛给弹窗显示（语音确认）。
+async function createDraftTask(title: string, priority: number, dueAt: number | null): Promise<string | null> {
+    if (!title) return null;
+    let task;
+    if (priority <= 0 && dueAt === null) {
+        task = await api.QuickCreate(title);
+    } else {
+        task = await api.CreateTask({
+            Title: title,
+            Description: null,
+            Priority: priority,
+            DueAt: dueAt,
+            StartAt: null,
+            Values: undefined,
+        } as never);
+    }
+    return task?.ID ?? null;
+}
+
 // nlCreate 自然语言快速新建（2026-12-09 方向B1）：先用 nlparse 把一句话拆成
 // 草稿（标题 + 可选优先级 + 可选到期），再决定走哪条创建路径——纯标题复用
 // QuickCreate（原路径），带时间/优先级则经 CreateTask 一次建全，省一次更新往返。
@@ -343,54 +365,59 @@ export async function nlCreate(text: string): Promise<string | null> {
     const draft = parseNL(text);
     const title = draft.title.trim();
     if (!title) return null;
-    // 无附加字段 → 原快捷新建（保持旧行为，仅填标题，其余字段后续补）
-    if (draft.priority === undefined && draft.dueAt === null) {
-        return quickCreate(title);
-    }
     try {
-        const task = await api.CreateTask({
-            Title: title,
-            Description: null,
-            Priority: draft.priority ?? 0,
-            DueAt: draft.dueAt,
-            StartAt: null,
-            Values: undefined,
-        } as never);
+        const id = await createDraftTask(title, draft.priority ?? 0, draft.dueAt);
         await refresh();
-        return task?.ID ?? null;
+        return id;
     } catch (err) {
         report(err, "新建失败");
         return null;
     }
 }
 
+// createVoiceTasks 语音确认弹窗确认后的创建入口（2026-12-28）：逐条按候选
+// 字段创建（口径与自然语言入口一致，复用 createDraftTask）；返回成功创建的
+// id 列表（供桌面把暂存附件挂到首条）。任一条失败上抛交给弹窗显示错误——
+// 部分失败时先 refresh 让已入库条目可见，错误文案带已完成条数，避免用户
+// 重试整批造成重复创建（2026-12-29 评审修复）。
+export async function createVoiceTasks(items: VoiceCreateInput[]): Promise<string[]> {
+    const valid = items.filter((it) => it.title.trim().length > 0);
+    const ids: string[] = [];
+    const failMsg = (index: number, detail: string): Error =>
+        new Error(ids.length > 0 ? `前 ${ids.length} 条已创建，第 ${index + 1} 条创建失败：${detail}` : `第 ${index + 1} 条创建失败：${detail}`);
+    for (let i = 0; i < valid.length; i++) {
+        let id: string | null;
+        try {
+            id = await createDraftTask(valid[i].title.trim(), valid[i].priority, valid[i].dueAt);
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (ids.length > 0) await refresh();
+            throw failMsg(i, msg);
+        }
+        if (!id) {
+            if (ids.length > 0) await refresh();
+            throw failMsg(i, "服务未返回任务");
+        }
+        ids.push(id);
+    }
+    await refresh();
+    if (ids.length > 0) toast(`已创建 ${ids.length} 条任务`, "ok");
+    return ids;
+}
+
 // nlCreateBatch 一句话建多条（2026-12-15 方向B1）：parseNLBatch 拆段后逐条
-// 复用 nlCreate 的创建口径（纯标题 quickCreate / 带字段 CreateTask），单条失败
-// 经 nlCreate 内部 report 提示但不阻断其余；末尾统一 refresh 一次。返回本次
-// 新建成功的 id 列表（供 QuickAdd 报「已建 N 条」与粘贴附件挂到首条）。
+// 复用创建口径（纯标题 quickCreate / 带字段 CreateTask），单条失败经内部
+// report 提示但不阻断其余；末尾统一 refresh 一次。返回本次新建成功的 id
+// 列表（供 QuickAdd 报「已建 N 条」与粘贴附件挂到首条）。
 export async function nlCreateBatch(text: string): Promise<string[]> {
     const drafts = parseNLBatch(text);
     const ids: string[] = [];
     for (const draft of drafts) {
         const title = draft.title.trim();
         if (!title) continue;
-        // 单条草稿直接走 CreateTask/quickCreate，与 nlCreate 同口径；
-        // 此处不调用 nlCreate(text)（它会整段重解析），而是按已拆好的 draft 建。
         try {
-            let task;
-            if (draft.priority === undefined && draft.dueAt === null) {
-                task = await api.QuickCreate(title);
-            } else {
-                task = await api.CreateTask({
-                    Title: title,
-                    Description: null,
-                    Priority: draft.priority ?? 0,
-                    DueAt: draft.dueAt,
-                    StartAt: null,
-                    Values: undefined,
-                } as never);
-            }
-            if (task?.ID) ids.push(task.ID);
+            const id = await createDraftTask(title, draft.priority ?? 0, draft.dueAt);
+            if (id) ids.push(id);
         } catch (err) {
             report(err, "新建失败");
         }

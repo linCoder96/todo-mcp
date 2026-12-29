@@ -101,6 +101,21 @@ type ProviderConfig struct {
 	ParamsJSON string // 可选 {"temperature":0.7,"max_tokens":4096}
 }
 
+// ConfigFromStore 把 store.AIConfig 转为 ProviderConfig（字段同口径直转），
+// 供桌面（guiweb）与移动端（mobile）共用，避免两处重复抄字段映射。
+func ConfigFromStore(c *store.AIConfig) ProviderConfig {
+	if c == nil {
+		return ProviderConfig{}
+	}
+	return ProviderConfig{
+		Protocol:   c.Protocol,
+		BaseURL:    c.BaseURL,
+		APIKey:     c.APIKey,
+		Model:      c.Model,
+		ParamsJSON: c.ParamsJSON,
+	}
+}
+
 // NewProvider 按配置构造协议适配器。配置不完整（协议未知/模型为空）报错；
 // HTTP 层面的配置问题（key 错、地址不可达）推迟到实际请求时暴露。
 func NewProvider(cfg ProviderConfig) (Provider, error) {

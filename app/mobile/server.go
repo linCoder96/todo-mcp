@@ -10,8 +10,9 @@
 // ?token=）；静态页 URL 里已带 token，手机扫码打开即携带。无令牌返回 401，
 // 防同网段其它设备改数据；怀疑泄露可在设置页重新生成（旧 URL 立即失效）。
 //
-// 红线：本包只依赖 app/store（不变层）与标准库，不依赖任何 GUI/wails API，
-// MCP 模式（--mcp）不启动本服务。
+// 红线：本包只依赖 app/store（不变层）、app/ai（提取核心）与标准库，
+// 不依赖任何 GUI/wails API（严禁 import app/guiweb）；MCP 模式（--mcp）
+// 不启动本服务。
 package mobile
 
 import (

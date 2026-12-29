@@ -7,6 +7,7 @@
 // 说明：store.Task 的 wire 形状 = Go 字段名（无 json tag），与桌面 format.ts
 // 的 Task 接口一致，故直接复用，不另立类型。
 import type { Field, Task } from "../format";
+import type { RawVoiceCandidate } from "../voice-confirm";
 
 interface ListResponse {
     tasks: Task[];
@@ -70,17 +71,17 @@ export async function getTask(id: string): Promise<DetailResponse> {
     return request<DetailResponse>("GET", `/api/tasks/${encodeURIComponent(id)}`);
 }
 
-// createTask 新建（基础字段）。ParentID（2026-12-11 父子任务）：键名走 Go
-// 字段名口径——Go 解码大小写不敏感但下划线键（parent_id）匹配不到 ParentID，
-// 与本文件头注释的 wire 形状口径一致。
+// createTask 新建（基础字段）。键名走 Go 字段名口径：TaskInput 无 json tag，
+// Go 解码大小写不敏感但下划线键匹配不到（ParentID/DueAt/Recurrence 同理，
+// 2026-12-29 修正：due_at 曾被静默丢弃导致移动端建任务丢截止时间），与本文件
+// 头注释的 wire 形状口径一致。
 export async function createTask(input: {
     title: string;
     description?: string;
     ParentID?: string;
     priority?: number;
-    due_at?: string;
-    start_at?: string;
-    // Recurrence 走 Go 字段名口径（同 ParentID：TaskInput 无 json tag）。
+    DueAt?: number;
+    StartAt?: number;
     Recurrence?: string;
 }): Promise<Task> {
     return request<Task>("POST", "/api/tasks", input);
@@ -105,6 +106,13 @@ export async function addComment(id: string, body: string): Promise<void> {
 export async function listFields(): Promise<Field[]> {
     const data = await request<{ fields: Field[] }>("GET", "/api/fields");
     return data.fields ?? [];
+}
+
+// aiExtractVoice 语音转写文本 → AI 候选任务（与桌面共用 app/ai 提取核心；
+// 未配置/调用失败抛 ApiError，由确认弹窗降级本地规则解析）。
+export async function aiExtractVoice(text: string): Promise<RawVoiceCandidate[]> {
+    const data = await request<{ candidates?: RawVoiceCandidate[] }>("POST", "/api/ai-extract", { text });
+    return data.candidates ?? [];
 }
 
 // stats 概览统计。

@@ -3,14 +3,18 @@
 // 2026-12-09 方向B1：走 nlCreate——一句话可带时间/优先级（如「明天下午3点交周报 !!」），
 // 解析结果一次建全；纯标题退回原快捷新建。
 // 2026-12-10 语音输入：🎤 按钮按特性探测显隐（Linux WebKitGTK 无 SpeechRecognition
-// 自动隐藏）。点击开始听写——中间结果实时回填输入框（可边听边看），识别结束把
-// 最终文字经 nlCreate 提交（听写口径与手输一致，时间/优先级同路解析）。
+// 自动隐藏）。点击开始听写——识别中在输入框下方显示独立状态条与实时中间文本，
+// 识别结束不再自动创建（2026-12-28 需求），改为打开轻量确认弹窗（AI 提取候选，
+// 失败/未配置降级本地规则解析），用户确认后才创建。
 // spike 实测依据：memory voice-input-webview-speech-spike（WebView2 zh-CN 端到端通过）。
 import { computed, ref } from "vue";
-import { nlCreate, nlCreateBatch, toast, state, stagedAttachments, removeStagedAttachment, clearStagedAttachments, attachToTask } from "../state";
+import * as api from "../wailsjs/todo-mcp/app/guiweb/taskservice";
+import { nlCreate, nlCreateBatch, createVoiceTasks, toast, state, stagedAttachments, removeStagedAttachment, clearStagedAttachments, attachToTask } from "../state";
 import { parseNLBatch } from "../nlparse";
 import { htmlToText, routeImportText } from "../chat-import";
+import type { RawVoiceCandidate, VoiceCreateInput } from "../voice-confirm";
 import ChatImportDialog from "./ChatImportDialog.vue";
+import VoiceConfirmDialog from "./VoiceConfirmDialog.vue";
 import { pickRecognitionCtor, extractTranscript, composeDictation, type SREventLike } from "../voice";
 
 // commitText 统一提交入口（2026-12-15 方向B1 拆多任务）：解析出 >1 条走批量
@@ -47,6 +51,38 @@ const importOpen = ref(false);
 // 多行粘贴路由预填文本（打开对话框时传给 ChatImportDialog）。
 const importText = ref("");
 const listening = ref(false);
+// liveText 识别中的实时回显（最新定稿 + 本轮中间），只用于状态条展示，不回填输入框。
+const liveText = ref("");
+// 确认弹窗状态：转写定稿文本 + 是否打开（识别无定稿时不打开、不建任务）。
+const voiceTranscript = ref("");
+const voiceConfirmOpen = ref(false);
+
+// extractVoice 语音确认弹窗的 AI 提取入口（桌面走 Wails 绑定；失败时由
+// resolveVoiceCandidates 降级本地规则解析）。
+async function extractVoice(text: string): Promise<RawVoiceCandidate[]> {
+    return (await api.AIExtractVoiceTasks(text)) as RawVoiceCandidate[];
+}
+
+// createVoiceWithAttachments 确认创建回调：先创建任务，再把暂存附件 chips 挂到
+// 首条新建任务（与手输 commitText 的附件口径一致，2026-12-29 评审修复——语音
+// 改确认创建后不能丢掉「回车随任务入库」的暂存语义）。
+async function createVoiceWithAttachments(items: VoiceCreateInput[]): Promise<void> {
+    const ids = await createVoiceTasks(items);
+    if (ids.length > 0 && stagedAttachments.value.length > 0) {
+        const pending = [...stagedAttachments.value];
+        clearStagedAttachments();
+        await attachToTask(ids[0], pending);
+    }
+}
+
+function onVoiceCreated() {
+    voiceTranscript.value = "";
+}
+
+function onVoiceDialogClose() {
+    voiceConfirmOpen.value = false;
+    voiceTranscript.value = "";
+}
 
 // onQuickAddPaste QuickAdd 单行框粘贴：多行聊天记录改路由到导入对话框
 // （保留每行，单行框会吃掉换行）；单行仍走原生快捷新建。App.vue 的全局
@@ -102,7 +138,7 @@ function startDictation() {
     rec.onresult = (e: SREventLike) => {
         const cur = extractTranscript(e);
         if (cur.final) lastFinal = cur.final;
-        title.value = composeDictation(lastFinal, cur.interim);
+        liveText.value = composeDictation(lastFinal, cur.interim);
     };
     rec.onerror = (e: { error: string }) => {
         // not-allowed=权限被拒；network=识别服务不可达；no-speech=没说话——都提示但不打断流程
@@ -110,10 +146,12 @@ function startDictation() {
     };
     rec.onend = () => {
         listening.value = false;
-        const text = title.value.trim();
-        if (lastFinal.trim() && text) {
-            // 有定稿 → 自动提交（与手输回车同一条 commitText 路径）
-            commitText(text);
+        liveText.value = "";
+        const text = lastFinal.trim();
+        if (text) {
+            // 有定稿 → 打开轻量确认弹窗（2026-12-28：废弃自动创建，确认后才入库）
+            voiceTranscript.value = text;
+            voiceConfirmOpen.value = true;
         }
     };
     listening.value = true;
@@ -131,6 +169,9 @@ function stopDictation() {
 }
 
 function toggleDictation() {
+    // 确认弹窗开着时不接受新的听写：避免新一轮 onend 改写 transcript，弹窗里
+    // 出现「新转写 + 旧候选」的错配（2026-12-29 评审修复）。
+    if (voiceConfirmOpen.value) return;
     if (listening.value) stopDictation();
     else startDictation();
 }
@@ -142,7 +183,6 @@ async function submit() {
 }
 
 const placeholder = computed(() => {
-    if (listening.value) return "正在听写……（再点 🎤 结束）";
     if (state.search.trim()) return "搜索中——清空搜索框再新建";
     return voiceAvailable
         ? "一句话新建：可写时间/优先级，如「明天下午3点交周报 !!」；或点 🎤 说"
@@ -172,7 +212,19 @@ const placeholder = computed(() => {
             <button class="import-btn" type="button" title="从聊天记录导入任务" aria-label="从聊天记录导入任务" @click="openImport">📥</button>
             <button class="primary" @click="submit">新建</button>
         </div>
+        <div v-if="listening" class="voice-status">
+            <span class="voice-status-label">🎙 正在听写…（再点 🎤 结束）</span>
+            <span class="voice-status-text" aria-live="polite">{{ liveText || "请说话…" }}</span>
+        </div>
         <ChatImportDialog v-if="importOpen" :initial-text="importText" @close="importOpen = false" />
+        <VoiceConfirmDialog
+            v-if="voiceConfirmOpen"
+            :transcript="voiceTranscript"
+            :extract="extractVoice"
+            :create="createVoiceWithAttachments"
+            @close="onVoiceDialogClose"
+            @created="onVoiceCreated"
+        />
     </div>
 </template>
 
@@ -277,6 +329,29 @@ const placeholder = computed(() => {
     border-radius: 8px;
     padding: 6px 16px;
     font-weight: 600;
+}
+/* 识别中独立状态条（2026-12-28）：文案 + 实时中间文本回显 */
+.voice-status {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 6px 10px;
+    border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
+    background: var(--primary-soft);
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+.voice-status-label {
+    flex: none;
+    font-weight: 600;
+    color: var(--primary);
+}
+.voice-status-text {
+    color: var(--text, inherit);
+    word-break: break-word;
+    opacity: 0.85;
 }
 @media (prefers-reduced-motion: reduce) {
     .quickadd .mic.active { animation: none; }

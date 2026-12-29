@@ -80,15 +80,10 @@ func aiEmitStatus(sessionID, status string) {
 	aiEmit("ai:status", map[string]any{"sessionId": sessionID, "status": status})
 }
 
-// aiProviderConfig store.AIConfig → ai.ProviderConfig（字段同口径直转）。
+// aiProviderConfig store.AIConfig → ai.ProviderConfig（统一走 app/ai 的转换，
+// 移动端语音提取端点复用同一实现）。
 func aiProviderConfig(c *store.AIConfig) ai.ProviderConfig {
-	return ai.ProviderConfig{
-		Protocol:   c.Protocol,
-		BaseURL:    c.BaseURL,
-		APIKey:     c.APIKey,
-		Model:      c.Model,
-		ParamsJSON: c.ParamsJSON,
-	}
+	return ai.ConfigFromStore(c)
 }
 
 // aiEmit nil 安全的事件出口。
