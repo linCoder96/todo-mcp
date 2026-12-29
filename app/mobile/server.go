@@ -244,34 +244,97 @@ func firstLanIPv4() string {
 	return ips[0]
 }
 
-// lanIPs 枚举本机所有可扫码的局域网 IPv4：私网（10/8、172.16/12、192.168/16）
-// 优先，且跳过虚拟网卡常见段（Hyper-V 169.254/16 链路本地、172.x 虚拟交换机
-// 由私网判定天然排除部分，但仍可能混入 172.31.x）。返回空 = 无可用地址。
+// virtualIfaceKeywords 虚拟网卡接口名关键词（小写子串匹配）。这些网卡的私网
+// 地址（Hyper-V Default Switch 的 172.x、VMware/VirtualBox 主机网卡、容器
+// 网桥、蓝牙/热点虚拟适配器）手机不可达，若不排除会被当首选二维码——
+// 实测本机 InterfaceAddrs 顺序里 vEthernet 172.29.208.1 排在 WLAN 前。
+var virtualIfaceKeywords = []string{
+	"vethernet", "hyper-v", "virtualbox", "vbox", "vmware", "vmnet",
+	"docker", "br-", "veth", "virbr", "podman", "wsl", "utun", "tun", "tap",
+	"loopback", "bluetooth", "蓝牙", "本地连接*", "local area connection*",
+	"teredo", "isatap",
+}
+
+// isVirtualIface 判断接口名是否属于常见虚拟网卡。
+func isVirtualIface(name string) bool {
+	lower := strings.ToLower(name)
+	for _, kw := range virtualIfaceKeywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// defaultRouteIP 返回默认路由出接口的本机 IPv4（UDP dial 只查路由表不发包）。
+// 无默认路由（离线局域网）返回空串。
+func defaultRouteIP() string {
+	conn, err := net.DialTimeout("udp4", "8.8.8.8:80", 200*time.Millisecond)
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+		return addr.IP.String()
+	}
+	return ""
+}
+
+// lanIPs 枚举本机所有可扫码的局域网 IPv4：跳过虚拟网卡与链路本地地址，
+// 默认路由出接口地址置顶（手机同 WiFi 必达），其余私网（10/8、172.16/12、
+// 192.168/16）优先、公网兜底。返回空 = 无可用地址。
 func lanIPs() []string {
-	addrs, err := net.InterfaceAddrs()
+	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
+	primary := defaultRouteIP()
 	var priv, pub []string
-	for _, a := range addrs {
-		ipnet, ok := a.(*net.IPNet)
-		if !ok {
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		ip4 := ipnet.IP.To4()
-		if ip4 == nil || ip4.IsLoopback() {
+		if isVirtualIface(iface.Name) {
 			continue
 		}
-		// 排除链路本地（169.254.x，APIPA/虚拟网卡）
-		if ip4[0] == 169 && ip4[1] == 254 {
+		addrs, err := iface.Addrs()
+		if err != nil {
 			continue
 		}
-		if ip4[0] == 10 || (ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31) || (ip4[0] == 192 && ip4[1] == 168) {
-			priv = append(priv, ip4.String())
-		} else {
-			pub = append(pub, ip4.String())
+		for _, a := range addrs {
+			ipnet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipnet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() {
+				continue
+			}
+			// 排除链路本地（169.254.x，APIPA/虚拟网卡）
+			if ip4[0] == 169 && ip4[1] == 254 {
+				continue
+			}
+			ip := ip4.String()
+			if ip4[0] == 10 || (ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31) || (ip4[0] == 192 && ip4[1] == 168) {
+				priv = append(priv, ip)
+			} else {
+				pub = append(pub, ip)
+			}
 		}
 	}
-	// 私网优先；无私网时回退公网地址（VPN 等场景仍可能可达）。
-	return append(priv, pub...)
+	candidates := append(priv, pub...)
+	if primary != "" {
+		// 默认路由出接口地址置顶（仅当它在候选中——默认路由若落在被跳过的
+		// VPN/虚拟网卡上，primary 不可达，不能推上首选）；其余顺序不变。
+		for i, ip := range candidates {
+			if ip == primary {
+				ordered := make([]string, 0, len(candidates))
+				ordered = append(ordered, primary)
+				ordered = append(ordered, candidates[:i]...)
+				ordered = append(ordered, candidates[i+1:]...)
+				return ordered
+			}
+		}
+	}
+	return candidates
 }
