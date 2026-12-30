@@ -337,6 +337,62 @@ export class NoteConfigInfo {
     }
 }
 
+/**
+ * ToolPermissionDTO 设置页 wire 形状：Policy 是生效策略（用户覆盖优先于默认）。
+ */
+export class ToolPermissionDTO {
+    "name": string;
+    "category": string;
+    "description": string;
+
+    /**
+     * 生效策略
+     */
+    "policy": string;
+
+    /**
+     * 代码默认策略（前端据此标「默认」）
+     */
+    "default": string;
+
+    /**
+     * 是否存在用户覆盖
+     */
+    "overridden": boolean;
+
+    /** Creates a new ToolPermissionDTO instance. */
+    constructor($$source: Partial<ToolPermissionDTO> = {}) {
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("category" in $$source)) {
+            this["category"] = "";
+        }
+        if (!("description" in $$source)) {
+            this["description"] = "";
+        }
+        if (!("policy" in $$source)) {
+            this["policy"] = "";
+        }
+        if (!("default" in $$source)) {
+            this["default"] = "";
+        }
+        if (!("overridden" in $$source)) {
+            this["overridden"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ToolPermissionDTO instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ToolPermissionDTO {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ToolPermissionDTO($$parsedSource as Partial<ToolPermissionDTO>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = AISkillInfo.createFrom;
 const $$createType1 = $Create.Array($$createType0);

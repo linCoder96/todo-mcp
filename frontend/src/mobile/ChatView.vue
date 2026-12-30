@@ -74,6 +74,12 @@ async function reloadMessages() {
     }
 }
 
+// 下拉切换会话：value 变化时选中对应会话
+function onPickSession(e: Event) {
+    const id = (e.target as HTMLSelectElement).value;
+    if (id && id !== activeID.value) void selectSession(id);
+}
+
 async function selectSession(id: string) {
     // 生成中不切换：流式事件按会话过滤，切走会让本轮增量无处落地。
     if (sending.value || id === activeID.value) return;
@@ -207,31 +213,21 @@ onMounted(async () => {
 
 <template>
     <section class="mc">
-        <!-- 会话条 -->
+        <!-- 会话条：一行布局 = 左侧下拉切换会话 + 右侧删除当前会话（选中时）/新增按钮 -->
         <div class="mc-sessions">
-            <button class="m-btn m-btn-primary mc-new" :disabled="sending" @click="newSession">＋ 新会话</button>
-            <div class="mc-session-list">
-                <div
-                    v-for="s in sessions"
-                    :key="s.ID"
-                    class="mc-session"
-                    :class="{ active: s.ID === activeID }"
-                    role="button"
-                    tabindex="0"
-                    :aria-pressed="s.ID === activeID"
-                    @click="selectSession(s.ID)"
-                    @keydown.enter.prevent="selectSession(s.ID)"
-                    @keydown.space.prevent="selectSession(s.ID)"
-                >
-                    <span class="mc-session-title">{{ s.Title || "新会话" }}</span>
-                    <button
-                        type="button"
-                        class="mc-session-del"
-                        aria-label="删除会话"
-                        @click.stop="removeSession(s.ID)"
-                    >×</button>
-                </div>
-            </div>
+            <select class="mc-select" :value="activeID" :disabled="sending" aria-label="切换会话" @change="onPickSession">
+                <option value="" disabled>选择会话</option>
+                <option v-for="s in sessions" :key="s.ID" :value="s.ID">{{ s.Title || "新会话" }}</option>
+            </select>
+            <button
+                v-if="activeID"
+                type="button"
+                class="mc-session-del"
+                aria-label="删除当前会话"
+                :disabled="sending"
+                @click="removeSession(activeID)"
+            >×</button>
+            <button class="m-btn m-btn-primary mc-new" :disabled="sending" @click="newSession">＋</button>
         </div>
 
         <p v-if="error" class="m-error">{{ error }}</p>
@@ -284,35 +280,42 @@ onMounted(async () => {
 <style scoped>
 .mc { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 
-.mc-sessions { padding: 8px 12px; background: var(--mcard); border-bottom: 1px solid var(--mborder); }
-.mc-new { width: 100%; margin-bottom: 8px; }
-.mc-session-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
-.mc-session {
+/* 会话条：一行布局，下拉占满剩余宽度 */
+.mc-sessions { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--mcard); border-bottom: 1px solid var(--mborder); }
+.mc-select {
+    flex: 1;
+    min-width: 0;
+    height: 34px;
+    padding: 0 8px;
+    border: 1px solid var(--mborder);
+    border-radius: 8px;
+    background: var(--mbg);
+    color: var(--mfg);
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.mc-select:focus-visible { outline: 2px solid var(--mprimary); outline-offset: 2px; }
+.mc-new { flex: none; width: auto; min-width: 44px; margin: 0; padding: 0 12px; height: 34px; }
+/* 删除当前会话：真实 button，重置默认样式 */
+.mc-session-del {
     flex: none;
+    width: 28px;
+    height: 34px;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    border: 1px solid var(--mborder);
-    border-radius: 999px;
-    background: var(--mbg);
-    color: var(--mmuted);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    max-width: 180px;
-}
-.mc-session.active { border-color: var(--mprimary); color: var(--mprimary); background: #e6e6fb; }
-.mc-session:focus-visible { outline: 2px solid var(--mprimary); outline-offset: 2px; }
-.mc-session-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 删除按钮：真实 button，重置默认样式（保持原 span 视觉） */
-.mc-session-del {
+    justify-content: center;
     color: var(--mfaint);
     font-size: 15px;
     line-height: 1;
-    padding: 0 2px;
-    border: none;
-    background: none;
+    padding: 0;
+    border: 1px solid var(--mborder);
+    border-radius: 8px;
+    background: var(--mbg);
     font-family: inherit;
     cursor: pointer;
 }
