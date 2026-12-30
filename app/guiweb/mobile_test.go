@@ -140,7 +140,7 @@ func TestMobileInfoBinding(t *testing.T) {
 	}
 
 	// 启动移动端服务后再查
-	startMobileServer(svc.repo)
+	startMobileServer(svc.repo, svc)
 	defer closeMobileServer()
 
 	info, err = svc.MobileInfo()
@@ -161,7 +161,7 @@ func TestMobileInfoBinding(t *testing.T) {
 // TestMobileStartTime 确保 startMobileServer 不阻塞且幂等（重复调用覆盖缓存）。
 func TestMobileStartTime(t *testing.T) {
 	svc, _ := newTestService(t)
-	startMobileServer(svc.repo)
+	startMobileServer(svc.repo, svc)
 	defer closeMobileServer()
 
 	info, _ := svc.MobileInfo()
@@ -182,7 +182,7 @@ func TestMobilePairingPersisted(t *testing.T) {
 	svc, repo := newTestService(t)
 
 	// 首启：令牌/端口应写入 mobile_config
-	startMobileServer(svc.repo)
+	startMobileServer(svc.repo, svc)
 	info1, err := svc.MobileInfo()
 	if err != nil || info1 == nil {
 		t.Fatalf("启动后应有连接信息: %v", err)
@@ -200,7 +200,7 @@ func TestMobilePairingPersisted(t *testing.T) {
 	closeMobileServer()
 
 	// 重启：同库再启动，令牌与端口复用（扫码一次长期可用的核心承诺）
-	startMobileServer(svc.repo)
+	startMobileServer(svc.repo, svc)
 	info2, _ := svc.MobileInfo()
 	if info2 == nil || info2.Token != info1.Token {
 		t.Fatalf("重启应复用令牌: %v vs %q", info2, info1.Token)

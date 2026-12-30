@@ -267,8 +267,43 @@ CREATE TABLE IF NOT EXISTS backup_config (
 );
 `
 
+// v23（2026-12-30，AI 工具权限闸门）：tool_permissions 覆盖表 + ai_tool_audit 审计表。
+//   - tool_permissions 只存用户对默认策略的覆盖（按工具名一行，设置页写）；
+//     无覆盖行的工具用代码内默认策略（guiweb 工具注册表：只读 allow、普通写
+//     confirm、删除/批量/run_command deny），表清空 = 全部回默认。GUI 内置
+//     AI 引擎在 tool-call 分发处逐一裁决；MCP stdio 模式（P2）后续接入。
+//   - ai_tool_audit append-only：每次工具调用一条（含被拒绝/禁止的），只追加
+//     不更新。args_hash 是参数 SHA-256 前 16 hex——不存参数原文（可能含任务
+//     标题等用户内容），审计口径是「谁在哪个会话对哪个工具做了什么决策」。
+//   - 写入方只有 guiweb 引擎；MCP 模式不启动 AI，不碰这两张表。
+const schemaV23 = `
+CREATE TABLE IF NOT EXISTS tool_permissions (
+    tool_name  TEXT    NOT NULL PRIMARY KEY,   -- 工具名（30 个 MCP 工具 + web_search/run_command）
+    policy     TEXT    NOT NULL
+               CHECK (policy IN ('allow', 'confirm', 'deny')), -- allow=允许 confirm=需确认 deny=禁止
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_tool_audit (
+    id         TEXT    NOT NULL PRIMARY KEY,   -- UUIDv7
+    session_id TEXT    NOT NULL,               -- AI 会话 id（ai_sessions.id）
+    tool       TEXT    NOT NULL,               -- 工具名
+    source     TEXT    NOT NULL
+               CHECK (source IN ('gui', 'mobile')), -- 入口：gui=桌面聊天 mobile=移动端聊天
+    policy     TEXT    NOT NULL
+               CHECK (policy IN ('allow', 'confirm', 'deny')), -- 调用命中的策略
+    decision   TEXT    NOT NULL
+               CHECK (decision IN ('allowed', 'approved', 'remember_approved',
+                                   'denied', 'auto_denied', 'blocked')), -- 准入决策
+    ok         INTEGER,                        -- 执行结果 1成功 0失败；NULL=未执行（拒绝/禁止/取消）
+    args_hash  TEXT    NOT NULL DEFAULT '',    -- 参数 SHA-256 前 16 hex（脱敏，不存原文）
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ata_created ON ai_tool_audit (created_at);
+`
+
 // 当前最新 schema 版本。
-const latestVersion = 22
+const latestVersion = 23
 
 // migrationStep 一步迁移。schema 建表脚本全部 IF NOT EXISTS，重复执行无害；
 // alter 是 ADD COLUMN 步骤，重复执行会报 duplicate column，迁移时先查列，
@@ -312,6 +347,7 @@ var migrationSteps = []migrationStep{
 	// run_fired_at = 实际触发时刻（NULL=未触发，防重启/轮询重复执行）。
 	{version: 21, alter: &alterStep{"tasks", "run_at", "INTEGER"}},
 	{version: 22, alter: &alterStep{"tasks", "run_fired_at", "INTEGER"}},
+	{version: 23, schema: schemaV23},
 }
 
 // migrate 把数据库升到 latestVersion。每步迁移与 user_version 的写入在同一个

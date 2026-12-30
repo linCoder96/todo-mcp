@@ -71,6 +71,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	default:
 		// 子路径：/tasks/{id}、/tasks/{id}/{action}、/tasks/{id}/comments
 		parts := strings.Split(strings.Trim(path, "/"), "/")
+		if len(parts) >= 2 && parts[0] == "ai" && parts[1] == "sessions" {
+			s.aiSessionRoutes(w, r, parts[2:])
+			return
+		}
 		if len(parts) >= 2 && parts[0] == "tasks" {
 			id := parts[1]
 			switch {
@@ -78,6 +82,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				s.getTask(w, r, id)
 			case len(parts) == 2 && r.Method == http.MethodPatch:
 				s.updateTask(w, r, id)
+			case len(parts) == 2 && r.Method == http.MethodDelete:
+				s.removeTask(w, r, id)
 			case len(parts) == 3 && parts[2] == "comments" && r.Method == http.MethodPost:
 				s.addComment(w, r, id)
 			case len(parts) == 3 && r.Method == http.MethodPost:
@@ -209,6 +215,17 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, task)
 }
 
+// removeTask DELETE /api/tasks/{id}：物理删除 + 级联子任务/评论/附件/字段值
+// （store.Remove 语义）。与桌面删除同一入口；移动端 UI 侧负责两连击防误删。
+func (s *Server) removeTask(w http.ResponseWriter, _ *http.Request, id string) {
+	task, err := s.repo.Remove(id)
+	if err != nil {
+		writeRepoErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
 // updateTask PATCH /api/tasks/{id}：三态补丁（见 store.TaskPatch 语义）。
 func (s *Server) updateTask(w http.ResponseWriter, r *http.Request, id string) {
 	var patch store.TaskPatch
@@ -309,5 +326,10 @@ func writeRepoErr(w http.ResponseWriter, err error) {
 }
 
 func isNotFound(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "未找到任务")
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	// 任务删除与 AI 会话删除的「不存在」错误串不同（store 侧权威），都映射 404。
+	return strings.Contains(msg, "未找到任务") || strings.Contains(msg, "未找到 AI 会话")
 }

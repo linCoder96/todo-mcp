@@ -187,6 +187,11 @@ func TestAIAgentRunCommand(t *testing.T) {
 	_, done, failed := aiCaptureEvents(t)
 
 	sess, _ := svc.AINewSession("")
+	// run_command 在权限闸门里默认 deny（2026-12-30）：本测试验证命令工具本体，
+	// 显式放开为 allow 再走循环。
+	if err := svc.SaveToolPermission("run_command", store.PolicyAllow); err != nil {
+		t.Fatalf("放开 run_command 权限失败: %v", err)
+	}
 	if _, err := svc.AISaveConfig(store.AIConfig{
 		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
 		RunCommandEnabled: true,
@@ -238,7 +243,8 @@ func TestAIAgentRunCommand(t *testing.T) {
 	}
 }
 
-// TestAIRunCommandDisabled 开关关闭时：工具不进清单，硬调按未知工具失败回喂。
+// TestAIRunCommandDisabled 开关关闭时：工具不进清单，硬调被权限闸门拦截
+// （run_command 默认 deny，2026-12-30 权限闸门先行于工具执行）。
 func TestAIRunCommandDisabled(t *testing.T) {
 	srv := scriptedOpenAI(t, []func(map[string]any) []string{
 		func(map[string]any) []string {
@@ -273,7 +279,7 @@ func TestAIRunCommandDisabled(t *testing.T) {
 	if err != nil || len(msgs) != 4 {
 		t.Fatalf("应有 4 条消息: %v %+v", err, msgs)
 	}
-	if msgs[2].ToolName != "run_command" || !strings.Contains(msgs[2].Content, "未知工具") {
-		t.Fatalf("关闭时硬调应按未知工具回喂: %+v content=%s", msgs[2], msgs[2].Content)
+	if msgs[2].ToolName != "run_command" || !strings.Contains(msgs[2].Content, "权限策略禁止") {
+		t.Fatalf("关闭时硬调应被权限闸门禁止回喂: %+v content=%s", msgs[2], msgs[2].Content)
 	}
 }

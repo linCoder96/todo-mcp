@@ -20,6 +20,7 @@ import (
 
 	"todo-mcp/app/ai"
 	"todo-mcp/app/mcp"
+	"todo-mcp/app/mobile"
 	"todo-mcp/app/store"
 )
 
@@ -86,10 +87,69 @@ func aiProviderConfig(c *store.AIConfig) ai.ProviderConfig {
 	return ai.ConfigFromStore(c)
 }
 
-// aiEmit nil 安全的事件出口。
+// aiEmit nil 安全的事件出口：桌面窗口走 aiEvents，移动端 SSE 订阅者走
+// aiBroadcast（同一份事件两路投递，互不影响）。
 func aiEmit(event string, payload map[string]any) {
 	if aiEvents != nil {
 		aiEvents(event, payload)
+	}
+	aiBroadcast(event, payload)
+}
+
+// aiSubscriberBuffer 单个移动端订阅者的事件缓冲。生成事件频率低、帧小，
+// 256 足够吸收瞬时积压；超出即丢弃该帧而非阻塞生成——终态可由移动端
+// messages 端点补全，丢增量只影响打字效果，不影响消息完整性。
+const aiSubscriberBuffer = 256
+
+// aiSubscribers 移动端 SSE 订阅者（2026-12-29 移动端聊天）：事件多播注册表。
+// 发送与取消订阅都在 mu 内完成——aiBroadcast 不会向已关闭的 channel 发送。
+var aiSubscribers = struct {
+	mu   sync.Mutex
+	next int
+	subs map[int]chan mobile.ChatEvent
+}{subs: make(map[int]chan mobile.ChatEvent)}
+
+// aiSubscribe 订阅生成事件流，返回事件 channel 与取消订阅函数（幂等）。
+func aiSubscribe() (<-chan mobile.ChatEvent, func()) {
+	ch := make(chan mobile.ChatEvent, aiSubscriberBuffer)
+	aiSubscribers.mu.Lock()
+	id := aiSubscribers.next
+	aiSubscribers.next++
+	aiSubscribers.subs[id] = ch
+	aiSubscribers.mu.Unlock()
+
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			aiSubscribers.mu.Lock()
+			defer aiSubscribers.mu.Unlock()
+			if _, ok := aiSubscribers.subs[id]; ok {
+				delete(aiSubscribers.subs, id)
+				close(ch)
+			}
+		})
+	}
+}
+
+// aiBroadcast 把事件发给全部移动端订阅者。终态帧（ai:done/ai:error）不丢：
+// 缓冲满时阻塞发送（订阅者通常即时排空，持锁时间短），保证 SSE 循环必能
+// 收口、移动端不会永久挂起；非终态帧（增量/工具中间态）可丢，只影响打字
+// 效果与工具卡片，不影响最终一致性（落库消息由 messages 端点补全）。
+func aiBroadcast(event string, payload map[string]any) {
+	aiSubscribers.mu.Lock()
+	defer aiSubscribers.mu.Unlock()
+	terminal := event == "ai:done" || event == "ai:error"
+	for _, ch := range aiSubscribers.subs {
+		ev := mobile.ChatEvent{Name: event, Payload: payload}
+		if terminal {
+			// 终态帧必须送达：阻塞到订阅者排空（SSE 循环读走即返回）。
+			ch <- ev
+			continue
+		}
+		select {
+		case ch <- ev:
+		default:
+		}
 	}
 }
 
@@ -162,6 +222,12 @@ func (s *TaskService) AIMessages(sessionID string) ([]*store.AIMessage, error) {
 // 文本与附件都为空时报错；同一会话同时只允许一个生成（其他会话可并发），
 // 冲突报错由前端提示。
 func (s *TaskService) AISend(sessionID, text string, attachments []store.ChatAttachment) (*store.AIMessage, error) {
+	return s.aiSend(sessionID, text, attachments, store.AuditSourceGui)
+}
+
+// aiSend AISend 的内部分派：source 记入工具审计入口（桌面聊天面板与移动端
+// 聊天共用同一引擎，仅在审计口径上区分来源；移动端经 mobileChatEngine 进入）。
+func (s *TaskService) aiSend(sessionID, text string, attachments []store.ChatAttachment, source string) (*store.AIMessage, error) {
 	text = strings.TrimSpace(text)
 	if text == "" && len(attachments) == 0 {
 		return nil, fmt.Errorf("消息内容不能为空")
@@ -195,7 +261,7 @@ func (s *TaskService) AISend(sessionID, text string, attachments []store.ChatAtt
 	var userMsg *store.AIMessage
 	// 先占会话槽位、再落 user 消息：同会话并发时在 aiBegin 内就被拒绝，
 	// 不会留下「发了却没生成」的孤立用户消息（多会话并发前的旧口径）。
-	err = aiBegin(sessionID, s.repo, cfg, s.changed, s.skillsDir, func() error {
+	err = aiBegin(sessionID, s.repo, cfg, s.changed, s.skillsDir, source, func() error {
 		msg, err := s.repo.AppendMessage(sessionID, store.AIMessageInput{
 			Role: store.AIRoleUser, Content: text, AttachmentsJSON: attachmentsJSON,
 		})
@@ -236,7 +302,7 @@ func (s *TaskService) AICancelSession(sessionID string) {
 
 // aiBegin 登记并启动一次生成回合；同会话已有回合时返回冲突错误，不同
 // 会话互不干扰（2026-12-16 多会话并发）。
-func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterTool func(), skillsDir string, beforeStart func() error) error {
+func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterTool func(), skillsDir, source string, beforeStart func() error) error {
 	aiRunning.mu.Lock()
 	if aiRunning.bySession[sessionID] != nil {
 		aiRunning.mu.Unlock()
@@ -258,7 +324,7 @@ func aiBegin(sessionID string, repo *store.TaskRepo, cfg *store.AIConfig, afterT
 	go func() {
 		defer aiEnd(gen)
 		aiEmitStatus(sessionID, aiStatusWorking)
-		aiGenerate(ctx, repo, cfg, sessionID, afterTool, skillsDir)
+		aiGenerate(ctx, repo, cfg, sessionID, afterTool, skillsDir, source)
 	}()
 	return nil
 }
@@ -300,7 +366,7 @@ func aiCancelSession(sessionID string) {
 //
 // 每轮的 assistant / tool 消息即时落库：中途取消或出错，已发生的工具调用
 // 与结果都保留在会话里（可追溯）；下一轮发送时作为历史完整回放。
-func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, sessionID string, afterTool func(), skillsDir string) (status string) {
+func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, sessionID string, afterTool func(), skillsDir, source string) (status string) {
 	// 终态由这里统一广播：默认 error；正常完成 = done；所有失败出口
 	// 都经 aiGenerateFail（内部按 ctx 判定取消 = idle，避免删会话后落库
 	// 失败误报 ai:error）。终态在此前已确定，不再按 defer 时的 ctx 改写，
@@ -386,7 +452,7 @@ func aiGenerate(ctx context.Context, repo *store.TaskRepo, cfg *store.AIConfig, 
 		// 逐个执行工具调用：结果作为 tool 消息落库并回喂（失败也回喂，
 		// 模型可自行修正参数重试，不中断回合）。工具耗时记在 tool 消息上。
 		for _, call := range msg.ToolCalls {
-			resultText, elapsedMs, _ := aiInvokeTool(ctx, toolDefs, call, sessionID, afterTool, searcher, cfg.RunCommandEnabled)
+			resultText, elapsedMs, _ := aiInvokeTool(ctx, repo, toolDefs, call, sessionID, source, afterTool, searcher, cfg.RunCommandEnabled)
 			if _, err := repo.AppendMessage(sessionID, store.AIMessageInput{
 				Role: store.AIRoleTool, Content: resultText,
 				ToolCallID: call.ID, ToolName: call.Name,
@@ -416,44 +482,68 @@ func aiGenerateFail(ctx context.Context, sessionID string, err error) string {
 	return aiStatusError
 }
 
-// aiInvokeTool 执行一次工具调用：ai:tool start 事件 → 进程内直调 → 结果
-// 截断 → ai:tool end 事件 → 广播 tasks:changed（模型改了任务，列表要联动）。
-// 返回（回喂文本, 执行毫秒, 是否成功）。参数错误与业务失败都以失败文本回喂，
-// 模型可据此修正重试——不中断回合。耗时同时落库到 tool 消息（DurationMs）。
-// web_search / run_command 是 GUI 专属叠加工具：走各自后端而非任务工具，
-// 只读外部信息/执行命令、不碰任务库，不广播 tasks:changed。
-func aiInvokeTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, sessionID string, afterTool func(), searcher ai.SearchProvider, runCommand bool) (string, int64, bool) {
+// aiInvokeTool 闸门 + 执行一次工具调用：ai:permission 三态准入（allow 直通 /
+// confirm 弹窗等裁决 / deny 禁止，见 permissions.go）→ 放行才进程内直调 →
+// 结果截断 → ai:tool end 事件 → 广播 tasks:changed（模型改了任务，列表要
+// 联动）。返回（回喂文本, 执行毫秒, 是否成功）。参数错误与业务失败都以失败
+// 文本回喂，模型可据此修正重试——不中断回合。被拒/禁止/超时的调用同样
+// 发 ai:tool end（ok=false），前端卡片正常闭合。耗时同时落库到 tool 消息。
+// 每次调用（含未放行的）都追加一条 ai_tool_audit；写失败只记日志，不影响
+// 执行链路。web_search / run_command 是 GUI 专属叠加工具：走各自后端而非
+// 任务工具，只读外部信息/执行命令、不碰任务库，不广播 tasks:changed。
+func aiInvokeTool(ctx context.Context, repo *store.TaskRepo, defs []*mcp.ToolDef, call ai.ToolCall, sessionID, source string, afterTool func(), searcher ai.SearchProvider, runCommand bool) (string, int64, bool) {
 	start := time.Now()
 	aiEmit("ai:tool", map[string]any{
 		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
 		"args": call.Arguments, "phase": "start",
 	})
+	policy, decision, proceed, denyText := aiGateToolCall(ctx, repo, sessionID, call)
 	var text string
 	ok := false
-	switch {
-	case call.Name == ai.SearchToolName && searcher != nil:
-		text, ok = aiRunSearch(ctx, searcher, call)
-	case call.Name == ai.CommandToolName && runCommand:
-		text, ok = aiRunCommandTool(ctx, call)
-	default:
-		out, err := mcp.InvokeTool(ctx, defs, call.Name, json.RawMessage(call.Arguments))
-		ok = err == nil
-		if err != nil {
-			text = fmt.Sprintf("工具执行失败: %v", err)
-		} else {
-			text = truncateToolResult(string(out), aiToolResultMax)
-		}
+	if proceed {
+		text, ok = aiExecuteTool(ctx, defs, call, searcher, runCommand)
+	} else {
+		text = denyText
 	}
 	elapsed := time.Since(start).Milliseconds()
+
+	// 审计（append-only）：放行的记执行结果，未放行的 ok=NULL（未执行）
+	var okPtr *bool
+	if proceed {
+		okPtr = &ok
+	}
+	if _, err := repo.AppendToolAudit(store.ToolAuditEntry{
+		SessionID: sessionID, Tool: call.Name, Source: source, Policy: policy,
+		Decision: decision, OK: okPtr, ArgsHash: aiArgsHash(call.Arguments),
+	}); err != nil {
+		log.Printf("工具审计写入失败 tool=%s decision=%s: %v", call.Name, decision, err)
+	}
 
 	aiEmit("ai:tool", map[string]any{
 		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
 		"phase": "end", "ok": ok, "result": truncateToolResult(text, 300), "elapsedMs": elapsed,
 	})
-	if call.Name != ai.SearchToolName && call.Name != ai.CommandToolName && afterTool != nil {
+	if proceed && call.Name != ai.SearchToolName && call.Name != ai.CommandToolName && afterTool != nil {
 		afterTool() // 与 TaskService 写路径同源：前端列表按 tasks:changed 刷新
 	}
 	return text, elapsed, ok
+}
+
+// aiExecuteTool 闸门放行后的实际执行：web_search / run_command 走各自后端，
+// 其余 30 个任务工具进程内直调 mcp.InvokeTool（MCP 自洽）。
+func aiExecuteTool(ctx context.Context, defs []*mcp.ToolDef, call ai.ToolCall, searcher ai.SearchProvider, runCommand bool) (string, bool) {
+	switch {
+	case call.Name == ai.SearchToolName && searcher != nil:
+		return aiRunSearch(ctx, searcher, call)
+	case call.Name == ai.CommandToolName && runCommand:
+		return aiRunCommandTool(ctx, call)
+	default:
+		out, err := mcp.InvokeTool(ctx, defs, call.Name, json.RawMessage(call.Arguments))
+		if err != nil {
+			return fmt.Sprintf("工具执行失败: %v", err), false
+		}
+		return truncateToolResult(string(out), aiToolResultMax), true
+	}
 }
 
 // aiNewSearcher 按配置构造联网搜索后端（var 便于测试替换为桩）：未配置返回

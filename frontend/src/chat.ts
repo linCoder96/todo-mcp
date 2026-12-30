@@ -113,6 +113,44 @@ export function isStreamingHere(): boolean {
     return agentStatus(chatSessionId.value) === "working";
 }
 
+// ---------- 工具权限确认（ai:permission；三态闸门的 confirm 策略弹窗） ----------
+// Go 侧每次工具调用前按策略准入，confirm 发本事件等用户裁决，timeoutMs
+// 到点后端自动拒绝。同会话生成串行，但多会话可并发 → 允许多个待确认项，
+// key=requestId。receivedAt 记本地收到时刻，弹窗按 receivedAt+timeoutMs 倒计时。
+export type AiPermissionDecision = "approve" | "remember" | "reject";
+export interface AiPermissionRequest {
+    requestId: string;
+    sessionId: string;
+    tool: string;
+    args: string; // JSON 字符串；展示时尝试格式化
+    rememberable: boolean; // true 才显示「本会话记住」
+    timeoutMs: number;
+    receivedAt: number;
+}
+const aiPermissionMap = reactive(new Map<string, AiPermissionRequest>());
+// 弹窗按收到顺序渲染（最早请求在最前）。
+export const aiPermissionRequests = computed<AiPermissionRequest[]>(
+    () => [...aiPermissionMap.values()].sort((a, b) => a.receivedAt - b.receivedAt),
+);
+// discardAiPermission 本地丢弃一条待确认：倒计时到点后端已自动拒绝，无需应答，
+// 或者弹窗在超时后已被用户关闭。
+export function discardAiPermission(requestId: string): void {
+    aiPermissionMap.delete(requestId);
+}
+// respondAiPermission 应答弹窗：approve=批准 / remember=批准并本会话记住 /
+// reject=拒绝。成功从待确认集合移除；requestId 不存在（已超时）等情况下后端
+// 报错，toast 提示并同步丢弃本地条目（后端已裁决，弹窗再无有效应答）。
+export async function respondAiPermission(requestId: string, decision: AiPermissionDecision): Promise<void> {
+    if (!aiPermissionMap.has(requestId)) return;
+    try {
+        await api.AiPermissionRespond(requestId, decision);
+        aiPermissionMap.delete(requestId);
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+        aiPermissionMap.delete(requestId);
+    }
+}
+
 let inited = false;
 
 // sessionTitle reply 通知标题取会话标题，找不到回落「AI 助手」。
@@ -242,6 +280,21 @@ export function initChat() {
     });
     Events.On("schedule:error", (ev: { data?: { title?: string; error?: string } }) => {
         toast(`定时任务「${ev.data?.title ?? ""}」未能执行：${ev.data?.error ?? "未知错误"}`, "error");
+    });
+    // 工具权限闸门：confirm 策略的工具调用等用户裁决（多会话可并发待确认）。
+    Events.On("ai:permission", (ev: { data?: { requestId?: string; sessionId?: string; tool?: string; args?: string; rememberable?: boolean; timeoutMs?: number } }) => {
+        const d = ev?.data;
+        const id = String(d?.requestId ?? "");
+        if (!id) return;
+        aiPermissionMap.set(id, {
+            requestId: id,
+            sessionId: String(d?.sessionId ?? ""),
+            tool: String(d?.tool ?? ""),
+            args: String(d?.args ?? ""),
+            rememberable: Boolean(d?.rememberable),
+            timeoutMs: Number(d?.timeoutMs ?? 120000),
+            receivedAt: Date.now(),
+        });
     });
 }
 

@@ -18,6 +18,7 @@ import { FONT_FAMILIES, FONT_SCALES, applyAppearance, fontFamily, fontScale } fr
 import { displayVersion, formatBytes, progressPercent, updateDone, updateProgress } from "../updater";
 import { formatClock } from "../chat-logic";
 import { confirmAction } from "../confirm";
+import { groupByCategory, isDefaultPolicy, type ToolPermissionEntry, type ToolPolicy } from "../toolPermissions";
 
 const MODES: { value: ThemeMode; label: string; hint: string }[] = [
     { value: "system", label: "跟随系统", hint: "随 Windows 外观实时切换" },
@@ -27,11 +28,12 @@ const MODES: { value: ThemeMode; label: string; hint: string }[] = [
 
 // 左侧分区导航：一次只显示一个分区的卡片（v-show 保留已取数据与未保存草稿，
 // 切走再切回不丢表单）。
-type SettingsTab = "appearance" | "storage" | "ai" | "mobile" | "mcp" | "about";
+type SettingsTab = "appearance" | "storage" | "ai" | "toolperm" | "mobile" | "mcp" | "about";
 const TABS: { id: SettingsTab; label: string }[] = [
     { id: "appearance", label: "外观" },
     { id: "storage", label: "存储" },
     { id: "ai", label: "AI 模型" },
+    { id: "toolperm", label: "工具权限" },
     { id: "mobile", label: "移动端访问" },
     { id: "mcp", label: "MCP 接入" },
     { id: "about", label: "关于" },
@@ -298,6 +300,8 @@ onMounted(async () => {
     await loadAIConfig();
     // AI 技能清单（目录由 Go 侧注入；不可用时区块显示兜底文案）
     await loadSkills();
+    // 工具权限目录（三态闸门；失败 toast，区块显示空态）
+    await loadToolPermissions();
     // 当前版本（关于 tab 展示；失败按本地构建兜底，仍允许检查更新）
     try {
         appVersion.value = await api.AppVersion();
@@ -454,6 +458,64 @@ async function loadSkills() {
         aiSkills.value = null; // 技能功能不可用（极少发生），区块走空态文案
     } finally {
         skillsLoading.value = false;
+    }
+}
+
+// ---------- 工具权限分区（32 工具三态闸门目录；confirm 的弹窗在 ChatPanel） ----------
+
+const TOOL_POLICIES: { value: ToolPolicy; label: string; hint: string }[] = [
+    { value: "allow", label: "允许", hint: "直接放行，不弹确认" },
+    { value: "confirm", label: "需确认", hint: "每次调用前弹窗等你裁决，可「本会话记住」（记住仅当前会话内生效）" },
+    { value: "deny", label: "禁止", hint: "一律拒绝调用" },
+];
+const toolPermEntries = ref<ToolPermissionEntry[]>([]);
+const toolPermLoading = ref(false);
+// 保存中的工具名：只禁用该行切换，避免整表闪烁。
+const toolPermSaving = ref("");
+
+async function loadToolPermissions() {
+    toolPermLoading.value = true;
+    try {
+        const list = await api.ToolPermissionCatalog();
+        toolPermEntries.value = (list ?? [])
+            .filter((e): e is ToolPermissionEntry => e != null)
+            .map((e) => ({ ...e }));
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        toolPermLoading.value = false;
+    }
+}
+
+const toolPermGroups = computed(() => groupByCategory(toolPermEntries.value));
+
+// setToolPolicy 切换即保存：成功才更新本地条目（失败 toast，UI 保持原状不回滚抖动）。
+async function setToolPolicy(entry: ToolPermissionEntry, policy: ToolPolicy) {
+    if (entry.policy === policy || toolPermSaving.value) return;
+    toolPermSaving.value = entry.name;
+    try {
+        await api.SaveToolPermission(entry.name, policy);
+        entry.policy = policy;
+        entry.overridden = true;
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        toolPermSaving.value = "";
+    }
+}
+
+// resetToolPolicy 清除覆盖回代码默认（幂等）；成功后回填默认值。
+async function resetToolPolicy(entry: ToolPermissionEntry) {
+    if (toolPermSaving.value) return;
+    toolPermSaving.value = entry.name;
+    try {
+        await api.ResetToolPermission(entry.name);
+        entry.policy = entry.default;
+        entry.overridden = false;
+    } catch (err) {
+        toast(err instanceof Error ? err.message : String(err), "error");
+    } finally {
+        toolPermSaving.value = "";
     }
 }
 
@@ -966,6 +1028,47 @@ function openOfficialSite() {
                         还没有技能——点「打开技能目录」，放一个 .md（写上想让助手遵循的规则），或放一个含 SKILL.md 的技能包目录（可带 lead-prompt.md 等兄弟文件）。
                     </p>
                 </div>
+            </section>
+
+            <section
+                v-show="activeTab === 'toolperm'"
+                id="settings-panel-toolperm"
+                class="card"
+                role="tabpanel"
+                aria-labelledby="settings-tab-toolperm"
+            >
+                <h3 class="section-title">工具权限</h3>
+                <p class="section-hint">
+                    内置助手每次调用工具前按三态准入：允许=直接执行；需确认=弹窗等你裁决，可点「本会话记住」（记住只在当前会话内生效，新会话仍需确认）；禁止=一律拒绝。这里的策略持久保存、对所有会话生效。
+                </p>
+                <div v-for="group in toolPermGroups" :key="group.category" class="perm-group">
+                    <h4 class="perm-group-title">{{ group.category }}</h4>
+                    <div v-for="entry in group.items" :key="entry.name" class="perm-row">
+                        <span class="perm-name" :title="entry.name">{{ entry.name }}</span>
+                        <span class="perm-desc" :title="entry.description">{{ entry.description }}</span>
+                        <div class="theme-seg ai-seg" role="radiogroup" :aria-label="`${entry.name} 策略`">
+                            <button
+                                v-for="p in TOOL_POLICIES"
+                                :key="p.value"
+                                class="theme-seg-item ai-seg-item"
+                                :class="{ active: entry.policy === p.value }"
+                                role="radio"
+                                :aria-checked="entry.policy === p.value"
+                                :title="p.hint"
+                                :disabled="toolPermSaving === entry.name"
+                                @click="setToolPolicy(entry, p.value)"
+                            >{{ p.label }}</button>
+                        </div>
+                        <button
+                            v-if="!isDefaultPolicy(entry)"
+                            class="small ghost perm-reset"
+                            title="清除覆盖，回到代码默认策略"
+                            :disabled="toolPermSaving === entry.name"
+                            @click="resetToolPolicy(entry)"
+                        >恢复默认</button>
+                    </div>
+                </div>
+                <p v-if="!toolPermLoading && toolPermEntries.length === 0" class="section-hint">权限目录暂不可用（后端未返回条目）。</p>
             </section>
 
             <section
@@ -1598,4 +1701,12 @@ function openOfficialSite() {
     .theme-seg-item, .nav-item, .progress-fill { transition: none; }
     .progress-fill.indeterminate { animation: none; width: 100%; opacity: 0.5; }
 }
+
+/* 工具权限分区：分组列表 + 行内三态分段（复用 theme-seg） */
+.perm-group { margin-bottom: 14px; }
+.perm-group-title { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.perm-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 12.5px; }
+.perm-name { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.perm-desc { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.perm-reset { flex-shrink: 0; }
 </style>

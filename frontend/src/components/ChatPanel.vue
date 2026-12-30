@@ -13,7 +13,10 @@ import {
     renameSession, deleteSession, chatLayout, setChatLayout,
     chatDraftAttachments, addDraftPaths, removeDraftAttachment,
     classifyDraftPaste, canRetry, retryLastUser, copyToClipboard, chatDraftText,
+    aiPermissionRequests, respondAiPermission, discardAiPermission,
 } from "../chat";
+import type { AiPermissionDecision, AiPermissionRequest } from "../chat";
+import { formatToolArgs } from "../toolPermissions";
 import { toast } from "../state";
 import { Dialogs } from "@wailsio/runtime";
 import { STREAMING_ID, toolCallNames, formatClock, formatDuration, bottomGap, CHAT_BOTTOM_SNAP_PX, groupToolActivity, parseAttachments, chatAttachmentURL, chatInputHistory, historyStep } from "../chat-logic";
@@ -45,6 +48,37 @@ const currentSession = computed(() => chatSessions.value.find((s) => s.ID === ch
 const AGENT_STATUS_LABEL: Record<string, string> = { working: "生成中", done: "已完成", error: "出错", idle: "" };
 function agentStatusOf(id: string): string { return agentStatus(id); }
 function statusLabel(id: string): string { return AGENT_STATUS_LABEL[agentStatusOf(id)] ?? ""; }
+
+// ---------- 工具权限确认弹窗（ai:permission；confirm 策略的工具调用） ----------
+// 倒计时 = receivedAt + timeoutMs；0.5s 心跳仅在有待确认项时跳动。到点禁用
+// 三个按钮（后端已自动拒绝），留「关闭」就地丢弃；未超时按 decision 应答。
+const permNow = ref(Date.now());
+let permTicker = 0;
+watch(
+    () => aiPermissionRequests.value.length,
+    (n) => {
+        if (n > 0 && permTicker === 0) {
+            permTicker = window.setInterval(() => { permNow.value = Date.now(); }, 500);
+        } else if (n === 0 && permTicker !== 0) {
+            clearInterval(permTicker);
+            permTicker = 0;
+        }
+    },
+);
+onUnmounted(() => {
+    if (permTicker !== 0) clearInterval(permTicker);
+});
+
+function permRemainingSec(req: AiPermissionRequest): number {
+    return Math.max(0, Math.ceil((req.receivedAt + req.timeoutMs - permNow.value) / 1000));
+}
+function permExpired(req: AiPermissionRequest): boolean {
+    return permRemainingSec(req) <= 0;
+}
+function answerPerm(req: AiPermissionRequest, decision: AiPermissionDecision): void {
+    if (permExpired(req)) return;
+    void respondAiPermission(req.requestId, decision);
+}
 
 // 仅全屏用左侧会话列表栏（空间充裕）；抽屉与左右分栏都在顶部管理会话。
 const fullscreen = computed(() => chatLayout.value === "fullscreen");
@@ -775,6 +809,32 @@ function onSessionChange(e: Event) {
             <button class="session-ctx-item" role="menuitem" @click="renameFromMenu">重命名</button>
             <button class="session-ctx-item danger" role="menuitem" @click="removeFromMenu">删除</button>
         </div>
+        <!-- 工具权限确认：confirm 策略的工具调用等用户裁决；多个请求按收到顺序堆叠 -->
+        <div v-if="aiPermissionRequests.length > 0" class="perm-scrim">
+            <div
+                v-for="req in aiPermissionRequests"
+                :key="req.requestId"
+                class="perm-dialog"
+                role="alertdialog"
+                aria-modal="true"
+                :aria-label="`工具权限确认：${req.tool}`"
+            >
+                <p class="perm-title">AI 请求执行工具「<code class="perm-tool">{{ req.tool }}</code>」</p>
+                <p class="perm-meta">
+                    <span>需你确认后才会执行</span>
+                    <span class="perm-countdown" :class="{ expired: permExpired(req) }">
+                        {{ permExpired(req) ? "已超时，已自动拒绝" : `${permRemainingSec(req)}s 后自动拒绝` }}
+                    </span>
+                </p>
+                <pre class="perm-args">{{ formatToolArgs(req.args) || "（无参数）" }}</pre>
+                <div class="perm-actions">
+                    <button class="primary" :disabled="permExpired(req)" @click="answerPerm(req, 'approve')">批准</button>
+                    <button v-if="req.rememberable" :disabled="permExpired(req)" @click="answerPerm(req, 'remember')">本会话记住</button>
+                    <button class="danger-text" :disabled="permExpired(req)" @click="answerPerm(req, 'reject')">拒绝</button>
+                    <button v-if="permExpired(req)" class="ghost" @click="discardAiPermission(req.requestId)">关闭</button>
+                </div>
+            </div>
+        </div>
     </div>
 </template>
 
@@ -1376,4 +1436,52 @@ function onSessionChange(e: Event) {
 .layout-fullscreen .bubble, .layout-fullscreen .assistant-body, .layout-fullscreen .tool-block, .layout-fullscreen .tool-group { max-width: min(680px, 88%); }
 .layout-fullscreen .chat-body { padding: 22px; gap: 16px; }
 .layout-fullscreen .chat-rail { flex-basis: 232px; }
+
+/* 工具权限确认弹窗：scrim/dialog 沿 ConfirmModal 口径；按钮用全局 button 系 */
+.perm-scrim {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.4);
+    display: grid;
+    place-items: center;
+    z-index: 200;
+}
+.perm-dialog {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px;
+    width: min(420px, 92vw);
+    max-height: 80vh;
+    overflow: auto;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
+    display: grid;
+    gap: 10px;
+}
+.perm-title { margin: 0; line-height: 1.5; font-weight: 600; }
+.perm-tool { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.perm-meta {
+    margin: 0;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+}
+.perm-countdown.expired { color: var(--danger); }
+.perm-args {
+    margin: 0;
+    padding: 10px;
+    background: color-mix(in srgb, var(--hover) 60%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 220px;
+    overflow: auto;
+}
+.perm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 </style>

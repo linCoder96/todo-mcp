@@ -2,6 +2,7 @@
 // 全滤）、相对标识、字数行数统计、Markdown 工具栏编辑事务。
 import { describe, expect, it } from "vitest";
 import {
+    collectFolderNotes,
     countStats,
     decodeNoteDrag,
     encodeNoteDrag,
@@ -196,5 +197,35 @@ describe("笔记拖拽载荷", () => {
 
     it("MIME 用自定义命名空间，避免与图片文件拖拽互扰", () => {
         expect(NOTE_DRAG_MIME).toBe("application/x-todo-note");
+    });
+});
+
+describe("collectFolderNotes 文件夹导出收集", () => {
+    const notes = [
+        { folder: "", name: "根笔记" },
+        { folder: "project", name: "计划" },
+        { folder: "project", name: "周报" },
+        { folder: "project/sub", name: "子笔记" },
+        { folder: "other", name: "别处" },
+    ];
+
+    it("选中子文件夹时只收集其下笔记（含递归子目录），ZIP 路径相对该文件夹", () => {
+        const got = collectFolderNotes(notes, "project");
+        expect(got.map((n) => n.zipPath)).toEqual(expect.arrayContaining(["计划.md", "周报.md", "sub/子笔记.md"]));
+        expect(got.map((n) => n.zipPath)).toHaveLength(3);
+        // folder 字段保留原始目录，供 NoteRead 用
+        expect(got.find((n) => n.name === "子笔记")?.folder).toBe("project/sub");
+    });
+
+    it("选中根（空 selPath）时收集全部，ZIP 路径即相对根", () => {
+        const got = collectFolderNotes(notes, "");
+        expect(got.map((n) => n.zipPath)).toEqual(expect.arrayContaining([
+            "project/计划.md", "project/周报.md", "project/sub/子笔记.md", "other/别处.md", "根笔记.md",
+        ]));
+        expect(got.map((n) => n.zipPath)).toHaveLength(5);
+    });
+
+    it("空文件夹返回空数组", () => {
+        expect(collectFolderNotes(notes, "empty")).toEqual([]);
     });
 });

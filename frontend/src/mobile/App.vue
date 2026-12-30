@@ -6,17 +6,22 @@
 // 语音：复用桌面 voice.ts 纯函数；局域网 HTTP 直连非安全上下文时点击给明确
 // 提示（浏览器拒绝麦克风），不无声失效。
 import { computed, nextTick, onMounted, ref } from "vue";
-import { listTasks, createTask, updateTask, taskAction, addComment, getTask, aiExtractVoice, ApiError } from "./api";
+import { listTasks, createTask, updateTask, taskAction, addComment, getTask, removeTask, aiExtractVoice, ApiError } from "./api";
 import VoiceConfirmDialog from "../components/VoiceConfirmDialog.vue";
+import ChatView from "./ChatView.vue";
 import type { VoiceCreateInput } from "../voice-confirm";
 import { fmtDateTime, toDatetimeLocal, fromDatetimeLocal, dueFlags, PRIORITY_LABELS, type Task } from "../format";
 import { describeCron } from "../recurrence";
-import { groupSubtaskRows } from "../subtask";
+import { groupSubtaskRows, groupSubtaskTree, type SubtaskTree } from "../subtask";
+import { swipeEndOpen, swipeMoveDragX } from "./swipe";
 import { pickRecognitionCtor, extractTranscript, composeDictation, type SREventLike } from "../voice";
 import { voiceProbe, voiceErrorHint } from "./voice";
 
 type Tab = "待开始" | "进行中" | "已完成" | "全部";
 const TABS: Tab[] = ["待开始", "进行中", "已完成", "全部"];
+
+// 底部导航视图（2026-12-29）：任务清单 / AI 聊天。
+const view = ref<"tasks" | "ai">("tasks");
 
 const tasks = ref<Task[]>([]);
 const loading = ref(false);
@@ -122,7 +127,9 @@ function onVoiceCreated() {
 }
 
 // 特性探测：无识别器 → 不渲染按钮；有但非安全上下文（HTTP 直连）→ 点击先提示。
-const srCtor = pickRecognitionCtor(globalThis as never) as
+// window 而非 globalThis：旧 iOS Safari（<12.1）无 globalThis 全局对象，
+// 顶层求值即 ReferenceError 白屏；SpeechRecognition 恒挂 window 上。
+const srCtor = pickRecognitionCtor(window as never) as
     | (new () => {
         lang: string;
         interimResults: boolean;
@@ -134,7 +141,7 @@ const srCtor = pickRecognitionCtor(globalThis as never) as
         onend: (() => void) | null;
       })
     | null;
-const voice = voiceProbe(globalThis as never, typeof isSecureContext !== "undefined" ? isSecureContext : false);
+const voice = voiceProbe(window as never, typeof isSecureContext !== "undefined" ? isSecureContext : false);
 const voiceAvailable = voice.supported;
 
 let rec: InstanceType<NonNullable<typeof srCtor>> | null = null;
@@ -223,10 +230,118 @@ const filtered = computed(() => {
     return list;
 });
 
-// viewRows 过滤后的父子视图序列（2026-12-11 父子任务）：子随父缩进 + 父行
-// 进度徽标；移动端单列卡片不折叠（全展开，保持一屏可扫）。父不在结果集的
-// 子任务按原位置平铺（与桌面同口径）。
-const viewRows = computed(() => groupSubtaskRows(filtered.value));
+// viewTree 过滤后的父子嵌套序列（2026-12-29 移动端折叠卡片）：父卡片默认
+// 折叠，子任务收进父卡片（撑开才显示），父子不分离卡片。父不在结果集的
+// 子任务按原位置平铺为无包裹单节点（与桌面同口径，groupSubtaskTree 保证）。
+const viewTree = computed<SubtaskTree[]>(() => groupSubtaskTree(groupSubtaskRows(filtered.value)));
+
+// 已撑开的父任务 id（默认全折叠）。父任务被过滤/删除后残留 id 无碍（渲染
+// 时查不到即折叠态，Set 惰性清理）。
+const expandedSub = ref<Set<string>>(new Set());
+function toggleSub(id: string) {
+    const next = new Set(expandedSub.value);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    expandedSub.value = next;
+}
+
+// ---------- 右滑删除（2026-12-29）----------
+// 滑动手势：卡片右滑露出「删除」，两连击确认（同桌面 TaskTable 口径，防误删）。
+// 滑动中禁用点击（避免松手触发 openDetail）；删除成功后刷新列表。
+const swipedId = ref("");            // 当前露出删除按钮的卡片 id
+const swipeConfirmId = ref("");      // 两连击确认：第一次点击记录 id
+let swipeStartX = 0;
+let swipeStartY = 0;
+let swipeActive = false;             // 是否命中横向滑动（纵向滚动时不触发）
+let swipeOpenStart = false;          // 手势起点卡片是否已露出删除（决定拖回方向）
+let suppressClick = false;           // 滑动命中后抑制随后的 click（防右滑同时开详情）
+// swipeDragX 拖动中的实时位移（跟手）：正 = 卡片右移（露出删除/拖回原位）。
+const swipeDragX = ref(0);
+// swipingId 当前正在拖动的卡片 id（区分多卡，避免其他卡跟着滑）。
+const swipingId = ref("");
+
+// 兼容 TouchEvent 与 MouseEvent（手机触摸 + 桌面拖拽/触控板）。
+function onSwipeStart(e: TouchEvent | MouseEvent, id: string) {
+    const t = "touches" in e ? e.touches[0] : e;
+    swipeStartX = t.clientX;
+    swipeStartY = t.clientY;
+    swipeActive = false;
+    suppressClick = false;
+    swipeOpenStart = swipedId.value === id; // 起点是否已展开（决定拖回语义）
+    swipingId.value = id;
+    swipeDragX.value = swipeOpenStart ? -96 : 0;
+    if (swipedId.value && swipedId.value !== id) swipedId.value = ""; // 只留一个露出
+}
+
+function onSwipeMove(e: TouchEvent | MouseEvent) {
+    const pt = "touches" in e ? (e.touches[0] ?? null) : e;
+    if (!pt) return;
+    const dx = pt.clientX - swipeStartX;
+    const dy = pt.clientY - swipeStartY;
+    // 横向位移超过纵向且超过阈值 → 命中横向滑动
+    if (!swipeActive && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) swipeActive = true;
+    if (!swipeActive) return;
+    e.preventDefault(); // 阻止纵向滚动干扰（配合 touch-action: pan-y，横向手势归 JS）
+    suppressClick = true; // 命中滑动 → 松手 click 不打开详情
+    // 跟手：未展开时右滑露出（0→96 露删除区）；已展开时从 -96 起点向右拖回
+    // （dx 正 → -96+dx 向 0 复位；拖过 -48 即关闭）。
+    swipeDragX.value = swipeMoveDragX(swipeOpenStart, dx);
+}
+
+function onSwipeEnd(id: string) {
+    if (!swipeActive) return;
+    swipeActive = false;
+    swipingId.value = "";
+    const wasOpen = swipeOpenStart;
+    // 已展开：右滑拖回（dx>48 相对起点）关闭；未展开：右滑（>48）展开；否则回原位。
+    const open = swipeEndOpen(wasOpen, swipeDragX.value);
+    swipedId.value = open ? id : "";
+    swipeDragX.value = 0;
+}
+
+// swipeTransform 计算卡片水平位移：拖动中跟手（swipeDragX），松手后按
+// 终态（swipedId 匹配 → -96px 露出删除，否则 0 原位）。
+function swipeTransform(id: string): string {
+    if (swipingId.value === id) {
+        const x = swipeDragX.value;
+        return x ? `translateX(${x}px)` : "";
+    }
+    return swipedId.value === id ? "translateX(-96px)" : "";
+}
+
+// onCardClick 卡片点击：卡片正露出删除时点击主体 = 收起（回原位），
+// 不打开详情（避免误触）；否则打开任务详情。
+function onCardClick(id: string) {
+    if (suppressClick) {
+        suppressClick = false;
+        return;
+    }
+    if (swipedId.value === id) {
+        swipedId.value = "";
+        return;
+    }
+    openDetail(id);
+}
+
+// doDelete 两连击确认：第一次点击记录 id 并提示，3 秒内再点同 id 才真删。
+async function doDelete(id: string) {
+    if (swipeConfirmId.value !== id) {
+        swipeConfirmId.value = id;
+        error.value = ""; // 清旧错误
+        setTimeout(() => {
+            if (swipeConfirmId.value === id) swipeConfirmId.value = "";
+        }, 3000);
+        return;
+    }
+    swipeConfirmId.value = "";
+    swipedId.value = "";
+    try {
+        await removeTask(id);
+        await refresh();
+    } catch (e) {
+        error.value = e instanceof ApiError ? e.message : String(e);
+    }
+}
 
 const counts = computed(() => ({
     all: tasks.value.length,
@@ -320,6 +435,7 @@ onMounted(refresh);
 
 <template>
     <div class="m-app">
+        <template v-if="view === 'tasks'">
         <!-- 顶栏 -->
         <header class="m-header">
             <div class="m-title-row">
@@ -407,29 +523,101 @@ onMounted(refresh);
         <p v-if="error" class="m-error">{{ error }}</p>
         <p v-if="loading" class="m-hint">加载中…</p>
 
-        <!-- 列表 -->
+        <!-- 列表（2026-12-29 父卡片嵌套子任务：默认折叠，撑开显示子任务） -->
         <main class="m-list">
             <p v-if="!loading && filtered.length === 0" class="m-hint">没有任务</p>
-            <article
-                v-for="row in viewRows"
-                :key="row.task.ID"
-                class="m-card"
-                :class="{ done: row.task.Status === 2, overdue: dueFlags(row.task).overdue, child: row.depth === 1 }"
-                @click="openDetail(row.task.ID)"
+            <div
+                v-for="node in viewTree"
+                :key="node.row.task.ID"
+                class="m-swipe"
+                :class="{ open: swipedId === node.row.task.ID }"
             >
+                <button
+                    v-if="swipedId === node.row.task.ID"
+                    class="m-swipe-del"
+                    :class="{ confirming: swipeConfirmId === node.row.task.ID }"
+                    @click.stop="doDelete(node.row.task.ID)"
+                >{{ swipeConfirmId === node.row.task.ID ? "再点删除" : "删除" }}</button>
+                <article
+                    class="m-card"
+                    :class="{
+                        done: node.row.task.Status === 2,
+                        overdue: dueFlags(node.row.task).overdue,
+                        'has-sub': node.children.length > 0,
+                        open: node.children.length > 0 && expandedSub.has(node.row.task.ID),
+                    }"
+                    :style="{ transform: swipeTransform(node.row.task.ID) }"
+                    @touchstart.passive="onSwipeStart($event, node.row.task.ID)"
+                    @touchmove.passive="onSwipeMove($event)"
+                    @touchend="onSwipeEnd(node.row.task.ID)"
+                    @mousedown="onSwipeStart($event, node.row.task.ID)"
+                    @mousemove="onSwipeMove($event)"
+                    @mouseup="onSwipeEnd(node.row.task.ID)"
+                    @click="onCardClick(node.row.task.ID)"
+                >
                 <div class="m-card-head">
-                    <span class="m-status" :class="'s' + row.task.Status">{{ statusLabel(row.task.Status) }}</span>
-                    <span v-if="row.task.Priority > 0" class="m-priority" :class="'p' + row.task.Priority">P{{ row.task.Priority }}</span>
-                    <span v-if="row.progress" class="m-sub" :class="{ done: row.progress.done === row.progress.total }">子 {{ row.progress.done }}/{{ row.progress.total }}</span>
-                    <span v-if="row.task.Recurrence" class="m-sch" :title="describeCron(row.task.Recurrence) || row.task.Recurrence">⏰ {{ describeCron(row.task.Recurrence) || row.task.Recurrence }}</span>
-                    <span v-if="row.task.DueAt" class="m-due" :class="{ overdue: dueFlags(row.task).overdue, today: dueFlags(row.task).dueToday }">
-                        {{ fmtDateTime(row.task.DueAt) }}
+                    <button
+                        v-if="node.children.length > 0"
+                        type="button"
+                        class="m-sub-toggle"
+                        :aria-expanded="expandedSub.has(node.row.task.ID)"
+                        :aria-label="(expandedSub.has(node.row.task.ID) ? '收起' : '撑开') + '「' + node.row.task.Title + '」的子任务'"
+                        @click.stop="toggleSub(node.row.task.ID)"
+                    >{{ expandedSub.has(node.row.task.ID) ? "▾" : "▸" }}</button>
+                    <span class="m-status" :class="'s' + node.row.task.Status">{{ statusLabel(node.row.task.Status) }}</span>
+                    <span v-if="node.row.task.Priority > 0" class="m-priority" :class="'p' + node.row.task.Priority">P{{ node.row.task.Priority }}</span>
+                    <span v-if="node.row.progress" class="m-sub" :class="{ done: node.row.progress.done === node.row.progress.total }">子 {{ node.row.progress.done }}/{{ node.row.progress.total }}</span>
+                    <span v-if="node.row.task.Recurrence" class="m-sch" :title="describeCron(node.row.task.Recurrence) || node.row.task.Recurrence">⏰ {{ describeCron(node.row.task.Recurrence) || node.row.task.Recurrence }}</span>
+                    <span v-if="node.row.task.DueAt" class="m-due" :class="{ overdue: dueFlags(node.row.task).overdue, today: dueFlags(node.row.task).dueToday }">
+                        {{ fmtDateTime(node.row.task.DueAt) }}
                     </span>
                 </div>
-                <h2 class="m-card-title">{{ row.task.Title }}</h2>
-                <p v-if="row.task.Description" class="m-card-desc">{{ row.task.Description }}</p>
-                <div v-if="row.task.CommentCount > 0" class="m-card-foot">评 {{ row.task.CommentCount }}</div>
-            </article>
+                <h2 class="m-card-title">{{ node.row.task.Title }}</h2>
+                <p v-if="node.row.task.Description" class="m-card-desc">{{ node.row.task.Description }}</p>
+                <div v-if="node.row.task.CommentCount > 0" class="m-card-foot">评 {{ node.row.task.CommentCount }}</div>
+
+                <!-- 子任务区：父卡片内嵌套，默认折叠；每个子卡独立可右滑删除 -->
+                <div v-if="node.children.length > 0 && expandedSub.has(node.row.task.ID)" class="m-sub-list" @click.stop>
+                    <div
+                        v-for="kid in node.children"
+                        :key="kid.task.ID"
+                        class="m-swipe"
+                        :class="{ open: swipedId === kid.task.ID }"
+                    >
+                        <button
+                            v-if="swipedId === kid.task.ID"
+                            class="m-swipe-del"
+                            :class="{ confirming: swipeConfirmId === kid.task.ID }"
+                            @click.stop="doDelete(kid.task.ID)"
+                        >{{ swipeConfirmId === kid.task.ID ? "再点删除" : "删除" }}</button>
+                        <article
+                            class="m-card m-sub-card"
+                            :class="{ done: kid.task.Status === 2, overdue: dueFlags(kid.task).overdue }"
+                            :style="{ transform: swipeTransform(kid.task.ID) }"
+                            @touchstart.stop.passive="onSwipeStart($event, kid.task.ID)"
+                            @touchmove.stop.passive="onSwipeMove($event)"
+                            @touchend.stop="onSwipeEnd(kid.task.ID)"
+                            @mousedown.stop="onSwipeStart($event, kid.task.ID)"
+                            @mousemove.stop="onSwipeMove($event)"
+                            @mouseup.stop="onSwipeEnd(kid.task.ID)"
+                            @click.stop="onCardClick(kid.task.ID)"
+                        >
+                        <div class="m-card-head">
+                            <span class="m-status" :class="'s' + kid.task.Status">{{ statusLabel(kid.task.Status) }}</span>
+                            <span v-if="kid.task.Priority > 0" class="m-priority" :class="'p' + kid.task.Priority">P{{ kid.task.Priority }}</span>
+                            <span v-if="kid.task.Recurrence" class="m-sch" :title="describeCron(kid.task.Recurrence) || kid.task.Recurrence">⏰ {{ describeCron(kid.task.Recurrence) || kid.task.Recurrence }}</span>
+                            <span v-if="kid.task.DueAt" class="m-due" :class="{ overdue: dueFlags(kid.task).overdue, today: dueFlags(kid.task).dueToday }">
+                                {{ fmtDateTime(kid.task.DueAt) }}
+                            </span>
+                        </div>
+                        <h3 class="m-card-title m-sub-title">{{ kid.task.Title }}</h3>
+                        <p v-if="kid.task.Description" class="m-card-desc">{{ kid.task.Description }}</p>
+                        <div v-if="kid.task.CommentCount > 0" class="m-card-foot">评 {{ kid.task.CommentCount }}</div>
+                        </article>
+                    </div>
+                </div>
+                </article>
+            </div>
         </main>
 
         <!-- 详情抽屉 -->
@@ -495,6 +683,18 @@ onMounted(refresh);
             @created="onVoiceCreated"
             @close="voiceConfirmOpen = false"
         />
+        </template>
+
+        <!-- AI 聊天视图（2026-12-29） -->
+        <div v-else class="m-ai-wrap">
+            <ChatView />
+        </div>
+
+        <!-- 底部导航 -->
+        <nav class="m-nav">
+            <button class="m-nav-item" :class="{ active: view === 'tasks' }" @click="view = 'tasks'">任务</button>
+            <button class="m-nav-item" :class="{ active: view === 'ai' }" @click="view = 'ai'">AI</button>
+        </nav>
     </div>
 </template>
 
@@ -532,11 +732,45 @@ body {
 .m-search { margin-top: 8px; }
 .m-search-input { width: 100%; padding: 9px 12px; border: 1px solid var(--mborder); border-radius: var(--mradius); font-size: 14px; background: var(--mbg); }
 
-/* 悬浮 ＋ 新建按钮：右下角，避开 iOS 安全区；弹层（overlay z100）打开时自然被盖住 */
+/* 底部导航（2026-12-29）：任务 / AI 两视图切换；固定在底部，弹层（z100）盖住它 */
+.m-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    display: flex;
+    max-width: 640px;
+    margin: 0 auto;
+    background: var(--mcard);
+    border-top: 1px solid var(--mborder);
+    padding-bottom: env(safe-area-inset-bottom);
+}
+.m-nav-item {
+    flex: 1;
+    padding: 10px 0;
+    border: none;
+    background: transparent;
+    color: var(--mmuted);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.m-nav-item.active { color: var(--mprimary); }
+
+/* AI 视图容器：扣除底部导航高度，聊天体内部滚动（dvh 优先，vh 兜底） */
+.m-ai-wrap {
+    height: calc(100vh - 52px);
+    height: calc(100dvh - 52px);
+    display: flex;
+    flex-direction: column;
+}
+
+/* 悬浮 ＋ 新建按钮：右下角，避开 iOS 安全区与底部导航；弹层（overlay z100）打开时自然被盖住 */
 .m-fab {
     position: fixed;
     right: calc(16px + env(safe-area-inset-right));
-    bottom: calc(18px + env(safe-area-inset-bottom));
+    bottom: calc(66px + env(safe-area-inset-bottom));
     width: 54px;
     height: 54px;
     border: none;
@@ -620,19 +854,63 @@ body {
 .m-tab.active { background: var(--mprimary); color: #fff; }
 .m-tab-count { font-size: 11px; opacity: 0.75; margin-left: 3px; }
 
-/* 列表 */
-.m-list { flex: 1; padding: 12px 12px 88px; display: flex; flex-direction: column; gap: 10px; }
+/* 列表（底部留白：导航 + 悬浮 ＋ 不遮挡最后一条） */
+.m-list { flex: 1; padding: 12px 12px 124px; display: flex; flex-direction: column; gap: 10px; }
+/* 右滑删除（2026-12-29）：卡片包在 .m-swipe 容器，右滑露出 .m-swipe-del。
+   .m-swipe.open 时卡片 translateX(-96px) 露出按钮；transition 平滑回弹。 */
+.m-swipe { position: relative; border-radius: var(--mradius); overflow: hidden; }
+.m-swipe .m-card {
+    transition: transform 0.18s ease;
+    touch-action: pan-y; /* 横向手势归 JS（配合 onSwipeMove preventDefault），纵向仍滚动 */
+}
+.m-swipe-del {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 96px;
+    border: none;
+    background: var(--mdanger);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 650;
+    cursor: pointer;
+}
+.m-swipe-del.confirming { background: #b91c1c; }
 .m-card { background: var(--mcard); border: 1px solid var(--mborder); border-radius: var(--mradius); padding: 12px 14px; box-shadow: 0 1px 2px rgba(16,20,40,0.04); cursor: pointer; }
 .m-card.done { opacity: 0.62; }
 .m-card.overdue { border-left: 3px solid var(--mdanger); }
+.m-card.has-sub.open { padding-bottom: 8px; }
 .m-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .m-status { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
 .m-status.s0 { background: #eef0f7; color: var(--mmuted); }
 .m-status.s1 { background: #e6e6fb; color: var(--mprimary); }
 .m-status.s2 { background: #e2f6ea; color: var(--mok); }
 
-/* 父子任务（2026-12-11）：子任务缩进 + 父行进度徽标 */
-.m-card.child { margin-left: 18px; }
+/* 父子任务（2026-12-29 折叠卡片）：父卡片默认折叠，子任务收进父卡片内。
+   不再用平铺 .m-card.child（子任务改 .m-sub-card 嵌套在父卡片内部）。 */
+.m-sub-toggle {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    color: var(--mmuted);
+    font-size: 13px;
+    line-height: 1;
+    background: var(--mbg);
+    border: 1px solid var(--mborder);
+    cursor: pointer;
+    font-family: inherit;
+    padding: 0;
+}
+.m-sub-toggle:active { background: var(--mborder); }
+.m-sub-list { margin: 8px -4px 0; padding: 6px 4px; border-top: 1px dashed var(--mborder); display: flex; flex-direction: column; gap: 8px; }
+.m-sub-card { padding: 9px 12px; box-shadow: none; background: var(--mbg); }
+.m-sub-card .m-card-head { margin-bottom: 4px; }
+.m-sub-title { font-size: 14px; font-weight: 600; }
 .m-sub { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--mborder); color: var(--mmuted); }
 .m-sub.done { background: #e2f6ea; color: var(--mok); }
 .m-sch { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--mprimary) 12%, transparent); color: var(--mprimary); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

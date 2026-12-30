@@ -13,5 +13,6 @@ export {
     FieldDTO,
     McpClientInfo,
     MobileInfoDTO,
-    NoteConfigInfo
+    NoteConfigInfo,
+    ToolPermissionDTO
 } from "./models.js";

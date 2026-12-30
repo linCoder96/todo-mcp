@@ -1,6 +1,6 @@
 // subtask 纯函数测试（nlparse/chat-logic 同款纪律：零 IO、确定性）。
 import { describe, expect, it } from "vitest";
-import { groupSubtaskRows, groupSubtasksInGroup, childProgressByParent } from "../subtask";
+import { groupSubtaskRows, groupSubtasksInGroup, groupSubtaskTree, childProgressByParent } from "../subtask";
 import type { Task } from "../format";
 
 function task(id: string, overrides: Partial<Task> = {}): Task {
@@ -52,6 +52,47 @@ describe("groupSubtaskRows", () => {
         const rows = groupSubtaskRows(tasks);
         expect(rows.map((r) => r.task.ID)).toEqual(["b", "a"]);
         expect(rows.every((r) => r.depth === 0 && r.parent === null && r.progress === null)).toBe(true);
+    });
+});
+
+describe("groupSubtaskTree", () => {
+    it("父节点包裹其子任务（子收进父卡片，非平铺）", () => {
+        const rows = groupSubtaskRows([
+            task("a"),
+            task("p1"),
+            task("c2", { ParentID: "p1", Status: 2 }),
+            task("c1", { ParentID: "p1" }),
+            task("b"),
+        ]);
+        const tree = groupSubtaskTree(rows);
+        expect(tree.map((n) => n.row.task.ID)).toEqual(["a", "p1", "b"]);
+        const p1 = tree[1];
+        expect(p1.children.map((c) => c.task.ID)).toEqual(["c1", "c2"]);
+        expect(p1.children[0].parent?.ID).toBe("p1");
+        // 无子节点的 a / b 为空 children
+        expect(tree[0].children).toEqual([]);
+        expect(tree[2].children).toEqual([]);
+    });
+
+    it("孤儿（父不在结果集）作为无包裹单节点平铺", () => {
+        const rows = groupSubtaskRows([task("x"), task("orphan", { ParentID: "ghost" })]);
+        const tree = groupSubtaskTree(rows);
+        expect(tree.map((n) => n.row.task.ID)).toEqual(["x", "orphan"]);
+        expect(tree[1].children).toEqual([]);
+    });
+
+    it("子任务紧随父、不产生独立顶层节点（嵌套语义）", () => {
+        const rows = groupSubtaskRows([
+            task("p"),
+            task("c1", { ParentID: "p" }),
+            task("c2", { ParentID: "p" }),
+        ]);
+        const tree = groupSubtaskTree(rows);
+        expect(tree).toHaveLength(1);
+        expect(tree[0].row.task.ID).toBe("p");
+        expect(tree[0].children).toHaveLength(2);
+        // 父的进度仍由 groupSubtaskRows 提供（done/total）
+        expect(tree[0].row.progress).toEqual({ done: 0, total: 2 });
     });
 });
 

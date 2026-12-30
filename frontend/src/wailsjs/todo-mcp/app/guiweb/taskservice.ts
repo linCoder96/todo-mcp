@@ -239,6 +239,15 @@ export function AddImageFile(taskID: string, path: string): $CancellablePromise<
 }
 
 /**
+ * AiPermissionRespond 前端对 ai:permission 弹窗的应答。decision 取值
+ * approve（本次批准）/ remember（批准并本会话记住）/ reject（拒绝）。
+ * 请求不存在或已超时清理时报错，由前端 toast 提示。
+ */
+export function AiPermissionRespond(requestID: string, decision: string): $CancellablePromise<void> {
+    return $Call.ByID(2126532080, requestID, decision);
+}
+
+/**
  * AppVersion 当前应用版本（-X main.version 注入；本地构建为空串，
  * 前端显示「本地构建」，仍可检查并安装最新发布版本）。
  */
@@ -679,6 +688,13 @@ export function RemoveImage(taskID: string, imageID: string): $CancellablePromis
 }
 
 /**
+ * ResetToolPermission 清除一个工具的覆盖（回到代码默认策略；幂等）。
+ */
+export function ResetToolPermission(name: string): $CancellablePromise<void> {
+    return $Call.ByID(665144788, name);
+}
+
+/**
  * RestartApp 拉起新进程并退出当前进程（切换存储位置后生效）。
  * 单实例锁要求旧进程先退出，重启实现有约 2 秒延迟（见 restart_windows.go）。
  */
@@ -700,6 +716,13 @@ export function SaveBackupConfig(cfg: store$0.BackupConfig | null): $Cancellable
  */
 export function SavePrefs(p: store$0.ViewPrefs | null): $CancellablePromise<void> {
     return $Call.ByID(3218137887, p);
+}
+
+/**
+ * SaveToolPermission 保存一个工具的策略覆盖（设置页三态切换）。
+ */
+export function SaveToolPermission(name: string, policy: string): $CancellablePromise<void> {
+    return $Call.ByID(11792658, name, policy);
 }
 
 /**
@@ -735,6 +758,15 @@ export function StorageInfo(): $CancellablePromise<store$0.StorageInfo | null> {
 export function ToggleDone(id: string, done: boolean): $CancellablePromise<store$0.Task | null> {
     return $Call.ByID(3949632430, id, done).then(($result: any) => {
         return $$createType20($result);
+    });
+}
+
+/**
+ * ToolPermissionCatalog 32 个工具的权限目录（设置页「工具权限」分区数据源）。
+ */
+export function ToolPermissionCatalog(): $CancellablePromise<($models.ToolPermissionDTO | null)[]> {
+    return $Call.ByID(1373136978).then(($result: any) => {
+        return $$createType57($result);
     });
 }
 
@@ -818,3 +850,6 @@ const $$createType51 = store$0.ListResult.createFrom;
 const $$createType52 = $Create.Nullable($$createType51);
 const $$createType53 = store$0.TaskStats.createFrom;
 const $$createType54 = $Create.Nullable($$createType53);
+const $$createType55 = $models.ToolPermissionDTO.createFrom;
+const $$createType56 = $Create.Nullable($$createType55);
+const $$createType57 = $Create.Array($$createType56);

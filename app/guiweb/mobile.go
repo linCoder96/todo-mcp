@@ -30,13 +30,16 @@ type mobileInfoCache struct {
 
 var mobileCache *mobileInfoCache
 
-// startMobileServer 启动局域网移动端服务并注入静态处理器。
+// startMobileServer 启动局域网移动端服务并注入静态处理器与 AI 聊天引擎。
 // 配对持久化（2026-12-10）：先读 mobile_config（令牌+端口），重启复用——
 // URL 稳定，扫码一次长期可用；首启或端口被占回退时按实际监听结果回写。
 // 由 Run() 调用；失败仅记日志（不阻塞 GUI，扫码功能退化）。
-func startMobileServer(repo *store.TaskRepo) {
+func startMobileServer(repo *store.TaskRepo, svc *TaskService) {
 	srv := mobile.NewServer(repo)
 	srv.SetStaticHandler(newMobileStaticHandler())
+	if svc != nil {
+		srv.SetChatEngine(&mobileChatEngine{svc: svc})
+	}
 
 	token, port := "", 0
 	cfg, err := repo.LoadMobileConfig()
