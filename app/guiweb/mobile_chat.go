@@ -21,7 +21,8 @@ type mobileChatEngine struct {
 // Send 追加一条 user 消息并启动生成。移动端只发文本（附件后续迭代），语义
 // 与桌面 AISend 完全一致：会话已有生成时报冲突、模型未配置时提示去设置页。
 func (e *mobileChatEngine) Send(sessionID, text string) (*store.AIMessage, error) {
-	return e.svc.AISend(sessionID, text, nil)
+	// 移动端入口：与桌面同一引擎同一闸门，审计口径区分来源（source=mobile）
+	return e.svc.aiSend(sessionID, text, nil, store.AuditSourceMobile)
 }
 
 // Cancel 取消指定会话的生成（与桌面「停止生成」同一入口）。

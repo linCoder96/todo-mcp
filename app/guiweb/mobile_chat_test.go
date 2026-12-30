@@ -29,6 +29,9 @@ func TestMobileChatEndToEnd(t *testing.T) {
 	defer srv.Close()
 
 	svc, repo := newTestService(t)
+	// create_task 默认需确认（权限闸门，2026-12-30）：本测试验移动端聊天全链路，
+	// 弹窗自动批准穿过闸门（弹窗交互本身由 permissions_test.go 覆盖）。
+	autoApprovePermissions(t, svc)
 	if _, err := svc.AISaveConfig(store.AIConfig{
 		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
 	}); err != nil {
