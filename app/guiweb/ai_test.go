@@ -826,7 +826,6 @@ func TestAIAgentWebSearch(t *testing.T) {
 	notifyCount := 0
 	svc.notify = func() { mu.Lock(); notifyCount++; mu.Unlock() }
 	_, done, failed := aiCaptureEvents(t)
-	autoApprovePermissions(t, svc) // create_task 默认 confirm，自动批准穿过闸门
 
 	sess, _ := svc.AINewSession("")
 	if _, err := svc.AISaveConfig(store.AIConfig{
@@ -911,7 +910,6 @@ func TestAIWebSearchDisabled(t *testing.T) {
 	notifyCount := 0
 	svc.notify = func() { mu.Lock(); notifyCount++; mu.Unlock() }
 	_, done, failed := aiCaptureEvents(t)
-	autoApprovePermissions(t, svc) // create_task 默认 confirm，自动批准穿过闸门
 
 	sess, _ := svc.AINewSession("")
 	if _, err := svc.AISaveConfig(store.AIConfig{
