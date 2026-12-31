@@ -297,6 +297,52 @@ export async function moveNoteTo(src: { folder: string; name: string }, newFolde
     }
 }
 
+/** moveFolderTo 移动文件夹（含子树）到新父目录（"" = 根目录）；返回是否成功。
+ *  拖拽文件夹走这里。打开的笔记/选中的文件夹若在被移动的子树内，先冲刷脏
+ *  内容，移动后把选中项换算到新路径跟随（避免顶掉用户正在读的内容）。 */
+export async function moveFolderTo(path: string, newParent: string): Promise<boolean> {
+    const parent = newParent.trim().replace(/^\/+|\/+$/g, "");
+    const name = path.includes("/") ? path.slice(path.lastIndexOf("/") + 1) : path;
+    const newFolder = parent ? `${parent}/${name}` : name;
+    // 拖到自身（前端已拦）或自身所在父目录（newFolder == path）→ 无操作
+    if (parent === path || newFolder === path) return true;
+
+    const s = selected.value;
+    const selNote = s?.kind === "note" ? s : null;
+    const selFolder = s?.kind === "folder" ? s : null;
+    const selFolderCur = selFolder
+        ? selFolder.folder ? `${selFolder.folder}/${selFolder.name}` : selFolder.name
+        : "";
+    const noteAffected = !!selNote &&
+        (selNote.folder === path || selNote.folder.startsWith(path + "/"));
+    const folderAffected = !!selFolder &&
+        (selFolderCur === path || selFolderCur.startsWith(path + "/"));
+    // 打开的是子树内笔记且有未保存内容：先保存再移动，否则移走后文件路径变了会丢改动
+    if (noteAffected && dirty.value) {
+        await saveNow();
+        if (dirty.value) return false;
+    }
+    try {
+        await api.NoteFolderMove(path, parent);
+        await refreshTree();
+        if (selNote && noteAffected) {
+            const rest = selNote.folder.slice(path.length + 1);
+            await selectNote(newFolder ? `${newFolder}/${rest}` : rest, selNote.name);
+        } else if (selFolder && folderAffected) {
+            const cur = selFolder.folder ? `${selFolder.folder}/${selFolder.name}` : selFolder.name;
+            const rest = cur.slice(path.length + 1);
+            const nf = newFolder ? `${newFolder}/${rest}` : rest;
+            const nfParent = nf.includes("/") ? nf.slice(0, nf.lastIndexOf("/")) : "";
+            const nfName = nf.slice(nf.lastIndexOf("/") + 1);
+            selected.value = { kind: "folder", folder: nfParent, name: nfName };
+        }
+        return true;
+    } catch (err) {
+        toast(`移动失败：${errorText(err)}`, "error");
+        return false;
+    }
+}
+
 /** moveSelected 移动当前选中的笔记到目标文件夹（"" = 根目录）；返回是否成功。 */
 export async function moveSelected(newFolder: string): Promise<boolean> {
     const s = selected.value;

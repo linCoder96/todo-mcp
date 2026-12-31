@@ -69,6 +69,12 @@ func (s *TaskService) NoteFolderCreate(folder, name string) error {
 	return nil
 }
 
+// NoteFolderMove 移动文件夹（含子树）到新父目录。path 是文件夹相对路径
+// （如 "a/b"），newParent 是目标父目录（"" = 根目录）。
+func (s *TaskService) NoteFolderMove(path, newParent string) error {
+	return s.repo.MoveFolder(path, newParent)
+}
+
 // NoteFolderRename 重命名文件夹。
 func (s *TaskService) NoteFolderRename(folder, name, newName string) error {
 	if err := s.repo.RenameFolder(folder, name, newName); err != nil {

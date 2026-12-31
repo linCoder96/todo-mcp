@@ -15,11 +15,14 @@ import { bytesToBase64, classifyPaste, fileToBytes, MAX_PASTE_BYTES } from "../c
 import { renderNoteMD } from "../markdown";
 import {
     countStats,
+    decodeFolderDrag,
     decodeNoteDrag,
+    encodeFolderDrag,
     encodeNoteDrag,
     filterNoteTree,
     flattenFolderOptions,
     noteRefToken,
+    remapCollapsedPaths,
     collectFolderNotes,
     NOTE_DRAG_MIME,
     noteRel,
@@ -37,6 +40,7 @@ import {
     deleteMultiSelected,
     deleteSelected,
     matched,
+    moveFolderTo,
     moveMultiSelected,
     moveNoteTo,
     moveSelected,
@@ -114,6 +118,40 @@ function toggleCollapse(path: string): void {
     if (next.has(path)) next.delete(path);
     else next.add(path);
     collapsed.value = next;
+}
+
+/** allFolderPaths 当前树全部文件夹相对路径（含空文件夹），供「全部折叠」使用。 */
+const allFolderPaths = computed<string[]>(() => {
+    const out: string[] = [];
+    const walk = (nodes: NoteNode[]) => {
+        for (const n of nodes) {
+            if (n.type === "folder") {
+                out.push(n.path);
+                walk(n.children);
+            }
+        }
+    };
+    walk(treeNodes.value);
+    return out;
+});
+
+/** toggleAllCollapse 一键折叠/展开全部文件夹：有任一折叠则全部展开，否则全部折叠。 */
+function toggleAllCollapse(): void {
+    collapsed.value = collapsed.value.size > 0 ? new Set() : new Set(allFolderPaths.value);
+}
+
+/** remapCollapsedAfterMove 文件夹移动成功后，把折叠集合里的旧子树路径换算到新前缀
+ *  （否则旧路径残留导致错误的折叠状态与「全部展开」计数）。 */
+function remapCollapsedAfterMove(movedPath: string, newParent: string): void {
+    const name = movedPath.includes("/") ? movedPath.slice(movedPath.lastIndexOf("/") + 1) : movedPath;
+    const newFolder = newParent ? `${newParent}/${name}` : name;
+    collapsed.value = remapCollapsedPaths(collapsed.value, movedPath, newFolder);
+}
+
+/** showTitleIfOverflow 标题超长时悬浮展示全名：只在被 ellipsis 截断时设 title。 */
+function showTitleIfOverflow(e: MouseEvent): void {
+    const el = e.currentTarget as HTMLElement;
+    el.title = el.scrollWidth > el.clientWidth ? (el.textContent ?? "") : "";
 }
 
 const rows = computed<TreeRow[]>(() => {
@@ -429,13 +467,13 @@ const dragging = ref(false);
 // null = 无；"__root__" = 树空白处（移到根目录）；其余 = 文件夹相对路径。
 const dragOver = ref<string | null>(null);
 
-function isNoteDrag(e: DragEvent): boolean {
+function isTreeDrag(e: DragEvent): boolean {
     return Array.from(e.dataTransfer?.types ?? []).includes(NOTE_DRAG_MIME);
 }
 
-/** acceptNoteDrag 只认内部笔记拖拽：dragover 上 preventDefault 才允许 drop。 */
-function acceptNoteDrag(e: DragEvent): boolean {
-    if (!dragging.value || !isNoteDrag(e)) return false;
+/** acceptTreeDrag 只认树内笔记/文件夹拖拽：dragover 上 preventDefault 才允许 drop。 */
+function acceptTreeDrag(e: DragEvent): boolean {
+    if (!dragging.value || !isTreeDrag(e)) return false;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
     return true;
@@ -450,13 +488,21 @@ function onNoteDragStart(row: Extract<TreeRow, { kind: "note" }>, e: DragEvent):
     e.dataTransfer.setData("text/plain", row.name);
 }
 
-function onNoteDragEnd(): void {
+function onFolderDragStart(row: Extract<TreeRow, { kind: "folder" }>, e: DragEvent): void {
+    dragging.value = true;
+    if (!e.dataTransfer) return;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData(NOTE_DRAG_MIME, encodeFolderDrag(row.path));
+    e.dataTransfer.setData("text/plain", row.name);
+}
+
+function onTreeDragEnd(): void {
     dragging.value = false;
     dragOver.value = null;
 }
 
 function onFolderDragOver(row: Extract<TreeRow, { kind: "folder" }>, e: DragEvent): void {
-    if (!acceptNoteDrag(e)) return;
+    if (!acceptTreeDrag(e)) return;
     e.stopPropagation();
     dragOver.value = row.path;
 }
@@ -469,38 +515,58 @@ function onFolderDragLeave(row: Extract<TreeRow, { kind: "folder" }>, e: DragEve
 }
 
 async function onFolderDrop(row: Extract<TreeRow, { kind: "folder" }>, e: DragEvent): Promise<void> {
-    if (!acceptNoteDrag(e)) return;
+    if (!acceptTreeDrag(e)) return;
     e.stopPropagation();
-    const payload = decodeNoteDrag(e.dataTransfer?.getData(NOTE_DRAG_MIME) ?? "");
+    const raw = e.dataTransfer?.getData(NOTE_DRAG_MIME) ?? "";
     dragging.value = false;
     dragOver.value = null;
-    if (!payload) return;
-    if (payload.folder === row.path) {
+    const folder = decodeFolderDrag(raw);
+    if (folder) {
+        if (folder.path === row.path || row.path.startsWith(folder.path + "/")) {
+            toast("不能移动到自身或其子文件夹", "error");
+            return;
+        }
+        if (await moveFolderTo(folder.path, row.path)) remapCollapsedAfterMove(folder.path, row.path);
+        return;
+    }
+    const note = decodeNoteDrag(raw);
+    if (!note) return;
+    if (note.folder === row.path) {
         toast("笔记已在该文件夹", "ok");
         return;
     }
-    await moveNoteTo(payload, row.path);
+    await moveNoteTo(note, row.path);
 }
 
 /** 树空白处（含笔记行冒泡）：drop = 移到根目录。 */
 function onTreeDragOver(e: DragEvent): void {
-    if (!acceptNoteDrag(e)) return;
+    if (!acceptTreeDrag(e)) return;
     e.stopPropagation();
     dragOver.value = "__root__";
 }
 
 async function onTreeDrop(e: DragEvent): Promise<void> {
-    if (!acceptNoteDrag(e)) return;
+    if (!acceptTreeDrag(e)) return;
     e.stopPropagation();
-    const payload = decodeNoteDrag(e.dataTransfer?.getData(NOTE_DRAG_MIME) ?? "");
+    const raw = e.dataTransfer?.getData(NOTE_DRAG_MIME) ?? "";
     dragging.value = false;
     dragOver.value = null;
-    if (!payload) return;
-    if (payload.folder === "") {
+    const folder = decodeFolderDrag(raw);
+    if (folder) {
+        if (folder.path === "") {
+            toast("文件夹已在根目录", "ok");
+            return;
+        }
+        if (await moveFolderTo(folder.path, "")) remapCollapsedAfterMove(folder.path, "");
+        return;
+    }
+    const note = decodeNoteDrag(raw);
+    if (!note) return;
+    if (note.folder === "") {
         toast("笔记已在根目录", "ok");
         return;
     }
-    await moveNoteTo(payload, "");
+    await moveNoteTo(note, "");
 }
 
 async function uploadImages(files: File[]): Promise<void> {
@@ -573,6 +639,11 @@ onBeforeUnmount(() => {
             <div class="side-actions">
                 <button class="small primary" @click="createNote">＋ 新建笔记</button>
                 <button class="small ghost" @click="createFolder">＋ 新建文件夹</button>
+                <button
+                    class="small ghost icon-btn"
+                    :title="collapsed.size > 0 ? '全部展开' : '全部折叠'"
+                    @click="toggleAllCollapse"
+                >{{ collapsed.size > 0 ? "⊞" : "⊟" }}</button>
                 <button class="small ghost icon-btn" title="刷新目录" @click="refreshTree">↻</button>
             </div>
             <input
@@ -595,8 +666,11 @@ onBeforeUnmount(() => {
                         class="tree-row folder-row"
                         :class="{ selected: isFolderSelected(row), 'drop-target': dragOver === row.path }"
                         :style="{ paddingLeft: 6 + row.depth * 14 + 'px' }"
+                        draggable="true"
                         @click="onFolderRowClick(row)"
                         @contextmenu="onRowContextmenu(row, $event)"
+                        @dragstart="onFolderDragStart(row, $event)"
+                        @dragend="onTreeDragEnd"
                         @dragover="onFolderDragOver(row, $event)"
                         @dragleave="onFolderDragLeave(row, $event)"
                         @drop="onFolderDrop(row, $event)"
@@ -607,7 +681,7 @@ onBeforeUnmount(() => {
                         <svg class="row-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                             <path d="M2.5 6.5a1.5 1.5 0 0 1 1.5-1.5h3.4l1.5 2h7.1a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" />
                         </svg>
-                        <span class="row-name">{{ row.name }}</span>
+                        <span class="row-name" @mouseenter="showTitleIfOverflow">{{ row.name }}</span>
                         <span class="row-count">{{ row.count }}</span>
                     </div>
                     <div
@@ -619,13 +693,13 @@ onBeforeUnmount(() => {
                         @click="onNoteRowClick(row, $event)"
                         @contextmenu="onRowContextmenu(row, $event)"
                         @dragstart="onNoteDragStart(row, $event)"
-                        @dragend="onNoteDragEnd"
+                        @dragend="onTreeDragEnd"
                     >
                         <svg class="row-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                             <path d="M5 2.5h6.5L15.5 6.5V17a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z" />
                             <path d="M11 2.5v4h4" />
                         </svg>
-                        <span class="row-name">{{ row.name }}</span>
+                        <span class="row-name" @mouseenter="showTitleIfOverflow">{{ row.name }}</span>
                     </div>
                 </template>
                 <div v-if="rows.length === 0" class="tree-empty">

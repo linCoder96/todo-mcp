@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
     collectFolderNotes,
     countStats,
+    decodeFolderDrag,
     decodeNoteDrag,
+    encodeFolderDrag,
     encodeNoteDrag,
     filterNoteTree,
     flattenFolderOptions,
@@ -12,6 +14,7 @@ import {
     noteRel,
     noteRefToken,
     parseNoteTree,
+    remapCollapsedPaths,
     NOTE_DRAG_MIME,
     type NoteNode,
 } from "../note-logic";
@@ -183,9 +186,18 @@ describe("flattenFolderOptions", () => {
 });
 
 describe("笔记拖拽载荷", () => {
-    it("编码解码往返一致（含根目录空 folder）", () => {
-        expect(decodeNoteDrag(encodeNoteDrag("a/b", "笔记"))).toEqual({ folder: "a/b", name: "笔记" });
-        expect(decodeNoteDrag(encodeNoteDrag("", "根笔记"))).toEqual({ folder: "", name: "根笔记" });
+    it("笔记编解码往返一致（含根目录空 folder，带 kind 判别）", () => {
+        expect(decodeNoteDrag(encodeNoteDrag("a/b", "笔记"))).toEqual({ kind: "note", folder: "a/b", name: "笔记" });
+        expect(decodeNoteDrag(encodeNoteDrag("", "根笔记"))).toEqual({ kind: "note", folder: "", name: "根笔记" });
+    });
+
+    it("文件夹编解码往返一致（含子树路径）", () => {
+        expect(decodeFolderDrag(encodeFolderDrag("a/b/c"))).toEqual({ kind: "folder", path: "a/b/c" });
+    });
+
+    it("类型不串：笔记载荷不解出文件夹，反之亦然", () => {
+        expect(decodeFolderDrag(encodeNoteDrag("a", "n"))).toBeNull();
+        expect(decodeNoteDrag(encodeFolderDrag("a/b"))).toBeNull();
     });
 
     it("非法载荷返回 null", () => {
@@ -193,10 +205,32 @@ describe("笔记拖拽载荷", () => {
         expect(decodeNoteDrag("[1,2]")).toBeNull();
         expect(decodeNoteDrag(JSON.stringify({ folder: 1, name: "x" }))).toBeNull();
         expect(decodeNoteDrag(JSON.stringify({ folder: "a", name: "" }))).toBeNull();
+        expect(decodeFolderDrag("不是 JSON")).toBeNull();
+        expect(decodeFolderDrag(JSON.stringify({ path: "" }))).toBeNull();
+        expect(decodeFolderDrag(JSON.stringify({ kind: "note", path: "a" }))).toBeNull();
     });
 
     it("MIME 用自定义命名空间，避免与图片文件拖拽互扰", () => {
         expect(NOTE_DRAG_MIME).toBe("application/x-todo-note");
+    });
+});
+
+describe("remapCollapsedPaths 移动后折叠集合换算", () => {
+    it("被移动文件夹与其子孙路径换算到新前缀", () => {
+        expect(remapCollapsedPaths(new Set(["a/b", "a/b/c", "x"]), "a/b", "c/b")).toEqual(
+            new Set(["c/b", "c/b/c", "x"]),
+        );
+    });
+
+    it("移到根目录（新路径无前缀）", () => {
+        expect(remapCollapsedPaths(new Set(["top/b", "top/b/c"]), "top/b", "b")).toEqual(
+            new Set(["b", "b/c"]),
+        );
+    });
+
+    it("空集合保持为空；无相关路径原样保留", () => {
+        expect(remapCollapsedPaths(new Set(), "a", "b")).toEqual(new Set());
+        expect(remapCollapsedPaths(new Set(["ab", "a2"]), "a", "z")).toEqual(new Set(["ab", "a2"]));
     });
 });
 

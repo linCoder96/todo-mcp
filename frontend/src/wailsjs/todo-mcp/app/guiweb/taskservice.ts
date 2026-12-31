@@ -554,6 +554,14 @@ export function NoteFolderDelete(folder: string, name: string): $CancellableProm
 }
 
 /**
+ * NoteFolderMove 移动文件夹（含子树）到新父目录。path 是文件夹相对路径
+ * （如 "a/b"），newParent 是目标父目录（"" = 根目录）。
+ */
+export function NoteFolderMove(path: string, newParent: string): $CancellablePromise<void> {
+    return $Call.ByID(1241901279, path, newParent);
+}
+
+/**
  * NoteFolderRename 重命名文件夹。
  */
 export function NoteFolderRename(folder: string, name: string, newName: string): $CancellablePromise<void> {

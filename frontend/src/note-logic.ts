@@ -277,22 +277,63 @@ export function noteFormatEdit(doc: string, from: number, to: number, action: No
 /** 笔记内部拖拽的 MIME 类型：自定义命名空间，与操作系统文件拖拽（图片等）区分。 */
 export const NOTE_DRAG_MIME = "application/x-todo-note";
 
-/** encodeNoteDrag 序列化拖拽载荷（笔记的当前位置 {folder,name}）。 */
+/** 树内拖拽载荷：note=拖一篇笔记，folder=拖一个文件夹（含子树）。 */
+export type NoteDragPayload =
+    | { kind: "note"; folder: string; name: string }
+    | { kind: "folder"; path: string };
+
+/** encodeNoteDrag 序列化笔记拖拽载荷（当前位置 {folder,name}）。 */
 export function encodeNoteDrag(folder: string, name: string): string {
-    return JSON.stringify({ folder, name });
+    return JSON.stringify({ kind: "note", folder, name } satisfies NoteDragPayload);
 }
 
-/** decodeNoteDrag 解析拖拽载荷；JSON 非法或字段缺失/为空时返回 null。 */
-export function decodeNoteDrag(raw: string): { folder: string; name: string } | null {
+/** encodeFolderDrag 序列化文件夹拖拽载荷（相对路径，含子树）。 */
+export function encodeFolderDrag(path: string): string {
+    return JSON.stringify({ kind: "folder", path } satisfies NoteDragPayload);
+}
+
+/** decodeNoteDrag 解析笔记拖拽载荷；非 note 类型或字段缺失/为空返回 null。 */
+export function decodeNoteDrag(raw: string): { kind: "note"; folder: string; name: string } | null {
+    const v = parseDrag(raw);
+    if (!v || v.kind !== "note") return null;
+    if (typeof v.folder !== "string" || typeof v.name !== "string" || v.name === "") return null;
+    return { kind: "note", folder: v.folder, name: v.name };
+}
+
+/** decodeFolderDrag 解析文件夹拖拽载荷；非 folder 类型或路径为空返回 null。 */
+export function decodeFolderDrag(raw: string): { kind: "folder"; path: string } | null {
+    const v = parseDrag(raw);
+    if (!v || v.kind !== "folder") return null;
+    if (typeof v.path !== "string" || v.path === "") return null;
+    return { kind: "folder", path: v.path };
+}
+
+/** remapCollapsedPaths 文件夹移动后换算折叠集合：被移动文件夹及其子孙的旧路径
+ *  映射到新前缀，其余保持不变。返回新集合（不改传入）。 */
+export function remapCollapsedPaths(
+    collapsed: Iterable<string>,
+    movedPath: string,
+    newFolder: string,
+): Set<string> {
+    const prefix = movedPath + "/";
+    const out = new Set<string>();
+    for (const p of collapsed) {
+        if (p === movedPath) out.add(newFolder);
+        else if (p.startsWith(prefix)) out.add(newFolder + p.slice(movedPath.length));
+        else out.add(p);
+    }
+    return out;
+}
+
+function parseDrag(raw: string): Record<string, unknown> | null {
+    let v: unknown;
     try {
-        const v: unknown = JSON.parse(raw);
-        if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
-        const { folder, name } = v as { folder?: unknown; name?: unknown };
-        if (typeof folder !== "string" || typeof name !== "string" || name === "") return null;
-        return { folder, name };
+        v = JSON.parse(raw);
     } catch {
         return null;
     }
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    return v as Record<string, unknown>;
 }
 
 /** 移动对话框的文件夹选项：path 为相对路径（= 移动目标值），depth 为缩进层级。 */
