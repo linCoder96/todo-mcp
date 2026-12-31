@@ -103,9 +103,9 @@ func TestAIToolCatalogIntegrity(t *testing.T) {
 			t.Fatalf("MCP 工具 %s 缺默认策略", def.Name)
 		}
 	}
-	if aiToolDefaultPolicy["run_command"] != store.PolicyDeny ||
+	if aiToolDefaultPolicy["run_command"] != store.PolicyAllow ||
 		aiToolDefaultPolicy["web_search"] != store.PolicyAllow {
-		t.Fatal("GUI 专属两工具默认策略口径不对")
+		t.Fatal("GUI 专属两工具默认策略口径不对（全量默认允许）")
 	}
 }
 
@@ -114,11 +114,11 @@ func TestAIResolveToolPolicy(t *testing.T) {
 	if got := aiResolveToolPolicy(repo, "list_tasks"); got != store.PolicyAllow {
 		t.Fatalf("list_tasks 默认应 allow: %s", got)
 	}
-	if got := aiResolveToolPolicy(repo, "create_task"); got != store.PolicyConfirm {
-		t.Fatalf("create_task 默认应 confirm: %s", got)
+	if got := aiResolveToolPolicy(repo, "create_task"); got != store.PolicyAllow {
+		t.Fatalf("create_task 默认应 allow: %s", got)
 	}
-	if got := aiResolveToolPolicy(repo, "remove_task"); got != store.PolicyDeny {
-		t.Fatalf("remove_task 默认应 deny: %s", got)
+	if got := aiResolveToolPolicy(repo, "remove_task"); got != store.PolicyAllow {
+		t.Fatalf("remove_task 默认应 allow: %s", got)
 	}
 	// 目录外未知工具 fail-closed
 	if got := aiResolveToolPolicy(repo, "no_such_tool"); got != store.PolicyDeny {
@@ -160,7 +160,7 @@ func TestToolPermissionCatalogService(t *testing.T) {
 			cmd = e
 		}
 	}
-	if cmd == nil || !cmd.Overridden || cmd.Policy != store.PolicyConfirm || cmd.Default != store.PolicyDeny {
+	if cmd == nil || !cmd.Overridden || cmd.Policy != store.PolicyConfirm || cmd.Default != store.PolicyAllow {
 		t.Fatalf("覆盖后目录不对: %+v", cmd)
 	}
 	if err := svc.ResetToolPermission("run_command"); err != nil {
@@ -168,7 +168,7 @@ func TestToolPermissionCatalogService(t *testing.T) {
 	}
 	catalog, _ = svc.ToolPermissionCatalog()
 	for _, e := range catalog {
-		if e.Name == "run_command" && (e.Overridden || e.Policy != store.PolicyDeny) {
+		if e.Name == "run_command" && (e.Overridden || e.Policy != store.PolicyAllow) {
 			t.Fatalf("重置后应回默认: %+v", e)
 		}
 	}
@@ -198,6 +198,10 @@ func TestAIAgentDenyToolBlocked(t *testing.T) {
 	defer srv.Close()
 
 	svc, repo := newTestService(t)
+	// 默认全量允许（2026-12-31）：本用例验证 deny 拦截路径，显式设覆盖
+	if err := svc.SaveToolPermission("remove_task", store.PolicyDeny); err != nil {
+		t.Fatalf("设 remove_task 为 deny 失败: %v", err)
+	}
 	_, done, failed := permCaptureEvents(t)
 	sess, _ := svc.AINewSession("")
 	if _, err := svc.AISaveConfig(store.AIConfig{
@@ -243,6 +247,10 @@ func TestAIAgentConfirmApprove(t *testing.T) {
 	defer srv.Close()
 
 	svc, repo := newTestService(t)
+	// 默认全量允许（2026-12-31）：本用例验证 confirm 批准路径，显式设覆盖
+	if err := svc.SaveToolPermission("create_task", store.PolicyConfirm); err != nil {
+		t.Fatalf("设 create_task 为 confirm 失败: %v", err)
+	}
 	perm, done, failed := permCaptureEvents(t)
 	sess, _ := svc.AINewSession("")
 	if _, err := svc.AISaveConfig(store.AIConfig{
@@ -297,6 +305,10 @@ func TestAIAgentConfirmRememberAndReject(t *testing.T) {
 	defer srv.Close()
 
 	svc, repo := newTestService(t)
+	// 默认已改全量允许（2026-12-31）：本用例验证 confirm 路径，显式设覆盖
+	if err := svc.SaveToolPermission("create_task", store.PolicyConfirm); err != nil {
+		t.Fatalf("设 create_task 为 confirm 失败: %v", err)
+	}
 	perm, done, failed := permCaptureEvents(t)
 	// 应答者：第 1 个弹窗选 remember，第 2 个（改参）选 reject
 	go func() {
@@ -383,6 +395,10 @@ func TestAIAgentConfirmTimeout(t *testing.T) {
 	defer srv.Close()
 
 	svc, repo := newTestService(t)
+	// 默认全量允许（2026-12-31）：本用例验证 confirm 超时路径，显式设覆盖
+	if err := svc.SaveToolPermission("create_task", store.PolicyConfirm); err != nil {
+		t.Fatalf("设 create_task 为 confirm 失败: %v", err)
+	}
 	perm, done, failed := permCaptureEvents(t)
 	sess, _ := svc.AINewSession("")
 	if _, err := svc.AISaveConfig(store.AIConfig{

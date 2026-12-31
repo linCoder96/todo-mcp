@@ -49,27 +49,16 @@ var aiToolCategory = map[string]string{
 	ai.CommandToolName:  "GUI 专属",
 }
 
-// aiToolDefaultPolicy 默认策略（圆桌会议主席裁定）：只读 allow、普通写
-// confirm、删除/批量/run_command deny；web_search 只读 allow。与 MCP 工具
-// 注解同源：readOnlyHint → allow，destructiveHint → deny，中性 → confirm。
-var aiToolDefaultPolicy = map[string]string{
-	"list_tasks": store.PolicyAllow, "list_comments": store.PolicyAllow,
-	"list_fields": store.PolicyAllow, "get_stats": store.PolicyAllow,
-	"list_notes": store.PolicyAllow, "get_note": store.PolicyAllow,
-	"search_notes": store.PolicyAllow, ai.SearchToolName: store.PolicyAllow,
-	"create_task": store.PolicyConfirm, "update_task": store.PolicyConfirm,
-	"start_task": store.PolicyConfirm, "complete_task": store.PolicyConfirm,
-	"reopen_task": store.PolicyConfirm, "archive_task": store.PolicyConfirm,
-	"unarchive_task": store.PolicyConfirm, "create_field": store.PolicyConfirm,
-	"update_field": store.PolicyConfirm, "attach_image": store.PolicyConfirm,
-	"attach_file": store.PolicyConfirm, "attach_file_ref": store.PolicyConfirm,
-	"add_comment": store.PolicyConfirm, "create_note": store.PolicyConfirm,
-	"update_note": store.PolicyConfirm, "remove_note": store.PolicyConfirm,
-	"remove_task": store.PolicyDeny, "remove_field": store.PolicyDeny,
-	"remove_image": store.PolicyDeny, "remove_file": store.PolicyDeny,
-	"batch_create": store.PolicyDeny, "batch_update": store.PolicyDeny,
-	"batch_complete": store.PolicyDeny, ai.CommandToolName: store.PolicyDeny,
-}
+// aiToolDefaultPolicy 默认策略（2026-12-31 用户拍板）：全部工具默认「允许」，
+// 需要收紧的在设置页逐工具覆盖为需确认/禁止。目录键集合为唯一来源——
+// 新增工具自动默认允许，不会因漏配而 fail-closed（目录外的未知工具仍 deny）。
+var aiToolDefaultPolicy = func() map[string]string {
+	m := make(map[string]string, len(aiToolCategory))
+	for name := range aiToolCategory {
+		m[name] = store.PolicyAllow
+	}
+	return m
+}()
 
 // aiToolNoRemember 「本会话记住」不可用的工具：物理删除、批量、本机命令——
 // 即便被调成 confirm 也必须每次弹窗（圆桌会议：删除/批量/命令每次确认）。
@@ -168,7 +157,13 @@ func aiArgsHash(args string) string {
 // aiGateToolCall 一次工具调用的准入裁决。返回（命中策略, 决策, 是否放行,
 // 拒绝回喂文本）：放行为 true 时回喂文本为空串，调用方继续执行；为 false
 // 时回喂文本直接作为 tool 结果回喂模型（不中断回合，模型可告知用户）。
-func aiGateToolCall(ctx context.Context, repo *store.TaskRepo, sessionID string, call ai.ToolCall) (string, string, bool, string) {
+func aiGateToolCall(ctx context.Context, repo *store.TaskRepo, sessionID string, call ai.ToolCall, runCommand bool) (string, string, bool, string) {
+	// 开关关闭的 run_command 一律禁止（独立于权限策略）：能力开关未开 ≠
+	// 权限放行，默认允许只放开闸门，不放开未开启的能力。
+	if call.Name == ai.CommandToolName && !runCommand {
+		return store.PolicyDeny, store.DecisionBlocked, false,
+			"工具调用被禁止: run_command（设置页「可执行命令」开关未开启）"
+	}
 	policy := aiResolveToolPolicy(repo, call.Name)
 	switch policy {
 	case store.PolicyAllow:

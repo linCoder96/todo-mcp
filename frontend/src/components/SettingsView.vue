@@ -1046,11 +1046,11 @@ function openOfficialSite() {
                     <div v-for="entry in group.items" :key="entry.name" class="perm-row">
                         <span class="perm-name" :title="entry.name">{{ entry.name }}</span>
                         <span class="perm-desc" :title="entry.description">{{ entry.description }}</span>
-                        <div class="theme-seg ai-seg" role="radiogroup" :aria-label="`${entry.name} 策略`">
+                        <div class="theme-seg perm-seg" role="radiogroup" :aria-label="`${entry.name} 策略`">
                             <button
                                 v-for="p in TOOL_POLICIES"
                                 :key="p.value"
-                                class="theme-seg-item ai-seg-item"
+                                class="theme-seg-item perm-seg-item"
                                 :class="{ active: entry.policy === p.value }"
                                 role="radio"
                                 :aria-checked="entry.policy === p.value"
@@ -1702,11 +1702,46 @@ function openOfficialSite() {
     .progress-fill.indeterminate { animation: none; width: 100%; opacity: 0.5; }
 }
 
-/* 工具权限分区：分组列表 + 行内三态分段（复用 theme-seg） */
-.perm-group { margin-bottom: 14px; }
-.perm-group-title { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.perm-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 12.5px; }
-.perm-name { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.perm-desc { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.perm-reset { flex-shrink: 0; }
+/* 工具权限分区：紧凑连接式三态分段 + 规整栅格（不复用外观大胶囊） */
+.perm-group { margin-bottom: 16px; max-width: 880px; }
+.perm-group-title {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+}
+.perm-row {
+    display: grid;
+    grid-template-columns: 160px minmax(0, 1fr) 172px auto;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+}
+.perm-row:hover { background: var(--hover); }
+.perm-name {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.perm-desc { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 权限行三态分段：窄连接式（三段等分 172px 整体），不复用共享的 .ai-seg */
+.perm-seg { width: 172px; padding: 2px; gap: 0; border-radius: 8px; }
+.perm-seg-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    flex: 1 1 0;
+    padding: 3px 6px;
+    font-size: 11.5px;
+    border-radius: 6px;
+}
+.perm-seg-item + .perm-seg-item { margin-left: 2px; }
+.perm-reset { flex-shrink: 0; padding: 2px 8px; font-size: 11px; }
 </style>

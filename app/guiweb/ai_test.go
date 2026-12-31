@@ -657,7 +657,7 @@ func TestAIAgentToolLoop(t *testing.T) {
 	notifyCount := 0
 	svc.notify = func() { mu.Lock(); notifyCount++; mu.Unlock() }
 	_, done, failed := aiCaptureEvents(t)
-	autoApprovePermissions(t, svc) // create_task 默认 confirm，自动批准穿过闸门
+	autoApprovePermissions(t, svc) // create_task 默认 allow，显式覆盖走覆盖路径
 
 	sess, _ := svc.AINewSession("")
 	if _, err := svc.AISaveConfig(store.AIConfig{
@@ -758,7 +758,7 @@ func TestAIAgentToolErrorFeedsBack(t *testing.T) {
 
 	svc, repo := newTestService(t)
 	_, done, failed := aiCaptureEvents(t)
-	autoApprovePermissions(t, svc) // complete_task 默认 confirm，自动批准穿过闸门
+	autoApprovePermissions(t, svc) // complete_task 默认 allow，显式覆盖走覆盖路径
 	if _, err := svc.AISaveConfig(store.AIConfig{
 		Protocol: store.AIProtocolOpenAI, BaseURL: srv.URL, Model: "m",
 	}); err != nil {

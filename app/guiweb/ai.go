@@ -497,7 +497,7 @@ func aiInvokeTool(ctx context.Context, repo *store.TaskRepo, defs []*mcp.ToolDef
 		"sessionId": sessionID, "callId": call.ID, "name": call.Name,
 		"args": call.Arguments, "phase": "start",
 	})
-	policy, decision, proceed, denyText := aiGateToolCall(ctx, repo, sessionID, call)
+	policy, decision, proceed, denyText := aiGateToolCall(ctx, repo, sessionID, call, runCommand)
 	var text string
 	ok := false
 	if proceed {
