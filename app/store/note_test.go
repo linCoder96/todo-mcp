@@ -199,6 +199,101 @@ func TestNoteRenameMoveDelete(t *testing.T) {
 	}
 }
 
+func TestMoveFolder(t *testing.T) {
+	repo := newNoteRepo(t)
+
+	// 造树：a/ 下 b/（含笔记 x.md 与空子目录 c/），另有 top/ 与 root 笔记
+	if err := repo.CreateFolder("", "a"); err != nil {
+		t.Fatalf("建 a 失败: %v", err)
+	}
+	if err := repo.CreateFolder("a", "b"); err != nil {
+		t.Fatalf("建 a/b 失败: %v", err)
+	}
+	if err := repo.CreateFolder("a/b", "c"); err != nil {
+		t.Fatalf("建 a/b/c 失败: %v", err)
+	}
+	if err := repo.CreateFolder("", "top"); err != nil {
+		t.Fatalf("建 top 失败: %v", err)
+	}
+	if _, err := repo.CreateNote("a/b", "x", "# x"); err != nil {
+		t.Fatalf("写 a/b/x.md 失败: %v", err)
+	}
+	if _, err := repo.CreateNote("", "root", "# root"); err != nil {
+		t.Fatalf("写根笔记失败: %v", err)
+	}
+
+	// ① 移动 a/b → top/：子树笔记与空子目录 c/ 一并迁走
+	if err := repo.MoveFolder("a/b", "top"); err != nil {
+		t.Fatalf("移动 a/b 到 top 失败: %v", err)
+	}
+	tree, err := repo.ListNoteTree()
+	if err != nil {
+		t.Fatalf("读树失败: %v", err)
+	}
+	if !contains(tree.Folders, "top/b") || !contains(tree.Folders, "top/b/c") {
+		t.Fatalf("移动后子树路径不对: %+v", tree.Folders)
+	}
+	if contains(tree.Folders, "a/b") || contains(tree.Folders, "a/b/c") {
+		t.Fatalf("原路径应消失: %+v", tree.Folders)
+	}
+	content, err := repo.ReadNote("top/b", "x")
+	if err != nil || !strings.Contains(content, "# x") {
+		t.Fatalf("移动后笔记读不到: %v %q", err, content)
+	}
+
+	// ② 移到根目录
+	if err := repo.MoveFolder("top/b", ""); err != nil {
+		t.Fatalf("移到根目录失败: %v", err)
+	}
+	tree, _ = repo.ListNoteTree()
+	if !contains(tree.Folders, "b") || !contains(tree.Folders, "b/c") {
+		t.Fatalf("移到根后路径不对: %+v", tree.Folders)
+	}
+
+	// ②' 原地移动（如拖到自身所在父目录）= 无操作成功
+	if err := repo.MoveFolder("b", ""); err != nil {
+		t.Fatalf("原地移动应无操作成功，实际 %v", err)
+	}
+	if err := repo.MoveFolder("b", "b"); err == nil {
+		t.Fatalf("移到自身仍应报错")
+	}
+
+	// ③ 非法目标：自身、子孙、根目录、不存在
+	cases := []struct {
+		name, path, parent string
+	}{
+		{"移到自身", "b", "b"},
+		{"移到子孙", "b", "b/c"},
+		{"移根目录", "", ""},
+		{"源不存在", "nope", ""},
+	}
+	for _, c := range cases {
+		if err := repo.MoveFolder(c.path, c.parent); err == nil {
+			t.Fatalf("%s 应报错", c.name)
+		}
+	}
+
+	// ④ 同名目标：根与 top 下各有一个 dup，把根 dup 移到 top → 报已存在同名
+	if err := repo.CreateFolder("", "dup"); err != nil {
+		t.Fatalf("建根 dup 失败: %v", err)
+	}
+	if err := repo.CreateFolder("top", "dup"); err != nil {
+		t.Fatalf("建 top/dup 失败: %v", err)
+	}
+	if err := repo.MoveFolder("dup", "top"); err == nil || !strings.Contains(err.Error(), "同名") {
+		t.Fatalf("同名目标应报已存在，实际 %v", err)
+	}
+}
+
+func contains(ss []string, s string) bool {
+	for _, v := range ss {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
 func TestNoteFolderOps(t *testing.T) {
 	repo := newNoteRepo(t)
 

@@ -475,6 +475,70 @@ func (r *TaskRepo) RenameFolder(folder, name, newName string) error {
 	return nil
 }
 
+// MoveFolder 移动整个文件夹（含子树）到新父目录。path 是文件夹相对路径
+// （如 "a/b"），newParent 是目标父目录相对路径（"" = 根目录）。
+// 禁止移动到自身或其子孙目录（会形成环）；目标下已存在同名文件夹报错。
+func (r *TaskRepo) MoveFolder(path, newParent string) error {
+	root, err := r.NotesDir()
+	if err != nil {
+		return err
+	}
+	segs, err := sanitizeFolder(path)
+	if err != nil {
+		return err
+	}
+	if len(segs) == 0 {
+		return errors.New("不能移动根目录")
+	}
+	np, err := sanitizeFolder(newParent)
+	if err != nil {
+		return err
+	}
+	// 目标父目录是自身或子孙 → 移动后文件夹成了自己的子孙，路径成环
+	if len(np) >= len(segs) {
+		same := true
+		for i := range segs {
+			if np[i] != segs[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return errors.New("不能移动到自身或其子文件夹")
+		}
+	}
+	name := segs[len(segs)-1]
+	src := filepath.Join(append([]string{root}, segs...)...)
+	dst := filepath.Join(append(append([]string{root}, np...), name)...)
+	if !pathWithin(src, root) || !pathWithin(dst, root) {
+		return errors.New("文件夹路径越界")
+	}
+	if info, err := os.Stat(src); err != nil {
+		if os.IsNotExist(err) {
+			return errors.New("文件夹不存在")
+		}
+		return fmt.Errorf("检查文件夹失败: %w", err)
+	} else if !info.IsDir() {
+		return errors.New("目标不是文件夹")
+	}
+	if filepath.Clean(src) == filepath.Clean(dst) {
+		return nil // 原地（如拖到自身所在父目录）：无操作
+	}
+	if _, err := os.Stat(dst); err == nil {
+		return errors.New("已存在同名文件夹")
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("检查目标失败: %w", err)
+	}
+	parent := filepath.Join(append([]string{root}, np...)...)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return fmt.Errorf("创建目标父目录失败: %w", err)
+	}
+	if err := os.Rename(src, dst); err != nil {
+		return fmt.Errorf("移动文件夹失败: %w", err)
+	}
+	return nil
+}
+
 // DeleteFolder 删除文件夹：整目录移入 <root>/.trash/<folder>/<name>-<毫秒>/。
 func (r *TaskRepo) DeleteFolder(folder, name string) error {
 	root, err := r.NotesDir()
