@@ -506,7 +506,7 @@ function onChildDialogKeydown(e: KeyboardEvent) {
 
 // ---------- 行右键菜单（2026-12-23；2026-12-28 增状态动作） ----------
 // 状态动作（开始/完成/重开）+ 添加子任务 / 设置定时 / 引用至助手；动作作用在右键的那条任务。
-type RowMenuItem = { label: string; act: () => void };
+type RowMenuItem = { label: string; act: () => void; danger?: boolean };
 const rowMenu = ref<{ x: number; y: number; task: Task } | null>(null);
 const MENU_W = 148;
 
@@ -525,6 +525,16 @@ const rowMenuItems = computed<RowMenuItem[]>(() => {
     if (canAddChild(t)) items.push({ label: "添加子任务…", act: () => openAddChildDialog(t) });
     items.push({ label: "定时…", act: () => toggleSchedule(t) });
     items.push({ label: "引用至助手", act: () => void referenceTaskInChat(t) });
+    // 右键删除（2026-12-31）：物理删除且父任务级联子任务，confirm 拦一道
+    // （与 SettingsView 的 window.confirm 先例一致；比行内按钮的两次点击更明确）。
+    items.push({
+        label: "删除",
+        danger: true,
+        act: () => {
+            if (!window.confirm(`删除任务「${t.Title}」？物理删除且不可恢复；若有子任务将一并删除。`)) return;
+            void removeTask(t.ID);
+        },
+    });
     return items;
 });
 
@@ -1074,6 +1084,7 @@ function scheduleTitle(task: Task): string {
                 v-for="item in rowMenuItems"
                 :key="item.label"
                 class="row-ctx-item"
+                :class="{ danger: item.danger }"
                 role="menuitem"
                 @click="runRowMenuItem(item)"
             >{{ item.label }}</button>
@@ -1349,6 +1360,8 @@ input[type="checkbox"].done-check { accent-color: var(--primary); }
     cursor: pointer;
 }
 .row-ctx-item:hover { background: var(--hover); }
+.row-ctx-item.danger { color: var(--danger, #e5484d); }
+.row-ctx-item.danger:hover { background: color-mix(in srgb, var(--danger, #e5484d) 12%, transparent); }
 
 /* ---------- 添加子任务弹窗 ---------- */
 .child-modal-scrim {
