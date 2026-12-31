@@ -504,15 +504,19 @@ function onChildDialogKeydown(e: KeyboardEvent) {
     }
 }
 
-// ---------- 行右键菜单（2026-12-23；2026-12-28 增状态动作） ----------
-// 状态动作（开始/完成/重开）+ 添加子任务 / 设置定时 / 引用至助手；动作作用在右键的那条任务。
-type RowMenuItem = { label: string; act: () => void; danger?: boolean };
-const rowMenu = ref<{ x: number; y: number; task: Task } | null>(null);
+// ---------- 行右键菜单（2026-12-23；2026-12-28 增状态动作；12-31 增删除） ----------
+// 状态动作（开始/完成/重开）+ 添加子任务 / 设置定时 / 引用至助手 / 删除；动作作用在右键的那条任务。
+// 删除走菜单内二次确认（与行内按钮 confirmId 两连击同口径）：首次点击翻转文案不关菜单，
+// 再次点击才执行；避免 window.confirm（WebView2 原生弹窗行为不可控）。
+type RowMenuItem = { label: string; act: () => void; danger?: boolean; keepOpen?: boolean };
+const rowMenu = ref<{ x: number; y: number; task: Task; confirmDelete: boolean } | null>(null);
 const MENU_W = 148;
+const MENU_W_CONFIRM = 216;
 
 const rowMenuItems = computed<RowMenuItem[]>(() => {
-    const t = rowMenu.value?.task;
-    if (!t) return [];
+    const m = rowMenu.value;
+    const t = m?.task;
+    if (!m || !t) return [];
     const items: RowMenuItem[] = [];
     // 状态动作与状态列按钮同语义（2026-12-28；12-28 增补：待开始也提供直接完成）：
     // 待开始→开始/完成，进行中→完成，已完成→重开；
@@ -525,13 +529,18 @@ const rowMenuItems = computed<RowMenuItem[]>(() => {
     if (canAddChild(t)) items.push({ label: "添加子任务…", act: () => openAddChildDialog(t) });
     items.push({ label: "定时…", act: () => toggleSchedule(t) });
     items.push({ label: "引用至助手", act: () => void referenceTaskInChat(t) });
-    // 右键删除（2026-12-31）：物理删除且父任务级联子任务，confirm 拦一道
-    // （与 SettingsView 的 window.confirm 先例一致；比行内按钮的两次点击更明确）。
+    // 右键删除（2026-12-31）：物理删除且父任务级联子任务——菜单内二次确认，
+    // 与行内按钮 confirmId 两连击同口径。首击翻转文案（keepOpen 不关菜单），
+    // 再击执行；换菜单项或重开菜单自动复位。
     items.push({
-        label: "删除",
+        label: m.confirmDelete ? "确认删除（子任务一并删除）" : "删除",
         danger: true,
+        keepOpen: !m.confirmDelete,
         act: () => {
-            if (!window.confirm(`删除任务「${t.Title}」？物理删除且不可恢复；若有子任务将一并删除。`)) return;
+            if (!m.confirmDelete) {
+                m.confirmDelete = true;
+                return;
+            }
             void removeTask(t.ID);
         },
     });
@@ -541,7 +550,8 @@ const rowMenuItems = computed<RowMenuItem[]>(() => {
 const rowMenuStyle = computed<{ left?: string; top?: string }>(() => {
     const m = rowMenu.value;
     if (!m) return {};
-    return menuStyleAt(m.x, m.y, MENU_W, rowMenuItems.value.length * 30 + 12);
+    const w = m.confirmDelete ? MENU_W_CONFIRM : MENU_W;
+    return menuStyleAt(m.x, m.y, w, rowMenuItems.value.length * 30 + 12);
 });
 
 function openRowMenu(task: Task, e: MouseEvent) {
@@ -549,7 +559,7 @@ function openRowMenu(task: Task, e: MouseEvent) {
     // 原生复制粘贴菜单，不劫持为行菜单。
     if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
-    rowMenu.value = { x: e.clientX, y: e.clientY, task };
+    rowMenu.value = { x: e.clientX, y: e.clientY, task, confirmDelete: false };
 }
 
 function closeRowMenu() {
@@ -557,6 +567,10 @@ function closeRowMenu() {
 }
 
 function runRowMenuItem(item: RowMenuItem) {
+    if (item.keepOpen) {
+        item.act();
+        return;
+    }
     closeRowMenu();
     item.act();
 }
